@@ -375,6 +375,7 @@ Route::prefix('v1')->group(function () {
         // Step 16: B2B Agent Portal (PORTAL-B2B-001..010) & Staff Support Queue
         Route::prefix('portal/agent')->middleware('permission:b2b_portal,view')->group(function () {
             Route::get('dashboard', [B2bPortalController::class, 'dashboard']);
+            Route::get('profile', [B2bPortalController::class, 'profile']);
             Route::get('enquiries', [B2bPortalController::class, 'enquiries']);
             Route::post('enquiries', [B2bPortalController::class, 'storeEnquiry']);
             Route::get('quotations', [B2bPortalController::class, 'quotations']);
@@ -398,6 +399,9 @@ Route::prefix('v1')->group(function () {
 
         // Step 17: B2C Customer Portal (PORTAL-B2C-001..008)
         Route::prefix('portal/customer')->middleware('permission:b2c_portal,view')->group(function () {
+            Route::get('dashboard', [B2cPortalController::class, 'dashboard']);
+            Route::get('profile', [B2cPortalController::class, 'profile']);
+            Route::post('travellers', [B2cPortalController::class, 'storeTraveller']);
             Route::get('enquiries', [B2cPortalController::class, 'enquiries']);
             Route::post('enquiries', [B2cPortalController::class, 'storeEnquiry']);
             Route::get('quotations', [B2cPortalController::class, 'quotations']);
@@ -411,6 +415,7 @@ Route::prefix('v1')->group(function () {
             Route::get('documents', [B2cPortalController::class, 'documents']);
             Route::get('support-tickets', [B2cPortalController::class, 'supportTickets']);
             Route::post('support-tickets', [B2cPortalController::class, 'storeSupportTicket']);
+            Route::post('support-tickets/{ticket}/messages', [B2cPortalController::class, 'replySupportTicket']);
             Route::get('feedback', [B2cPortalController::class, 'feedback']);
             Route::post('feedback', [B2cPortalController::class, 'storeFeedback']);
         });

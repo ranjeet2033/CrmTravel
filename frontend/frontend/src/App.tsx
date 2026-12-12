@@ -30,12 +30,16 @@ const B2bNewEnquiryPage = lazy(() => import('./components/portal/B2bPortalPages'
 const B2bEnquiriesPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bEnquiriesPage })));
 const B2bQuotationsPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bQuotationsPage })));
 const B2bBookingsPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bBookingsPage })));
+const B2bInvoicesPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bInvoicesPage })));
 const B2bPaymentsPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bPaymentsPage })));
 const B2bLedgerPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bLedgerPage })));
 const B2bDocumentsPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bDocumentsPage })));
 const B2bSupportPage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bSupportPage })));
+const B2bProfilePage = lazy(() => import('./components/portal/B2bPortalPages').then((m) => ({ default: m.B2bProfilePage })));
 const B2cPortalLayout = lazy(() => import('./components/portal/B2cPortalLayout'));
 const B2cAuthPage = lazy(() => import('./components/portal/B2cPortalPages').then((m) => ({ default: m.B2cAuthPage })));
+const B2cDashboardPage = lazy(() => import('./components/portal/B2cPortalPages').then((m) => ({ default: m.B2cDashboardPage })));
+const B2cProfilePage = lazy(() => import('./components/portal/B2cPortalPages').then((m) => ({ default: m.B2cProfilePage })));
 const B2cEnquiriesPage = lazy(() => import('./components/portal/B2cPortalPages').then((m) => ({ default: m.B2cEnquiriesPage })));
 const B2cQuotationsPage = lazy(() => import('./components/portal/B2cPortalPages').then((m) => ({ default: m.B2cQuotationsPage })));
 const B2cBookingsPage = lazy(() => import('./components/portal/B2cPortalPages').then((m) => ({ default: m.B2cBookingsPage })));
@@ -77,7 +81,7 @@ function PageLoader() {
 }
 
 export default function App() {
-  const { isAuthenticated, theme, toasts, removeToast, setUser } = useAuthStore();
+  const { isAuthenticated, theme, toasts, removeToast, setUser, can } = useAuthStore();
   const meQuery = useMeQuery(isAuthenticated);
 
   useEffect(() => {
@@ -116,25 +120,33 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<LoginScreen />} />
               <Route path="/agent/login" element={<B2bLoginPage />} />
+              <Route path="/agent/*" element={<Navigate to="/agent/login" replace />} />
               <Route path="/customer/login" element={<B2cAuthPage />} />
+              <Route path="/customer/*" element={<Navigate to="/customer/login" replace />} />
               <Route path="*" element={<Navigate to="/login" replace />} />
             </Routes>
           </Suspense>
         ) : (
           <Suspense fallback={<PageLoader />}>
             <Routes>
+              <Route path="/agent/login" element={can('b2b_portal', 'view') ? <Navigate to="/agent/dashboard" replace /> : <B2bLoginPage />} />
+              <Route path="/customer/login" element={can('b2c_portal', 'view') ? <Navigate to="/customer/dashboard" replace /> : <B2cAuthPage />} />
               <Route path="/agent" element={<RequirePermission module="b2b_portal" action="view"><B2bPortalLayout /></RequirePermission>}>
                 <Route path="dashboard" element={<B2bDashboardPage />} />
                 <Route path="enquiries/new" element={<B2bNewEnquiryPage />} />
                 <Route path="enquiries" element={<B2bEnquiriesPage />} />
                 <Route path="quotations" element={<B2bQuotationsPage />} />
                 <Route path="bookings" element={<B2bBookingsPage />} />
+                <Route path="invoices" element={<B2bInvoicesPage />} />
                 <Route path="payments" element={<B2bPaymentsPage />} />
                 <Route path="ledger" element={<B2bLedgerPage />} />
                 <Route path="documents" element={<B2bDocumentsPage />} />
                 <Route path="support" element={<B2bSupportPage />} />
+                <Route path="profile" element={<B2bProfilePage />} />
               </Route>
               <Route path="/customer" element={<RequirePermission module="b2c_portal" action="view"><B2cPortalLayout /></RequirePermission>}>
+                <Route path="dashboard" element={<B2cDashboardPage />} />
+                <Route path="profile" element={<B2cProfilePage />} />
                 <Route path="enquiries" element={<B2cEnquiriesPage />} />
                 <Route path="quotations" element={<B2cQuotationsPage />} />
                 <Route path="bookings" element={<B2cBookingsPage />} />

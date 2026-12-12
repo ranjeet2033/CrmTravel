@@ -22,10 +22,49 @@ export interface FeedbackRecord {
   created_at: string;
 }
 
+export function useB2cDashboardQuery() {
+  return useQuery({
+    queryKey: ['b2c-dashboard'],
+    queryFn: () =>
+      apiRequest<{
+        data: {
+          customer: { id: string; customer_code: string; name: string; email: string; mobile: string };
+          enquiries_count: number;
+          quotations_count: number;
+          bookings_count: number;
+          paid_total: string;
+          open_tickets_count: number;
+        };
+      }>('/portal/customer/dashboard'),
+  });
+}
+
+export function useB2cProfileQuery() {
+  return useQuery({
+    queryKey: ['b2c-profile'],
+    queryFn: () =>
+      apiRequest<{
+        data: {
+          customer: { id: string; customer_code: string; name: string; email: string; mobile: string };
+          travellers: Array<{ id: string; full_name: string; dob: string | null; nationality: string | null; masked_document_ref: string | null }>;
+        };
+      }>('/portal/customer/profile'),
+  });
+}
+
+export function useAddB2cTravellerMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { full_name: string; dob?: string; nationality?: string; document_ref?: string }) =>
+      apiRequest('/portal/customer/travellers', { method: 'POST', body: JSON.stringify(payload) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-profile'] }),
+  });
+}
+
 export function useB2cEnquiriesQuery() {
   return useQuery({
     queryKey: ['b2c-enquiries'],
-    queryFn: () => apiRequest<{ data: Array<{ id: string; lead_no: string; status: string; adults: number; travel_start: string | null }> }>('/portal/customer/enquiries'),
+    queryFn: () => apiRequest<{ data: Array<{ id: string; lead_no: string; status: string; adults: number; travel_start: string | null; special_requirements: string | null }> }>('/portal/customer/enquiries'),
   });
 }
 
@@ -49,6 +88,15 @@ export function useAcceptB2cQuotationMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => apiRequest(`/portal/customer/quotations/${id}/accept`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-quotations'] }),
+  });
+}
+
+export function useReviseB2cQuotationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, comments }: { id: string; comments: string }) =>
+      apiRequest(`/portal/customer/quotations/${id}/request-revision`, { method: 'POST', body: JSON.stringify({ comments }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-quotations'] }),
   });
 }
@@ -114,7 +162,26 @@ export function useB2cDocumentsQuery() {
 export function useB2cTicketsQuery() {
   return useQuery({
     queryKey: ['b2c-tickets'],
-    queryFn: () => apiRequest<{ data: Array<{ id: string; ticket_no: string; subject: string; status: string }> }>('/portal/customer/support-tickets'),
+    queryFn: () =>
+      apiRequest<{
+        data: Array<{
+          id: string;
+          ticket_no: string;
+          subject: string;
+          category: string;
+          status: string;
+          messages?: Array<{ id: string; sender_type: string; body: string }>;
+        }>;
+      }>('/portal/customer/support-tickets'),
+  });
+}
+
+export function useReplyB2cTicketMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: string }) =>
+      apiRequest(`/portal/customer/support-tickets/${id}/messages`, { method: 'POST', body: JSON.stringify({ body }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-tickets'] }),
   });
 }
 

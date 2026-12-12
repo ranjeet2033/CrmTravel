@@ -23,9 +23,19 @@ export interface PortalQuotation {
   revision_no: number;
   issue_date: string;
   valid_until: string;
+  travel_start?: string | null;
+  travel_end?: string | null;
   status: string;
   grand_total: string;
   terms: string | null;
+  items?: Array<{
+    id: string;
+    service_type: string;
+    description: string;
+    qty: string;
+    unit_rate: string;
+    total: string;
+  }>;
 }
 
 export interface PortalBooking {
@@ -35,9 +45,53 @@ export interface PortalBooking {
   travel_start: string | null;
   travel_end: string | null;
   total: string;
+  advance_received?: string;
   balance: string;
   financial_status: string;
   operations_status: string;
+  services?: Array<{
+    id: string;
+    service_type: string;
+    description: string;
+    selling_value: string;
+  }>;
+}
+
+export interface B2bProfileData {
+  agent: {
+    id: string;
+    agent_code: string;
+    legal_name: string;
+    trading_name: string;
+    contact_name: string;
+    mobile: string;
+    email: string;
+    address: string | null;
+    city: string | null;
+    state: string | null;
+    pin: string | null;
+    pan: string | null;
+    gstin: string | null;
+    category: string | null;
+    credit_limit: string;
+    credit_days: number;
+    kyc_status: string;
+    status: string;
+  };
+  rates: Array<{ id: string; rule: string; effective_from: string; effective_to: string | null }>;
+  documents: Array<{ id: string; type: string; verification_status: string; file_name: string; download_url: string | null }>;
+}
+
+export interface B2bInvoice {
+  id: string;
+  invoice_no: string;
+  invoice_date: string;
+  due_date: string | null;
+  place_of_supply: string | null;
+  taxable_total: string;
+  tax_total: string;
+  grand_total: string;
+  status: string;
 }
 
 export interface PortalDocument {
@@ -70,7 +124,23 @@ export function useB2bDashboardQuery() {
 export function useB2bEnquiriesQuery() {
   return useQuery({
     queryKey: ['b2b-enquiries'],
-    queryFn: () => apiRequest<{ data: Array<{ id: string; lead_no: string; contact_name: string; status: string; travel_start: string | null; adults: number }> }>('/portal/agent/enquiries'),
+    queryFn: () =>
+      apiRequest<{
+        data: Array<{
+          id: string;
+          lead_no: string;
+          contact_name: string;
+          mobile: string;
+          email?: string | null;
+          status: string;
+          travel_start: string | null;
+          travel_end?: string | null;
+          adults: number;
+          children?: number;
+          budget?: string | null;
+          special_requirements?: string | null;
+        }>;
+      }>('/portal/agent/enquiries'),
   });
 }
 
@@ -149,6 +219,20 @@ export function useB2bLedgerQuery() {
   });
 }
 
+export function useB2bProfileQuery() {
+  return useQuery({
+    queryKey: ['b2b-profile'],
+    queryFn: () => apiRequest<{ data: B2bProfileData }>('/portal/agent/profile'),
+  });
+}
+
+export function useB2bInvoicesQuery() {
+  return useQuery({
+    queryKey: ['b2b-invoices'],
+    queryFn: () => apiRequest<{ data: B2bInvoice[] }>('/portal/agent/invoices'),
+  });
+}
+
 export function useB2bDocumentsQuery() {
   return useQuery({
     queryKey: ['b2b-documents'],
@@ -168,6 +252,15 @@ export function useCreateB2bTicketMutation() {
   return useMutation({
     mutationFn: (payload: { subject: string; category: string; message: string }) =>
       apiRequest('/portal/agent/support-tickets', { method: 'POST', body: JSON.stringify(payload) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2b-tickets'] }),
+  });
+}
+
+export function useReplyB2bTicketMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: string }) =>
+      apiRequest(`/portal/agent/support-tickets/${id}/messages`, { method: 'POST', body: JSON.stringify({ body }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2b-tickets'] }),
   });
 }

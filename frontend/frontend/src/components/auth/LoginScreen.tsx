@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Lock, Mail, KeyRound, ShieldCheck, ArrowLeft, Loader2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Lock, Mail, KeyRound, ShieldCheck, ArrowLeft, Loader2, Eye, EyeOff } from 'lucide-react';
 import {
   useForgotPasswordMutation,
   useLoginMutation,
@@ -22,6 +23,7 @@ export default function LoginScreen() {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>('login');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -200,13 +202,21 @@ export default function LoginScreen() {
                   <Lock className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
                   <input
                     id="login-password"
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter password"
-                    className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 ${inputClass}`}
+                    className={`w-full pl-10 pr-10 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 ${inputClass}`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
               </div>
               <div className="flex justify-end">
@@ -226,6 +236,10 @@ export default function LoginScreen() {
                 {loginMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 Sign In
               </button>
+              <div className="pt-3 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
+                <Link to="/agent/login" className="hover:text-blue-400">B2B Agent Portal →</Link>
+                <Link to="/customer/login" className="hover:text-blue-400">B2C Guest Portal →</Link>
+              </div>
             </form>
           ) : mode === 'forgot' ? (
             <form onSubmit={handleForgot} className="space-y-4">

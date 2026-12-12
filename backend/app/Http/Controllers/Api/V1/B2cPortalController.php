@@ -21,6 +21,7 @@ use App\Models\Receipt;
 use App\Models\Role;
 use App\Models\SupportTicket;
 use App\Models\SupportTicketMessage;
+use App\Models\Traveller;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Services\AuditService;
@@ -109,6 +110,71 @@ class B2cPortalController extends Controller
             throw new HttpException(403, 'Forbidden: no customer profile linked to this account.');
         }
         return $cust;
+    }
+
+    public function dashboard(Request $request): JsonResponse
+    {
+        $c = $this->resolveCustomer($request->user());
+        return response()->json([
+            'data' => [
+                'customer' => [
+                    'id' => $c->id,
+                    'customer_code' => $c->customer_code,
+                    'name' => $c->name,
+                    'email' => $c->email,
+                    'mobile' => $c->mobile,
+                ],
+                'enquiries_count' => Lead::where('customer_id', $c->id)->count(),
+                'quotations_count' => Quotation::where('customer_id', $c->id)->count(),
+                'bookings_count' => Booking::where('customer_id', $c->id)->count(),
+                'paid_total' => number_format((float) Receipt::where('party_type', 'customer')->where('party_id', $c->id)->sum('amount'), 2, '.', ''),
+                'open_tickets_count' => SupportTicket::where('requester_type', 'customer')->where('requester_id', $c->id)->where('status', '!=', 'closed')->count(),
+            ],
+        ]);
+    }
+
+    public function profile(Request $request): JsonResponse
+    {
+        $c = $this->resolveCustomer($request->user());
+        $travellers = Traveller::where('customer_id', $c->id)->get()->map(fn (Traveller $t) => [
+            'id' => $t->id,
+            'full_name' => $t->full_name,
+            'dob' => $t->dob?->toDateString(),
+            'nationality' => $t->nationality,
+            'masked_document_ref' => $t->document_ref ? 'XXXX-' . substr((string) $t->document_ref, -4) : null,
+            'document_expiry' => $t->document_expiry?->toDateString(),
+        ]);
+
+        return response()->json([
+            'data' => [
+                'customer' => $c->only(['id', 'customer_code', 'name', 'email', 'mobile', 'city', 'state']),
+                'travellers' => $travellers,
+            ],
+        ]);
+    }
+
+    public function storeTraveller(Request $request): JsonResponse
+    {
+        $c = $this->resolveCustomer($request->user());
+        $data = $request->validate([
+            'full_name' => ['required', 'string', 'max:120'],
+            'dob' => ['nullable', 'date'],
+            'nationality' => ['nullable', 'string', 'max:60'],
+            'document_ref' => ['nullable', 'string', 'max:60'],
+            'document_expiry' => ['nullable', 'date'],
+        ]);
+
+        $t = Traveller::create([
+            'company_id' => $c->company_id,
+            'customer_id' => $c->id,
+            'full_name' => $data['full_name'],
+            'dob' => $data['dob'] ?? null,
+            'nationality' => $data['nationality'] ?? 'Indian',
+            'document_ref' => $data['document_ref'] ?? null,
+            'document_expiry' => $data['document_expiry'] ?? null,
+        ]);
+
+        return response()->json(['data' => ['id' => $t->id, 'full_name' => $t->full_name]], 201);
     }
 
     public function enquiries(Request $request): JsonResponse
@@ -444,6 +510,22 @@ class B2cPortalController extends Controller
         ]);
 
         return response()->json(['data' => $t->fresh('messages')], 201);
+    }
+
+    public function replySupportTicket(Request $request, SupportTicket $ticket): JsonResponse
+    {
+        $c = $this->resolveCustomer($request->user());
+        if ($ticket->requester_type !== 'customer' || $ticket->requester_id !== $c->id) {
+            throw new HttpException(403, 'Forbidden.');
+        }
+        $data = $request->validate(['body' => ['required', 'string', 'min:1', 'max:2000']]);
+        SupportTicketMessage::create([
+            'ticket_id' => $ticket->id,
+            'sender_type' => 'customer',
+            'sender_id' => $c->id,
+            'body' => $data['body'],
+        ]);
+        return response()->json(['data' => $ticket->fresh('messages')], 201);
     }
 
     public function feedback(Request $request): JsonResponse

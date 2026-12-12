@@ -1,9 +1,11 @@
 import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { MessageSquarePlus, FileCheck, Briefcase, CreditCard, FileText, LifeBuoy, Star, LogOut } from 'lucide-react';
+import { LayoutDashboard, MessageSquarePlus, FileCheck, Briefcase, CreditCard, FileText, LifeBuoy, Star, UserCheck, LogOut } from 'lucide-react';
+import { useLogoutMutation } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 
 const NAV = [
+  { to: '/customer/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/customer/enquiries', label: 'Enquiries', icon: MessageSquarePlus },
   { to: '/customer/quotations', label: 'Quotations', icon: FileCheck },
   { to: '/customer/bookings', label: 'My Bookings', icon: Briefcase },
@@ -11,10 +13,12 @@ const NAV = [
   { to: '/customer/documents', label: 'Documents', icon: FileText },
   { to: '/customer/support', label: 'Support', icon: LifeBuoy },
   { to: '/customer/feedback', label: 'Feedback', icon: Star },
+  { to: '/customer/profile', label: 'Profile & Travellers', icon: UserCheck },
 ];
 
 export default function B2cPortalLayout() {
-  const { theme, user, logout } = useAuthStore();
+  const { theme, user, clearSession } = useAuthStore();
+  const logoutMut = useLogoutMutation();
   const navigate = useNavigate();
   const isDark = theme === 'dark';
 
@@ -46,7 +50,15 @@ export default function B2cPortalLayout() {
             })}
           </nav>
         </div>
-        <button type="button" onClick={() => { logout(); navigate('/customer/login'); }} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-rose-400">
+        <button
+          type="button"
+          onClick={async () => {
+            try { await logoutMut.mutateAsync(); } catch { /* ignore */ }
+            clearSession();
+            navigate('/customer/login');
+          }}
+          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-rose-400 cursor-pointer"
+        >
           <LogOut className="w-4 h-4" /> Logout
         </button>
       </aside>

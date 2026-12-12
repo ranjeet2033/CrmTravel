@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Agent;
 use App\Models\AgentDocument;
+use App\Models\AgentRate;
 use App\Models\AgentUserLink;
 use App\Models\Booking;
 use App\Models\BookingService;
@@ -136,6 +137,58 @@ class B2bPortalController extends Controller
                 'bookings_count' => Booking::where('agent_id', $agent->id)->where('operations_status', '!=', 'cancelled')->count(),
                 'open_invoices_count' => Invoice::where('agent_id', $agent->id)->whereIn('status', ['posted', 'partially_paid', 'overdue'])->count(),
                 'ledger_exposure' => $exposure,
+            ],
+        ]);
+    }
+
+    public function profile(Request $request): JsonResponse
+    {
+        $agent = $this->resolveAgent($request->user());
+        $rates = AgentRate::where('agent_id', $agent->id)
+            ->orderByDesc('effective_from')
+            ->get()
+            ->map(fn ($r) => [
+                'id' => $r->id,
+                'rule' => $r->rule,
+                'effective_from' => $r->effective_from?->toDateString() ?? (string) $r->effective_from,
+                'effective_to' => $r->effective_to?->toDateString() ?? ($r->effective_to ? (string) $r->effective_to : null),
+            ]);
+
+        $documents = AgentDocument::with('file')
+            ->where('agent_id', $agent->id)
+            ->get()
+            ->map(fn ($ad) => [
+                'id' => $ad->id,
+                'type' => $ad->type,
+                'verification_status' => $ad->verification_status,
+                'file_name' => $ad->file?->file_name ?? 'Document',
+                'download_url' => $ad->file ? $this->fileService->signedDownloadUrl($ad->file, 300) : null,
+            ]);
+
+        return response()->json([
+            'data' => [
+                'agent' => [
+                    'id' => $agent->id,
+                    'agent_code' => $agent->agent_code,
+                    'legal_name' => $agent->legal_name,
+                    'trading_name' => $agent->trading_name,
+                    'contact_name' => $agent->contact_name,
+                    'mobile' => $agent->mobile,
+                    'email' => $agent->email,
+                    'address' => $agent->address,
+                    'city' => $agent->city,
+                    'state' => $agent->state,
+                    'pin' => $agent->pin,
+                    'pan' => $agent->pan,
+                    'gstin' => $agent->gstin,
+                    'category' => $agent->category,
+                    'credit_limit' => $agent->credit_limit,
+                    'credit_days' => $agent->credit_days,
+                    'kyc_status' => $agent->kyc_status,
+                    'status' => $agent->status,
+                ],
+                'rates' => $rates,
+                'documents' => $documents,
             ],
         ]);
     }
