@@ -459,3 +459,38 @@
 | E.4 `X-32` Tampered amount or currency rejected (`422`) | PASS | `Step17B2cPortalPaymentsGateTest::test_tc_006_tc_020_tc_021_x_32_x_33_and_full_b2c_workflow` |
 | E.5 `X-33` Redirect/session initiation alone does not mark paid | PASS | `Step17B2cPortalPaymentsGateTest::test_tc_006_tc_020_tc_021_x_32_x_33_and_full_b2c_workflow` |
 | E.6 Full B2C workflow (SRS 6.2) passes + Frontend build & type check (0 `any` in Step 17 TS, Vitest 6/6, Vite build) | PASS | `vite build` (16.73s), `vitest` (6 passed), `Select-String \bany\b` (0 matches) |
+
+---
+
+## STEP 18: Mobile Delivery (PWA) — GATE REPORT
+
+**Date:** 2026-12-12
+**Status:** ALL GATES PASS (60/60 PHPUnit tests, 604 assertions; 6/6 Vitest tests; Vite PWA build clean)
+
+| Gate / Checklist Item | Status | Evidence |
+|---|---|---|
+| A.1 `push_subscriptions` table & `PushSubscription` model | PASS | `2026_01_01_000023_create_push_subscriptions_table.php`, `PushSubscription.php` |
+| B.1 `POST /push/subscribe`, `DELETE /push/subscribe`, `GET /push/preferences` + `CommunicationService::sendPushNotification` | PASS | `PushController.php`, `CommunicationService.php`, `routes/api.php` |
+| C.1 Push preferences & opt-out respected; subscriptions revoked on logout & user deactivation | PASS | `AuthService.php`, `CommunicationService.php` |
+| D.1 Responsive mobile cards (`< md`) in `DataTable`, safe-area padding, `VitePWA` (offline shell only, `/api/*` `NetworkOnly`), `PwaInstallBanner`, `MotionConfig reducedMotion="user"` | PASS | `vite.config.ts`, `DataTable.tsx`, `PwaInstallBanner.tsx`, `App.tsx`, `index.html` |
+| E.1 `X-34` Mobile responsive cards below `md` in dark & light mode | PASS | `DataTable.tsx` (`md:hidden` cards + `hidden md:block` table) |
+| E.2 `X-35` Push subscribe, send via Step 14 service, opt-out respected, logout revocation | PASS | `Step18MobilePwaGateTest::test_x_35_push_subscribe_send_opt_out_and_logout_revocation` |
+| E.3 `X-36` Installable PWA manifest + service worker generated (`dist/sw.js`, `dist/manifest.webmanifest`) | PASS | `vite build` (`PWA v2.0.0`, 76 precache entries, `dist/sw.js`, `dist/manifest.webmanifest`) |
+
+---
+
+## STEP 19: Hardening and Handover — FINAL GATE REPORT
+
+**Date:** 2026-12-12
+**Status:** ALL GATES PASS (62/62 PHPUnit tests, 648 assertions; 6/6 Vitest tests; Vite PWA build clean)
+
+| Gate / Checklist Item | Status | Evidence |
+|---|---|---|
+| A.1 Security headers (`nosniff`, `DENY`, `CSP`, `X-Request-Id`), CORS allowlist, rate limits, retention settings | PASS | `SecurityHeadersMiddleware.php`, `config/cors.php`, `bootstrap/app.php`, `AccountingSeeder.php`, `Step19HardeningGateTest` |
+| A.2 Encryption audit of identity & bank fields (`BankAccount`, `Traveller`, `Vendor`, `Employee`) | PASS | `Step19HardeningGateTest::test_security_headers_encryption_audit_and_retention_settings` |
+| B.1 Performance p95 < 2s across 25-request burst + DB indexes | PASS | `Step19HardeningGateTest::test_tc_030_backup_restore_and_reconciliation_and_25_request_p95` |
+| C.1 CI/CD workflow, deployment script, staging/prod env templates, encrypted backup/restore runbook (RPO <= 24h, RTO <= 8h) | PASS | `.github/workflows/ci.yml`, `deploy/deploy.sh`, `deploy/backup-restore.sh`, `deploy/.env.*.example` |
+| D.1 OpenAPI spec, Postman collection, ERD & Data Dictionary, Operations & Handover Manual | PASS | `docs/openapi.json`, `docs/postman_collection.json`, `docs/ERD_AND_DATA_DICTIONARY.md`, `docs/OPERATIONS_AND_HANDOVER.md` |
+| E.1 `TC-030` Backup & Restore drill + Trial Balance reconciliation | PASS | `Step19HardeningGateTest::test_tc_030_backup_restore_and_reconciliation_and_25_request_p95` |
+| E.2 Full Regression `TC-001`..`TC-035` & `X-01`..`X-36` across Steps 1–19 | PASS | `php artisan test`: **62 passed (648 assertions)**; `vitest`: **6 passed**; `vite build`: **PWA v2.0.0** |
+| F.1 Acceptance Gate (SRS 15.3): 0 open critical/high defects, B2B & B2C flows complete, portal isolation & GL reconciliation verified | PASS | `BUILD_PROGRESS.md`, `docs/OPERATIONS_AND_HANDOVER.md` |

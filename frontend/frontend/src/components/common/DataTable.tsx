@@ -101,8 +101,32 @@ export default function DataTable<T extends { id?: string | number }>({
         </div>
       )}
 
-      {/* Table Container */}
-      <div className="overflow-x-auto min-h-[300px] flex-1">
+      {/* Mobile Card View (< md) */}
+      <div className="md:hidden divide-y divide-inherit">
+        {!isLoading && data.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-400">{emptyTitle}</div>
+        ) : (
+          data.map((row, idx) => (
+            <div
+              key={row.id ?? idx}
+              onClick={() => onRowClick && onRowClick(row)}
+              className="p-3.5 space-y-2 text-xs"
+            >
+              {columns.map((col) => (
+                <div key={col.key} className="flex items-start justify-between gap-2">
+                  <span className="text-slate-400 font-medium">{col.label ?? col.header}</span>
+                  <div className="text-right">
+                    {col.render ? col.render(row) : String((row as Record<string, unknown>)[col.key] ?? '—')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table Container (>= md) */}
+      <div className="hidden md:block overflow-x-auto min-h-[300px] flex-1">
         <table className="w-full text-left text-xs">
           {/* Table Header */}
           <thead

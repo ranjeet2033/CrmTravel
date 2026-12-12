@@ -1,0 +1,53 @@
+{
+  "info": {
+    "name": "JUST Tours CRM v1.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api/v1" },
+    { "key": "token", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth - Login",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"admin@justtours.in\",\"password\":\"Admin@2026!\"}" }
+      }
+    },
+    {
+      "name": "Dashboard Summary",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/dashboard/summary?range=month",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+      }
+    },
+    {
+      "name": "Leads - List",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/leads",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+      }
+    },
+    {
+      "name": "Accounting - Trial Balance",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/reports/trial-balance",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+      }
+    },
+    {
+      "name": "GST - Register",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/reports/gst-register",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+      }
+    }
+  ]
+}

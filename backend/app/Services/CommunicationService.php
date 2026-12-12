@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Consent;
 use App\Models\Message;
 use App\Models\MessageTemplate;
+use App\Models\PushSubscription;
 use App\Models\User;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -124,5 +125,37 @@ class CommunicationService
     public function mapsRouteLink(string $origin, string $destination): string
     {
         return 'https://www.google.com/maps/dir/?api=1&origin=' . urlencode($origin) . '&destination=' . urlencode($destination);
+    }
+
+    public function sendPushNotification(User $recipient, string $title, string $body, ?string $category = null): ?Message
+    {
+        $subs = PushSubscription::where('user_id', $recipient->id)->where('is_active', true)->get();
+        if ($subs->isEmpty()) {
+            return null;
+        }
+
+        $eligible = $subs->filter(function (PushSubscription $s) use ($category) {
+            $prefs = $s->preferences ?? [];
+            if (!empty($prefs['opt_out'])) {
+                return false;
+            }
+            if ($category && array_key_exists($category, $prefs) && $prefs[$category] === false) {
+                return false;
+            }
+            return true;
+        });
+
+        if ($eligible->isEmpty()) {
+            return null;
+        }
+
+        $first = $eligible->first();
+        return $this->dispatchMessage([
+            'recipient' => $first->endpoint,
+            'channel' => 'push',
+            'body' => "{$title}: {$body}",
+            'related_type' => 'user',
+            'related_id' => $recipient->id,
+        ], $recipient);
     }
 }

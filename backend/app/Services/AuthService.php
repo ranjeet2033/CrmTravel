@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AuthToken;
 use App\Models\OtpChallenge;
 use App\Models\PasswordReset;
+use App\Models\PushSubscription;
 use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -174,11 +175,13 @@ class AuthService
     public function logout(AuthToken $token): void
     {
         $token->update(['revoked_at' => now()]);
+        PushSubscription::where('user_id', $token->user_id)->where('is_active', true)->update(['is_active' => false]);
         $this->auditService->log('auth.logout', 'auth_token', $token->id, null, null, $token->user);
     }
 
     public function revokeAllForUser(string $userId): int
     {
+        PushSubscription::where('user_id', $userId)->where('is_active', true)->update(['is_active' => false]);
         return AuthToken::where('user_id', $userId)
             ->whereNull('revoked_at')
             ->update(['revoked_at' => now()]);

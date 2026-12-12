@@ -1,0 +1,59 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "JUST Tours CRM REST API",
+    "version": "1.0.0",
+    "description": "Single-company INR travel CRM, Accounting, GST, HR, Omnichannel Communications, B2B Partner Portal, B2C Guest Portal, and PWA Push API."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" }
+    }
+  },
+  "security": [{ "bearerAuth": [] }],
+  "paths": {
+    "/auth/login": { "post": { "summary": "Authenticate with email or mobile", "tags": ["Auth"] } },
+    "/auth/refresh": { "post": { "summary": "Rotate refresh token", "tags": ["Auth"] } },
+    "/auth/logout": { "post": { "summary": "Revoke token and push subscriptions", "tags": ["Auth"] } },
+    "/auth/me": { "get": { "summary": "Current user and effective permissions", "tags": ["Auth"] } },
+    "/users": { "get": { "summary": "List users" }, "post": { "summary": "Create user" } },
+    "/roles": { "get": { "summary": "List roles" }, "post": { "summary": "Create role" } },
+    "/permissions": { "get": { "summary": "Permission matrix" } },
+    "/company": { "get": { "summary": "Active company profile" }, "patch": { "summary": "Update company profile" } },
+    "/numbering": { "get": { "summary": "Financial-year sequences" } },
+    "/audit-logs": { "get": { "summary": "Immutable append-only audit log" } },
+    "/system/health": { "get": { "summary": "System health telemetry" } },
+    "/dashboard/summary": { "get": { "summary": "Scoped executive KPI summary" } },
+    "/agents": { "get": { "summary": "List B2B agents" }, "post": { "summary": "Create agent" } },
+    "/customers": { "get": { "summary": "List B2C customers" }, "post": { "summary": "Create customer" } },
+    "/vendors": { "get": { "summary": "List suppliers/vendors" }, "post": { "summary": "Create vendor" } },
+    "/leads": { "get": { "summary": "List leads" }, "post": { "summary": "Create lead" } },
+    "/packages": { "get": { "summary": "List packages" }, "post": { "summary": "Create package" } },
+    "/quotations": { "get": { "summary": "List quotations" }, "post": { "summary": "Create quotation" } },
+    "/bookings": { "get": { "summary": "List bookings" }, "post": { "summary": "Create booking" } },
+    "/reservations": { "get": { "summary": "List reservations" } },
+    "/accounts": { "get": { "summary": "Chart of Accounts" }, "post": { "summary": "Create account" } },
+    "/journal-entries": { "get": { "summary": "List journals" }, "post": { "summary": "Create draft journal" } },
+    "/tax-codes": { "get": { "summary": "Effective-dated GST tax codes" }, "post": { "summary": "Create tax code" } },
+    "/invoices": { "get": { "summary": "Sales invoices" }, "post": { "summary": "Create draft invoice" } },
+    "/purchase-invoices": { "get": { "summary": "Purchase invoices" }, "post": { "summary": "Create purchase invoice" } },
+    "/receipts": { "get": { "summary": "Receipts" }, "post": { "summary": "Post receipt (Idempotency-Key)" } },
+    "/payments": { "get": { "summary": "Vendor payments" }, "post": { "summary": "Post vendor payment" } },
+    "/credit-notes": { "post": { "summary": "Post reversing GST credit note" } },
+    "/refunds": { "get": { "summary": "Refund queue" }, "post": { "summary": "Request refund" } },
+    "/bank-accounts": { "get": { "summary": "Bank accounts (masked)" }, "post": { "summary": "Create bank account" } },
+    "/reports/{key}": { "get": { "summary": "Operational & financial reports (SCR-120..132)" } },
+    "/reports/profit-loss": { "get": { "summary": "Profit & Loss Statement (ACC-005)" } },
+    "/reports/balance-sheet": { "get": { "summary": "Balance Sheet (ACC-005)" } },
+    "/reports/cash-flow": { "get": { "summary": "Cash Flow Statement (ACC-005)" } },
+    "/messages": { "get": { "summary": "Message history / failed queue" }, "post": { "summary": "Dispatch message" } },
+    "/message-templates": { "get": { "summary": "Templates" }, "post": { "summary": "Create template" } },
+    "/employees": { "get": { "summary": "HR employees" }, "post": { "summary": "Onboard employee" } },
+    "/portal/agent/dashboard": { "get": { "summary": "B2B Agent Portal dashboard" } },
+    "/portal/customer/register": { "post": { "summary": "B2C Customer registration" } },
+    "/portal/customer/payments/session": { "post": { "summary": "Initiate hosted checkout session" } },
+    "/webhooks/payment/{provider}": { "post": { "summary": "Verified payment gateway webhook" } },
+    "/push/subscribe": { "post": { "summary": "Register PWA push subscription" }, "delete": { "summary": "Revoke push subscription" } }
+  }
+}

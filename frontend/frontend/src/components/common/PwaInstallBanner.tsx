@@ -1,42 +1,53 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
-import { usePwaInstall } from '../../hooks/usePwaInstall';
 
-export const PwaInstallBanner: React.FC = () => {
-  const { isInstallable, promptInstall, dismissPrompt } = usePwaInstall();
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
-  if (!isInstallable) return null;
+export default function PwaInstallBanner() {
+  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setDeferred(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  if (!deferred || dismissed) {
+    return null;
+  }
 
   return (
-    <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white px-4 py-3 shadow-md flex items-center justify-between z-40 relative">
-      <div className="flex items-center space-x-3">
-        <div className="p-2 bg-white/20 rounded-lg backdrop-blur-sm">
-          <Download className="w-5 h-5 text-white" />
-        </div>
-        <div>
-          <p className="text-sm font-semibold">Install CRM App</p>
-          <p className="text-xs text-blue-100">
-            Add to your home screen for quick offline-ready access and native alerts.
-          </p>
-        </div>
+    <div
+      className="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-80 z-50 rounded-xl bg-slate-900/95 backdrop-blur border border-slate-700 p-3 shadow-2xl flex items-center justify-between gap-3 text-xs text-slate-100"
+      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+    >
+      <div>
+        <div className="font-semibold">Install JUST Tours App</div>
+        <div className="text-slate-400 text-[11px]">Quick access on mobile & desktop</div>
       </div>
-      <div className="flex items-center space-x-2">
+      <div className="flex items-center gap-1.5">
         <button
-          onClick={() => void promptInstall()}
-          className="px-3 py-1.5 bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold rounded shadow transition min-h-[36px] min-w-[70px] flex items-center justify-center"
+          type="button"
+          onClick={async () => {
+            await deferred.prompt();
+            await deferred.userChoice;
+            setDeferred(null);
+          }}
+          className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-medium inline-flex items-center gap-1"
         >
-          Install
+          <Download className="w-3.5 h-3.5" /> Install
         </button>
-        <button
-          onClick={dismissPrompt}
-          className="p-1.5 hover:bg-white/20 rounded text-blue-200 hover:text-white transition min-h-[36px] min-w-[36px] flex items-center justify-center"
-          aria-label="Dismiss banner"
-        >
+        <button type="button" onClick={() => setDismissed(true)} aria-label="Dismiss install prompt" className="p-1 text-slate-400 hover:text-white">
           <X className="w-4 h-4" />
         </button>
       </div>
     </div>
   );
-};
-
-export default PwaInstallBanner;
+}

@@ -1,0 +1,41 @@
+name: JUST Tours CRM CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: bcmath, pdo_sqlite, pdo_pgsql
+      - name: Install Composer Dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+      - name: Run PHPUnit Gate Suite
+        working-directory: backend
+        run: php artisan test
+
+  frontend-build-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install NPM Dependencies
+        working-directory: frontend/frontend
+        run: npm ci
+      - name: Run Vitest
+        working-directory: frontend/frontend
+        run: npx vitest run src/tests/foundation.test.ts src/tests/step2Shell.test.ts
+      - name: Build Production PWA Bundle
+        working-directory: frontend/frontend
+        run: npm run build

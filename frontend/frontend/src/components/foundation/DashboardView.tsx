@@ -78,43 +78,70 @@ export default function DashboardView() {
       : 'bg-white border-slate-200 text-slate-900 shadow-xs';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold font-display flex items-center gap-2.5">
-            <LayoutDashboard className="h-6 w-6 text-blue-500" />
-            Executive Dashboard
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            SCR-001 · Permission-scoped KPI overview
-            {summary
-              ? ` · ${formatDate(summary.from_utc)} to ${formatDate(summary.to_utc)}`
-              : ''}
-            {summary?.revenue_basis && (
-              <span
-                title={`Revenue basis: ${summary.revenue_basis}. Cancelled bookings excluded from confirmed counts; quotation totals are never revenue.`}
-                className="ml-2 text-blue-400 cursor-help underline decoration-dotted"
-              >
-                Basis: {summary.revenue_basis}
-              </span>
-            )}
-          </p>
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold font-display flex items-center gap-2.5">
+              <LayoutDashboard className="h-6 w-6 text-blue-500" />
+              Executive Dashboard
+            </h1>
+            <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-2">
+              <span>Permission-scoped KPI overview</span>
+              {summary && (
+                <span>· {formatDate(summary.from_utc)} to {formatDate(summary.to_utc)}</span>
+              )}
+              {summary?.revenue_basis && (
+                <span
+                  title={`Revenue basis: ${summary.revenue_basis}. Cancelled bookings excluded from confirmed counts; quotation totals are never revenue.`}
+                  className="text-blue-400 cursor-help underline decoration-dotted whitespace-nowrap"
+                >
+                  · Basis: {summary.revenue_basis === 'invoiced_posted' ? 'Invoiced (Posted)' : summary.revenue_basis}
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <select
+              value={preset}
+              onChange={(e) => setPreset(e.target.value as 'all' | 'sales' | 'finance' | 'operations')}
+              aria-label="Dashboard Preset"
+              className={`px-3 py-1.5 rounded-xl border text-xs ${
+                theme === 'dark' ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-700'
+              }`}
+            >
+              <option value="all">Executive Preset</option>
+              <option value="sales">Sales Preset</option>
+              <option value="finance">Finance Preset</option>
+              <option value="operations">Operations Preset</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => exportToExcelCSV('just-tours-dashboard', exportColumns, widgetList)}
+              className="px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" /> Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => exportToPDF('JUST Tours Dashboard Summary', 'just-tours-dashboard', exportColumns, widgetList)}
+              className="px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5" /> PDF
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={preset}
-            onChange={(e) => setPreset(e.target.value as 'all' | 'sales' | 'finance' | 'operations')}
-            aria-label="Dashboard Preset"
-            className={`px-2.5 py-1.5 rounded-lg border text-xs ${
-              theme === 'dark' ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-700'
-            }`}
-          >
-            <option value="all">Executive Preset</option>
-            <option value="sales">Sales Preset</option>
-            <option value="finance">Finance Preset</option>
-            <option value="operations">Operations Preset</option>
-          </select>
+        <div className="flex flex-wrap items-center justify-end">
           <DateRangeFilter
             range={range}
             fromDate={fromDate}
@@ -126,28 +153,6 @@ export default function DashboardView() {
             }}
             theme={theme}
           />
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() => exportToExcelCSV('just-tours-dashboard', exportColumns, widgetList)}
-            className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" /> Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => exportToPDF('JUST Tours Dashboard Summary', 'just-tours-dashboard', exportColumns, widgetList)}
-            className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-          >
-            <FileText className="h-3.5 w-3.5" /> PDF
-          </button>
         </div>
       </div>
 
@@ -194,7 +199,13 @@ export default function DashboardView() {
                 </div>
 
                 <div className="pt-3 border-t border-slate-800/40 flex items-center justify-between text-xs">
-                  <span className="text-slate-400">Live KPIs populate in Step 13</span>
+                  <span className="text-slate-400">
+                    {w.margin_percent !== undefined
+                      ? `Margin: ${w.margin_percent}%`
+                      : w.key === 'pending_quotations'
+                      ? 'Pipeline (Non-Revenue)'
+                      : 'Live transaction & GL KPI'}
+                  </span>
                   <Link
                     to={w.drilldown}
                     className="text-blue-400 hover:text-blue-300 font-medium inline-flex items-center gap-1"

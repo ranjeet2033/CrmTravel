@@ -142,6 +142,14 @@ class AccountingSeeder extends Seeder
             ['company_id' => $company->id, 'key' => 'revenue_recognition_basis'],
             ['value' => 'invoiced_posted']
         );
+        SystemSetting::firstOrCreate(
+            ['company_id' => $company->id, 'key' => 'retention_policy_statutory_years'],
+            ['value' => '8']
+        );
+        SystemSetting::firstOrCreate(
+            ['company_id' => $company->id, 'key' => 'retention_policy_audit_immutable'],
+            ['value' => 'true']
+        );
 
         $defs = [
             ['lead-funnel', 'Lead Funnel & Conversion', 'crm', 'Counts leads by status stage within date window; scoped by owner/team.'],

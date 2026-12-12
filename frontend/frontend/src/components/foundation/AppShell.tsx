@@ -75,14 +75,14 @@ const MAIN_NAV: NavLeaf[] = [
 ];
 
 const SETTINGS_NAV: NavLeaf[] = [
-  { to: '/users', label: 'Users (SCR-141)', module: 'users', action: 'view', icon: Users },
-  { to: '/roles', label: 'Roles & Matrix (SCR-142/143)', module: 'roles', action: 'view', icon: Shield },
-  { to: '/company', label: 'Company Profile (SCR-140)', module: 'company', action: 'view', icon: Building2 },
-  { to: '/numbering', label: 'Numbering (SCR-144)', module: 'numbering', action: 'view', icon: Hash },
-  { to: '/masters', label: 'Supply Masters (SCR-095)', module: 'suppliers', action: 'view', icon: Store },
+  { to: '/users', label: 'Users', module: 'users', action: 'view', icon: Users },
+  { to: '/roles', label: 'Roles & Matrix', module: 'roles', action: 'view', icon: Shield },
+  { to: '/company', label: 'Company Profile', module: 'company', action: 'view', icon: Building2 },
+  { to: '/numbering', label: 'Numbering', module: 'numbering', action: 'view', icon: Hash },
+  { to: '/masters', label: 'Supply Masters', module: 'suppliers', action: 'view', icon: Store },
   { to: '/approval-limits', label: 'Approval Limits', module: 'approval_limits', action: 'view', icon: Sliders },
-  { to: '/audit-logs', label: 'Audit Logs (SCR-148)', module: 'audit_logs', action: 'view', icon: Activity },
-  { to: '/system-health', label: 'System Health (SCR-149)', module: 'system_health', action: 'view', icon: Server },
+  { to: '/audit-logs', label: 'Audit Logs', module: 'audit_logs', action: 'view', icon: Activity },
+  { to: '/system-health', label: 'System Health', module: 'system_health', action: 'view', icon: Server },
 ];
 
 export default function AppShell() {
@@ -92,7 +92,7 @@ export default function AppShell() {
 
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
@@ -149,14 +149,14 @@ export default function AppShell() {
       {mobileOpen && (
         <div
           onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-30 lg:hidden"
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-30 md:hidden"
         />
       )}
 
       {/* Expandable Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r transition-all duration-200 lg:static ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r transition-[width,transform] duration-200 md:sticky md:top-0 md:h-screen shrink-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         } ${sidebarExpanded ? 'w-64' : 'w-20'} ${
           isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         }`}
@@ -177,20 +177,20 @@ export default function AppShell() {
             type="button"
             onClick={() => setSidebarExpanded((v) => !v)}
             aria-label="Toggle sidebar"
-            className="hidden lg:inline-flex p-1.5 rounded-lg border border-inherit text-slate-400 hover:text-slate-200 cursor-pointer"
+            className="hidden md:inline-flex p-1.5 rounded-lg border border-inherit text-slate-400 hover:text-slate-200 cursor-pointer"
           >
             <ChevronLeft className={`h-4 w-4 transition-transform ${!sidebarExpanded ? 'rotate-180' : ''}`} />
           </button>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="lg:hidden p-1 text-slate-400"
+            className="md:hidden p-1 text-slate-400"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
           {visibleMain.map((item) => {
             const Icon = item.icon;
             return (
@@ -200,7 +200,7 @@ export default function AppShell() {
                 onClick={() => setMobileOpen(false)}
                 title={item.label}
                 className={({ isActive }) =>
-                  `flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+                  `flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
                     isActive
                       ? 'bg-blue-600 text-white shadow-xs'
                       : isDark
@@ -217,51 +217,23 @@ export default function AppShell() {
 
           {visibleSettings.length > 0 && (
             <div className="pt-2 mt-2 border-t border-inherit">
-              <button
-                type="button"
-                onClick={() => setSettingsOpen((v) => !v)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                  isDark ? 'text-slate-400 hover:bg-slate-800/60' : 'text-slate-600 hover:bg-slate-100'
-                }`}
+              <NavLink
+                to="/settings"
+                onClick={() => setMobileOpen(false)}
+                title="Settings"
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : isDark
+                      ? 'text-slate-300 hover:bg-slate-800/70'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`
+                }
               >
-                <span className="flex items-center gap-2.5">
-                  <Settings className="h-4 w-4 shrink-0" />
-                  {sidebarExpanded && <span>Settings</span>}
-                </span>
-                {sidebarExpanded && (
-                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${settingsOpen ? 'rotate-180' : ''}`} />
-                )}
-              </button>
-
-              {settingsOpen && (
-                <div className="mt-1 space-y-1">
-                  {visibleSettings.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        onClick={() => setMobileOpen(false)}
-                        title={item.label}
-                        className={({ isActive }) =>
-                          `flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-                            sidebarExpanded ? 'pl-6' : ''
-                          } ${
-                            isActive
-                              ? 'bg-blue-600 text-white shadow-xs'
-                              : isDark
-                              ? 'text-slate-300 hover:bg-slate-800/70'
-                              : 'text-slate-700 hover:bg-slate-100'
-                          }`
-                        }
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {sidebarExpanded && <span className="truncate">{item.label}</span>}
-                      </NavLink>
-                    );
-                  })}
-                </div>
-              )}
+                <Settings className="h-4 w-4 shrink-0" />
+                {sidebarExpanded && <span className="truncate">Settings</span>}
+              </NavLink>
             </div>
           )}
         </nav>
@@ -278,7 +250,7 @@ export default function AppShell() {
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg hover:bg-slate-800/40"
+              className="md:hidden p-2 rounded-lg hover:bg-slate-800/40"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />

@@ -4,6 +4,7 @@ use App\Http\Middleware\AuthTokenMiddleware;
 use App\Http\Middleware\IdempotencyMiddleware;
 use App\Http\Middleware\RequestIdMiddleware;
 use App\Http\Middleware\RequirePermissionMiddleware;
+use App\Http\Middleware\SecurityHeadersMiddleware;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -23,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(RequestIdMiddleware::class);
+        $middleware->append(SecurityHeadersMiddleware::class);
         $middleware->alias([
             'auth.token' => AuthTokenMiddleware::class,
             'permission' => RequirePermissionMiddleware::class,

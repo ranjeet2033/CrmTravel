@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\CommunicationController;
 use App\Http\Controllers\Api\V1\B2bPortalController;
 use App\Http\Controllers\Api\V1\B2cPortalController;
 use App\Http\Controllers\Api\V1\HrController;
+use App\Http\Controllers\Api\V1\PushController;
 use App\Http\Controllers\Api\V1\SupportTicketController;
 use App\Http\Controllers\Api\V1\ReportsController;
 use App\Http\Controllers\Api\V1\SettlementController;
@@ -413,5 +414,10 @@ Route::prefix('v1')->group(function () {
             Route::get('feedback', [B2cPortalController::class, 'feedback']);
             Route::post('feedback', [B2cPortalController::class, 'storeFeedback']);
         });
+
+        // Step 18: Mobile / PWA Push Subscriptions
+        Route::post('push/subscribe', [PushController::class, 'subscribe']);
+        Route::delete('push/subscribe', [PushController::class, 'unsubscribe']);
+        Route::get('push/preferences', [PushController::class, 'preferences']);
     });
 });

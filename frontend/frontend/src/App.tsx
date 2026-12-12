@@ -1,6 +1,8 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { MotionConfig } from 'motion/react';
 import { Loader2 } from 'lucide-react';
+import PwaInstallBanner from './components/common/PwaInstallBanner';
 import { useAuthStore } from './store/authStore';
 import { useMeQuery } from './api/useFoundationApi';
 import LoginScreen from './components/auth/LoginScreen';
@@ -52,6 +54,7 @@ const NumberingView = lazy(() => import('./components/foundation/NumberingView')
 const ApprovalLimitsView = lazy(() => import('./components/foundation/ApprovalLimitsView'));
 const AuditLogsView = lazy(() => import('./components/foundation/AuditLogsView'));
 const SystemHealthView = lazy(() => import('./components/foundation/SystemHealthView'));
+const SettingsHubView = lazy(() => import('./components/foundation/SettingsHubView'));
 
 function ModuleStageStub({ title, step }: { title: string; step: string }) {
   const theme = useAuthStore((s) => s.theme);
@@ -88,7 +91,7 @@ export default function App() {
   }, [meQuery.data, setUser]);
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
         {toasts.map((toast) => (
           <div
@@ -170,6 +173,7 @@ export default function App() {
                 <Route path="/reports" element={<RequirePermission module="reports" action="view"><ReportsView /></RequirePermission>} />
 
                 {/* Step 1 Foundation Admin Routes */}
+                <Route path="/settings" element={<SettingsHubView />} />
                 <Route path="/users" element={<RequirePermission module="users" action="view"><UsersView /></RequirePermission>} />
                 <Route path="/roles" element={<RequirePermission module="roles" action="view"><RolesPermissionsView /></RequirePermission>} />
                 <Route path="/company" element={<RequirePermission module="company" action="view"><CompanyProfileView /></RequirePermission>} />
@@ -183,6 +187,7 @@ export default function App() {
           </Suspense>
         )}
       </BrowserRouter>
-    </>
+      <PwaInstallBanner />
+    </MotionConfig>
   );
 }
