@@ -1,0 +1,583 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Agent;
+use App\Models\Booking;
+use App\Models\BookingAmendment;
+use App\Models\BookingCancellation;
+use App\Models\BookingPaymentSchedule;
+use App\Models\BookingService;
+use App\Models\BookingStatusHistory;
+use App\Models\Company;
+use App\Models\CreditDebitNote;
+use App\Models\Invoice;
+use App\Models\Quotation;
+use App\Models\Refund;
+use App\Services\AuditService;
+use App\Services\CommunicationService;
+use App\Services\NumberingService;
+use App\Services\SettlementService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+class BookingController extends Controller
+{
+    public function __construct(
+        private readonly AuditService $auditService,
+        private readonly NumberingService $numberingService,
+        private readonly SettlementService $settlementService,
+        private readonly CommunicationService $commService
+    ) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
+        $query = Booking::with(['customer:id,name', 'agent:id,trading_name', 'quotation:id,quotation_no,revision_no']);
+
+        if ($search = $request->string('search')->trim()->toString()) {
+            $query->where('booking_no', 'like', "%{$search}%");
+        }
+        if ($fin = $request->string('financial_status')->trim()->toString()) {
+            $query->where('financial_status', $fin);
+        }
+        if ($ops = $request->string('operations_status')->trim()->toString()) {
+            $query->where('operations_status', $ops);
+        }
+
+        $paginated = $query->orderByDesc('created_at')->paginate($perPage);
+
+        return response()->json([
+            'data' => $paginated->items(),
+            'meta' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page' => $paginated->lastPage(),
+                'per_page' => $paginated->perPage(),
+                'total' => $paginated->total(),
+            ],
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'quotation_id' => ['nullable', 'uuid', 'exists:quotations,id'],
+            'approved_exception' => ['sometimes', 'boolean'],
+            'booking_type' => ['sometimes', 'in:B2B,B2C'],
+            'customer_id' => ['nullable', 'uuid', 'exists:customers,id'],
+            'agent_id' => ['nullable', 'uuid', 'exists:agents,id'],
+            'booking_date' => ['sometimes', 'date'],
+            'travel_start' => ['nullable', 'date'],
+            'travel_end' => ['nullable', 'date', 'after_or_equal:travel_start'],
+            'advance_required' => ['sometimes', 'numeric', 'min:0'],
+            'advance_received' => ['sometimes', 'numeric', 'min:0'],
+            'special_instructions' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $user = $request->user();
+        $company = Company::active();
+        $quotation = null;
+
+        if (!empty($data['quotation_id'])) {
+            $quotation = Quotation::with('items')->findOrFail($data['quotation_id']);
+            if ($quotation->status !== 'accepted') {
+                throw ValidationException::withMessages([
+                    'quotation_id' => ['Only an accepted quotation revision can be converted to a booking.'],
+                ]);
+            }
+
+            // X-12: One accepted revision creates at most one booking
+            $rev = $quotation->accepted_revision ?? $quotation->revision_no;
+            if (Booking::where('quotation_id', $quotation->id)->where('accepted_revision', $rev)->exists()) {
+                throw new HttpException(409, 'A booking already exists for this accepted quotation revision.');
+            }
+        } elseif (!($data['approved_exception'] ?? false) || !$user->hasPermission('bookings', 'approve')) {
+            throw ValidationException::withMessages([
+                'quotation_id' => ['Booking requires an accepted quotation or an authorised exception.'],
+            ]);
+        }
+
+        $booking = DB::transaction(function () use ($data, $company, $quotation, $user) {
+            $bookingNo = $this->numberingService->nextNumber($company->id, 'booking');
+
+            $selling = $quotation ? (string) $quotation->subtotal : '0.00';
+            $discount = $quotation ? (string) $quotation->discount_total : '0.00';
+            $tax = $quotation ? (string) $quotation->tax_total : '0.00';
+            $total = $quotation ? (string) $quotation->grand_total : '0.00';
+
+            $advReq = number_format((float) ($data['advance_required'] ?? 0), 2, '.', '');
+            $advRec = number_format((float) ($data['advance_received'] ?? 0), 2, '.', '');
+            $balance = bcsub($total, $advRec, 2);
+            if (bccomp($balance, '0.00', 2) < 0) {
+                $balance = '0.00';
+            }
+
+            $finStatus = 'awaiting_advance';
+            if (bccomp($total, '0.00', 2) > 0 && bccomp($advRec, $total, 2) >= 0) {
+                $finStatus = 'fully_paid';
+            } elseif (bccomp($advRec, '0.00', 2) > 0) {
+                $finStatus = 'partially_paid';
+            }
+
+            $booking = Booking::create([
+                'company_id' => $company->id,
+                'booking_no' => $bookingNo,
+                'booking_type' => $data['booking_type'] ?? ($quotation?->agent_id ? 'B2B' : 'B2C'),
+                'lead_id' => $quotation?->lead_id,
+                'quotation_id' => $quotation?->id,
+                'accepted_revision' => $quotation ? ($quotation->accepted_revision ?? $quotation->revision_no) : null,
+                'customer_id' => $data['customer_id'] ?? $quotation?->customer_id,
+                'agent_id' => $data['agent_id'] ?? $quotation?->agent_id,
+                'booking_date' => $data['booking_date'] ?? now('Asia/Kolkata')->toDateString(),
+                'travel_start' => $data['travel_start'] ?? $quotation?->travel_start,
+                'travel_end' => $data['travel_end'] ?? $quotation?->travel_end,
+                'pax' => $quotation?->pax_snapshot,
+                'selling_value' => $selling,
+                'discount' => $discount,
+                'tax' => $tax,
+                'total' => $total,
+                'advance_required' => $advReq,
+                'advance_received' => $advRec,
+                'balance' => $balance,
+                'financial_status' => $finStatus,
+                'operations_status' => 'pending',
+                'special_instructions' => $data['special_instructions'] ?? null,
+                'version' => 1,
+            ]);
+
+            if ($quotation) {
+                foreach ($quotation->items as $item) {
+                    BookingService::create([
+                        'booking_id' => $booking->id,
+                        'service_type' => $item->service_type,
+                        'description' => $item->description,
+                        'cost' => $item->cost_snapshot,
+                        'selling_value' => $item->total,
+                    ]);
+                }
+            }
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'status_type' => 'operations',
+                'from_status' => null,
+                'to_status' => 'pending',
+                'actor_id' => $user->id,
+                'remarks' => 'Booking created',
+                'occurred_at' => now(),
+            ]);
+
+            $this->auditService->log('booking.create', 'booking', $booking->id, null, $booking->toArray());
+
+            return $booking;
+        });
+
+        return response()->json([
+            'data' => $booking->fresh(['services', 'customer', 'agent', 'quotation']),
+        ], 201);
+    }
+
+    public function show(Booking $booking): JsonResponse
+    {
+        $booking->load([
+            'customer',
+            'agent',
+            'quotation',
+            'travellers',
+            'services.supplier:id,name',
+            'amendments',
+            'cancellation',
+            'paymentSchedules',
+            'statusHistory',
+        ]);
+
+        return response()->json(['data' => $booking]);
+    }
+
+    public function confirm(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cancelled booking cannot be confirmed.');
+        }
+
+        // BR-003/BR-004: requires recorded advance >= advance_required OR credit approved
+        $hasAdvance = bccomp((string) $booking->advance_received, (string) $booking->advance_required, 2) >= 0;
+        $hasCredit = $booking->credit_approved_by !== null;
+
+        if (!$hasAdvance && !$hasCredit) {
+            throw ValidationException::withMessages([
+                'advance_received' => ['Confirmation requires recorded advance payment or approved credit override.'],
+            ]);
+        }
+
+        // X-22: Agent credit-limit breach blocks confirmation without override
+        if ($booking->agent_id && !$hasCredit) {
+            $agent = Agent::find($booking->agent_id);
+            if ($agent && bccomp((string) $agent->credit_limit, '0.00', 2) > 0) {
+                $exposure = $this->settlementService->agentExposure($agent->id);
+                $invoicedForBooking = Invoice::where('booking_id', $booking->id)->where('status', '!=', 'draft')->exists();
+                $projected = $invoicedForBooking ? $exposure : bcadd($exposure, (string) $booking->balance, 2);
+                if (bccomp($projected, (string) $agent->credit_limit, 2) > 0) {
+                    throw ValidationException::withMessages([
+                        'credit_limit' => ["Agent credit limit ({$agent->credit_limit}) breached (projected exposure {$projected}). Authorised credit override required."],
+                    ]);
+                }
+            }
+        }
+
+        $old = $booking->operations_status;
+        $booking->update([
+            'operations_status' => 'confirmed',
+            'version' => $booking->version + 1,
+        ]);
+
+        BookingStatusHistory::create([
+            'booking_id' => $booking->id,
+            'status_type' => 'operations',
+            'from_status' => $old,
+            'to_status' => 'confirmed',
+            'actor_id' => $request->user()->id,
+            'remarks' => 'Booking confirmed',
+            'occurred_at' => now(),
+        ]);
+
+        $this->auditService->log('booking.confirm', 'booking', $booking->id, ['operations_status' => $old], ['operations_status' => 'confirmed']);
+
+        return response()->json(['data' => $booking->fresh()]);
+    }
+
+    public function approveCredit(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cannot approve credit on a cancelled booking.');
+        }
+
+        $booking->update([
+            'credit_approved_by' => $request->user()->id,
+            'version' => $booking->version + 1,
+        ]);
+
+        $this->auditService->log('booking.approve_credit', 'booking', $booking->id, null, [
+            'credit_approved_by' => $request->user()->id,
+        ]);
+
+        return response()->json(['data' => $booking->fresh()]);
+    }
+
+    public function addAmendment(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cancelled booking is read-only and cannot be amended.');
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
+            'new_values' => ['required', 'array'],
+            'amount_delta' => ['required', 'numeric'],
+        ]);
+
+        $oldValues = [
+            'travel_start' => $booking->travel_start?->toDateString(),
+            'travel_end' => $booking->travel_end?->toDateString(),
+            'total' => $booking->total,
+            'special_instructions' => $booking->special_instructions,
+        ];
+
+        $nextNo = (int) $booking->amendments()->max('amendment_no') + 1;
+
+        $amendment = BookingAmendment::create([
+            'booking_id' => $booking->id,
+            'amendment_no' => $nextNo,
+            'reason' => $data['reason'],
+            'old_values' => $oldValues,
+            'new_values' => $data['new_values'],
+            'amount_delta' => number_format((float) $data['amount_delta'], 2, '.', ''),
+            'approval_status' => 'pending',
+            'requested_by' => $request->user()->id,
+        ]);
+
+        $this->auditService->log('booking.amendment_request', 'booking_amendment', $amendment->id, null, $amendment->toArray());
+
+        return response()->json(['data' => $amendment], 201);
+    }
+
+    public function approveAmendment(Request $request, BookingAmendment $amendment): JsonResponse
+    {
+        if ($amendment->approval_status !== 'pending') {
+            throw new HttpException(400, 'Amendment already processed.');
+        }
+
+        $booking = Booking::findOrFail($amendment->booking_id);
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cannot approve amendment on a cancelled booking.');
+        }
+
+        DB::transaction(function () use ($request, $amendment, $booking) {
+            $newTotal = bcadd((string) $booking->total, (string) $amendment->amount_delta, 2);
+            if (bccomp($newTotal, '0.00', 2) < 0) {
+                $newTotal = '0.00';
+            }
+            $newBalance = bcsub($newTotal, (string) $booking->advance_received, 2);
+            if (bccomp($newBalance, '0.00', 2) < 0) {
+                $newBalance = '0.00';
+            }
+
+            $updates = [
+                'total' => $newTotal,
+                'balance' => $newBalance,
+                'version' => $booking->version + 1,
+            ];
+
+            if (!empty($amendment->new_values['travel_start'])) {
+                $updates['travel_start'] = $amendment->new_values['travel_start'];
+            }
+            if (!empty($amendment->new_values['travel_end'])) {
+                $updates['travel_end'] = $amendment->new_values['travel_end'];
+            }
+            if (array_key_exists('special_instructions', $amendment->new_values)) {
+                $updates['special_instructions'] = $amendment->new_values['special_instructions'];
+            }
+
+            $booking->update($updates);
+            $amendment->update([
+                'approval_status' => 'approved',
+                'approved_by' => $request->user()->id,
+            ]);
+
+            $this->auditService->log('booking.amendment_approve', 'booking_amendment', $amendment->id, null, [
+                'new_total' => $newTotal,
+            ]);
+        });
+
+        return response()->json(['data' => $amendment->fresh()]);
+    }
+
+    public function rejectAmendment(Request $request, BookingAmendment $amendment): JsonResponse
+    {
+        if ($amendment->approval_status !== 'pending') {
+            throw new HttpException(400, 'Amendment already processed.');
+        }
+
+        $amendment->update([
+            'approval_status' => 'rejected',
+            'approved_by' => $request->user()->id,
+        ]);
+
+        $this->auditService->log('booking.amendment_reject', 'booking_amendment', $amendment->id);
+
+        return response()->json(['data' => $amendment->fresh()]);
+    }
+
+    public function cancel(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Booking is already cancelled.');
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
+            'charges' => ['required', 'numeric', 'min:0'],
+            'issue_credit_note' => ['sometimes', 'boolean'],
+        ]);
+
+        // Step 12 / TC-015 full: Posted invoice requires credit note on cancellation
+        $postedInvoices = Invoice::where('booking_id', $booking->id)
+            ->whereIn('status', ['posted', 'partially_paid', 'paid', 'overdue'])
+            ->get();
+
+        foreach ($postedInvoices as $inv) {
+            $hasNote = CreditDebitNote::where('original_invoice_id', $inv->id)->where('note_type', 'credit_note')->exists();
+            if (!$hasNote && !($data['issue_credit_note'] ?? false)) {
+                throw ValidationException::withMessages([
+                    'issue_credit_note' => ["Booking has posted invoice {$inv->invoice_no}; credit note is required for cancellation."],
+                ]);
+            }
+        }
+
+        $charges = number_format((float) $data['charges'], 2, '.', '');
+        $refundDue = bcsub((string) $booking->advance_received, $charges, 2);
+        if (bccomp($refundDue, '0.00', 2) < 0) {
+            $refundDue = '0.00';
+        }
+
+        DB::transaction(function () use ($request, $booking, $data, $charges, $refundDue, $postedInvoices) {
+            foreach ($postedInvoices as $inv) {
+                $hasNote = CreditDebitNote::where('original_invoice_id', $inv->id)->where('note_type', 'credit_note')->exists();
+                if (!$hasNote) {
+                    $this->settlementService->createCreditNote([
+                        'original_invoice_id' => $inv->id,
+                        'note_date' => now('Asia/Kolkata')->toDateString(),
+                        'taxable_value' => (string) $inv->taxable_total,
+                        'reason' => "Booking cancellation: {$data['reason']}",
+                    ], $request->user());
+                }
+            }
+
+            if (bccomp($refundDue, '0.00', 2) > 0) {
+                Refund::create([
+                    'company_id' => $booking->company_id,
+                    'booking_id' => $booking->id,
+                    'party_type' => $booking->agent_id ? 'agent' : 'customer',
+                    'party_id' => $booking->agent_id ?? $booking->customer_id,
+                    'amount' => $refundDue,
+                    'reason' => $data['reason'],
+                    'mode' => 'bank_transfer',
+                    'status' => 'pending',
+                    'requested_by' => $request->user()->id,
+                ]);
+            }
+            BookingCancellation::create([
+                'booking_id' => $booking->id,
+                'reason' => $data['reason'],
+                'cancelled_at' => now(),
+                'charges' => $charges,
+                'refund_due' => $refundDue,
+                'status' => 'processed',
+                'cancelled_by' => $request->user()->id,
+            ]);
+
+            $oldOps = $booking->operations_status;
+            $newFin = bccomp($refundDue, '0.00', 2) > 0 ? 'refund_due' : $booking->financial_status;
+
+            $booking->update([
+                'operations_status' => 'cancelled',
+                'financial_status' => $newFin,
+                'version' => $booking->version + 1,
+            ]);
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'status_type' => 'operations',
+                'from_status' => $oldOps,
+                'to_status' => 'cancelled',
+                'actor_id' => $request->user()->id,
+                'remarks' => $data['reason'],
+                'occurred_at' => now(),
+            ]);
+
+            $this->auditService->log('booking.cancel', 'booking', $booking->id, ['operations_status' => $oldOps], [
+                'operations_status' => 'cancelled',
+                'charges' => $charges,
+                'refund_due' => $refundDue,
+            ]);
+        });
+
+        return response()->json(['data' => $booking->fresh(['cancellation', 'statusHistory'])]);
+    }
+
+    public function paymentSchedule(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cancelled booking cannot be modified.');
+        }
+
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.due_date' => ['required', 'date'],
+            'items.*.amount' => ['required', 'numeric', 'min:0.01'],
+        ]);
+
+        DB::transaction(function () use ($booking, $data) {
+            $booking->paymentSchedules()->delete();
+            foreach ($data['items'] as $item) {
+                BookingPaymentSchedule::create([
+                    'booking_id' => $booking->id,
+                    'due_date' => $item['due_date'],
+                    'amount' => number_format((float) $item['amount'], 2, '.', ''),
+                    'status' => 'pending',
+                ]);
+            }
+        });
+
+        return response()->json(['data' => $booking->paymentSchedules()->get()]);
+    }
+
+    public function complete(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cancelled booking cannot be completed.');
+        }
+
+        $old = $booking->operations_status;
+        $booking->update(['operations_status' => 'completed', 'version' => $booking->version + 1]);
+        BookingStatusHistory::create([
+            'booking_id' => $booking->id,
+            'status_type' => 'operations',
+            'from_status' => $old,
+            'to_status' => 'completed',
+            'actor_id' => $request->user()->id,
+            'occurred_at' => now(),
+        ]);
+
+        return response()->json(['data' => $booking->fresh()]);
+    }
+
+    public function sendConfirmation(Request $request, Booking $booking): JsonResponse
+    {
+        $recipient = $booking->customer?->email ?? $booking->agent?->email ?? $booking->customer?->mobile ?? $booking->agent?->mobile;
+        $msg = null;
+        if ($recipient) {
+            $msg = $this->commService->dispatchMessage([
+                'recipient' => $recipient,
+                'channel' => $request->input('channel', 'email'),
+                'body' => "Booking {$booking->booking_no} confirmed. Travel: {$booking->travel_start} to {$booking->travel_end}.",
+                'related_type' => $booking->agent_id ? 'agent' : 'customer',
+                'related_id' => $booking->agent_id ?? $booking->customer_id,
+            ], $request->user());
+        }
+        $this->auditService->log('booking.send_confirmation', 'booking', $booking->id);
+        return response()->json(['data' => ['status' => $msg?->status ?? 'queued', 'message_id' => $msg?->message_id]]);
+    }
+
+    public function generateDocuments(Booking $booking): JsonResponse
+    {
+        $this->auditService->log('booking.generate_documents', 'booking', $booking->id);
+        return response()->json([
+            'data' => [
+                'booking_no' => $booking->booking_no,
+                'documents' => ['confirmation_voucher', 'itinerary_summary'],
+            ],
+        ]);
+    }
+
+    public function generateInvoice(Request $request, Booking $booking): JsonResponse
+    {
+        $taxCode = \App\Models\TaxCode::where('is_active', true)->first();
+        if (!$taxCode) {
+            throw new HttpException(422, 'No active tax code configured.');
+        }
+        $company = Company::active();
+        $inv = \App\Models\Invoice::create([
+            'company_id' => $company->id,
+            'invoice_type' => 'tax_invoice',
+            'invoice_date' => now('Asia/Kolkata')->toDateString(),
+            'customer_id' => $booking->customer_id,
+            'agent_id' => $booking->agent_id,
+            'booking_id' => $booking->id,
+            'place_of_supply' => $company->state_code ?? '27',
+            'taxable_total' => $booking->total,
+            'tax_total' => '0.00',
+            'grand_total' => $booking->total,
+            'status' => 'draft',
+        ]);
+        \App\Models\InvoiceItem::create([
+            'invoice_id' => $inv->id,
+            'description' => "Booking {$booking->booking_no}",
+            'sac' => $taxCode->sac,
+            'qty' => '1.00',
+            'rate' => $booking->total,
+            'taxable_value' => $booking->total,
+            'tax_code_id' => $taxCode->id,
+            'cgst' => '0.00',
+            'sgst' => '0.00',
+            'igst' => '0.00',
+            'cess' => '0.00',
+            'total' => $booking->total,
+        ]);
+        return response()->json(['data' => $inv->fresh('items')], 201);
+    }
+}

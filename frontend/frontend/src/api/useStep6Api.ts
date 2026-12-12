@@ -1,0 +1,199 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiRequest, PaginatedResponse } from './justToursClient';
+
+export interface PackageRecord {
+  id: string;
+  package_code: string;
+  name: string;
+  category: 'domestic' | 'international';
+  duration_days: number;
+  duration_nights: number;
+  hotel_category: string | null;
+  meal_plan: string | null;
+  status: string;
+  markup?: string;
+  discount: string;
+  commission?: string;
+  selling_price: string;
+  approval_status: string;
+  created_at: string;
+}
+
+export interface PackageDayRecord {
+  id: string;
+  package_id: string;
+  day_no: number;
+  destination_id: string | null;
+  hotel_id: string | null;
+  title: string | null;
+  sightseeing: string | null;
+  activities: string | null;
+  meals: string | null;
+  transport: string | null;
+  description: string | null;
+}
+
+export interface PackageServiceRecord {
+  id: string;
+  service_type: string;
+  vendor_id: string | null;
+  description: string;
+  quantity: string;
+  unit: string;
+  nights_days: number;
+  unit_cost: string;
+  taxable_treatment: string;
+  total_cost: string;
+}
+
+export interface PackageTotals {
+  base_cost?: string;
+  markup?: string;
+  discount: string;
+  commission?: string;
+  selling_price: string;
+  gross_margin?: string;
+  margin_percent?: string;
+}
+
+export interface PackageDetailRecord extends PackageRecord {
+  days: PackageDayRecord[];
+  services?: PackageServiceRecord[];
+  totals?: PackageTotals;
+}
+
+export interface PackagePreviewData {
+  id: string;
+  package_code: string;
+  name: string;
+  category: string;
+  duration_days: number;
+  duration_nights: number;
+  hotel_category: string | null;
+  meal_plan: string | null;
+  selling_price: string;
+  days: PackageDayRecord[];
+}
+
+function qs(params: Record<string, string | number | undefined>): string {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '') sp.set(k, String(v));
+  });
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export function usePackagesQuery(params: { search?: string; category?: string; status?: string; page?: number; page_size?: number }) {
+  return useQuery({
+    queryKey: ['packages', params],
+    queryFn: () => apiRequest<PaginatedResponse<PackageRecord>>(`/packages${qs(params)}`),
+  });
+}
+
+export function usePackageDetailQuery(id: string | null) {
+  return useQuery({
+    queryKey: ['packages', id],
+    queryFn: () => apiRequest<{ data: PackageDetailRecord }>(`/packages/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function usePackagePreviewQuery(id: string | null) {
+  return useQuery({
+    queryKey: ['packages', id, 'preview'],
+    queryFn: () => apiRequest<{ data: PackagePreviewData }>(`/packages/${id}/preview`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useCreatePackageMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: Record<string, unknown>) =>
+      apiRequest<{ data: PackageRecord }>('/packages', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey: `pkg-${crypto.randomUUID()}`,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['packages'] }),
+  });
+}
+
+export function useUpdatePackageMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) =>
+      apiRequest<{ data: PackageDetailRecord }>(`/packages/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages'] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.id] });
+    },
+  });
+}
+
+export function useAddPackageDayMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) =>
+      apiRequest(`/packages/${id}/days`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['packages', vars.id] }),
+  });
+}
+
+export function useReorderPackageDaysMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, day_ids }: { id: string; day_ids: string[] }) =>
+      apiRequest(`/packages/${id}/days/reorder`, {
+        method: 'POST',
+        body: JSON.stringify({ day_ids }),
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['packages', vars.id] }),
+  });
+}
+
+export function useAddPackageCostMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) =>
+      apiRequest(`/packages/${id}/costs`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['packages', vars.id] }),
+  });
+}
+
+export function useCalculatePackageMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload?: { markup?: string; discount?: string; commission?: string } }) =>
+      apiRequest<{ data: PackageTotals }>(`/packages/${id}/calculate`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages'] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.id] });
+    },
+  });
+}
+
+export function useClonePackageMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, package_code }: { id: string; package_code: string }) =>
+      apiRequest(`/packages/${id}/clone`, {
+        method: 'POST',
+        body: JSON.stringify({ package_code }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['packages'] }),
+  });
+}

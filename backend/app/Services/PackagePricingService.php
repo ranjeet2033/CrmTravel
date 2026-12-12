@@ -1,0 +1,71 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Package;
+
+class PackagePricingService
+{
+    public function round2(string $val): string
+    {
+        // Half-up rounding using bcmath
+        if (str_starts_with($val, '-')) {
+            return bcsub($val, '0.005', 2);
+        }
+        return bcadd($val, '0.005', 2);
+    }
+
+    public function computeLineTotal(string $quantity, int $nightsDays, string $unitCost): string
+    {
+        $qtyTimesNights = bcmul($quantity, (string) max(1, $nightsDays), 4);
+        $raw = bcmul($qtyTimesNights, $unitCost, 4);
+        return $this->round2($raw);
+    }
+
+    public function calculateTotals(Package $package): array
+    {
+        $package->loadMissing('services');
+        $baseCost = '0.00';
+
+        foreach ($package->services as $svc) {
+            $lineTotal = $this->computeLineTotal(
+                (string) $svc->quantity,
+                (int) $svc->nights_days,
+                (string) $svc->unit_cost
+            );
+            if ($lineTotal !== (string) $svc->total_cost) {
+                $svc->update(['total_cost' => $lineTotal]);
+            }
+            $baseCost = bcadd($baseCost, $lineTotal, 2);
+        }
+
+        $markup = (string) ($package->markup ?? '0.00');
+        $discount = (string) ($package->discount ?? '0.00');
+        $commission = (string) ($package->commission ?? '0.00');
+
+        // selling_price = base_cost + markup - discount - commission (never negative)
+        $gross = bcadd($baseCost, $markup, 2);
+        $afterDiscount = bcsub($gross, $discount, 2);
+        $selling = bcsub($afterDiscount, $commission, 2);
+        if (bccomp($selling, '0.00', 2) < 0) {
+            $selling = '0.00';
+        }
+
+        $package->update(['selling_price' => $selling]);
+
+        $margin = bcsub($selling, $baseCost, 2);
+        $marginPercent = bccomp($selling, '0.00', 2) > 0
+            ? $this->round2(bcmul(bcdiv($margin, $selling, 6), '100', 4))
+            : '0.00';
+
+        return [
+            'base_cost' => $baseCost,
+            'markup' => number_format((float) $markup, 2, '.', ''),
+            'discount' => number_format((float) $discount, 2, '.', ''),
+            'commission' => number_format((float) $commission, 2, '.', ''),
+            'selling_price' => $selling,
+            'gross_margin' => $margin,
+            'margin_percent' => $marginPercent,
+        ];
+    }
+}

@@ -1,0 +1,362 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\Package;
+use App\Models\PackageDay;
+use App\Models\PackageService;
+use App\Models\User;
+use App\Services\AuditService;
+use App\Services\PackagePricingService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class PackageController extends Controller
+{
+    public function __construct(
+        private readonly AuditService $auditService,
+        private readonly PackagePricingService $pricingService
+    ) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
+        $query = Package::query();
+
+        if ($search = $request->string('search')->trim()->toString()) {
+            $query->where(function ($q) use ($search) {
+                $q->where('package_code', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%");
+            });
+        }
+        if ($cat = $request->string('category')->trim()->toString()) {
+            $query->where('category', $cat);
+        }
+        if ($status = $request->string('status')->trim()->toString()) {
+            $query->where('status', $status);
+        }
+
+        $paginated = $query->orderByDesc('created_at')->paginate($perPage);
+        $canSeeCosts = $user->hasPermission('packages', 'reveal');
+
+        return response()->json([
+            'data' => $paginated->getCollection()->map(fn (Package $p) => $this->formatPackage($p, $canSeeCosts)),
+            'meta' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page' => $paginated->lastPage(),
+                'per_page' => $paginated->perPage(),
+                'total' => $paginated->total(),
+            ],
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'package_code' => ['required', 'string', 'max:40'],
+            'name' => ['required', 'string', 'max:200'],
+            'category' => ['required', 'in:domestic,international'],
+            'duration_days' => ['required', 'integer', 'min:1', 'max:90'],
+            'duration_nights' => ['required', 'integer', 'min:0', 'max:90'],
+            'hotel_category' => ['nullable', 'string', 'max:60'],
+            'meal_plan' => ['nullable', 'in:EP,CP,MAP,AP'],
+            'markup' => ['sometimes', 'numeric', 'min:0'],
+            'discount' => ['sometimes', 'numeric', 'min:0'],
+            'commission' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        if (Package::withTrashed()->where('package_code', $data['package_code'])->exists()) {
+            throw ValidationException::withMessages(['package_code' => ['Package code already exists.']]);
+        }
+
+        $pkg = Package::create([
+            'company_id' => Company::active()->id,
+            ...$data,
+            'status' => 'draft',
+            'approval_status' => 'pending',
+        ]);
+
+        $this->auditService->log('package.create', 'package', $pkg->id, null, $pkg->toArray());
+        $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
+
+        return response()->json(['data' => $this->formatPackage($pkg, $canSeeCosts)], 201);
+    }
+
+    public function show(Request $request, Package $package): JsonResponse
+    {
+        $package->load(['days.destination:id,name', 'days.hotel:id,name', 'services.vendor:id,name', 'destinations:id,name']);
+        $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
+
+        return response()->json(['data' => $this->formatPackageDetail($package, $canSeeCosts)]);
+    }
+
+    public function update(Request $request, Package $package): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['sometimes', 'string', 'max:200'],
+            'category' => ['sometimes', 'in:domestic,international'],
+            'duration_days' => ['sometimes', 'integer', 'min:1', 'max:90'],
+            'duration_nights' => ['sometimes', 'integer', 'min:0', 'max:90'],
+            'hotel_category' => ['nullable', 'string', 'max:60'],
+            'meal_plan' => ['nullable', 'in:EP,CP,MAP,AP'],
+            'status' => ['sometimes', 'in:draft,active,inactive'],
+            'markup' => ['sometimes', 'numeric', 'min:0'],
+            'discount' => ['sometimes', 'numeric', 'min:0'],
+            'commission' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        $before = $package->toArray();
+        $package->update($data);
+        $this->pricingService->calculateTotals($package);
+        $this->auditService->log('package.update', 'package', $package->id, $before, $package->fresh()->toArray());
+
+        $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
+        return response()->json(['data' => $this->formatPackageDetail($package->fresh(['days', 'services', 'destinations']), $canSeeCosts)]);
+    }
+
+    public function addDay(Request $request, Package $package): JsonResponse
+    {
+        $data = $request->validate([
+            'day_no' => ['required', 'integer', 'min:1', 'max:90'],
+            'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
+            'hotel_id' => ['nullable', 'uuid', 'exists:hotels,id'],
+            'title' => ['nullable', 'string', 'max:180'],
+            'sightseeing' => ['nullable', 'string', 'max:2000'],
+            'activities' => ['nullable', 'string', 'max:2000'],
+            'meals' => ['nullable', 'string', 'max:120'],
+            'transport' => ['nullable', 'string', 'max:120'],
+            'description' => ['nullable', 'string', 'max:4000'],
+        ]);
+
+        // X-09: duplicate day number rejected
+        if (PackageDay::where('package_id', $package->id)->where('day_no', $data['day_no'])->exists()) {
+            throw ValidationException::withMessages([
+                'day_no' => ["Day {$data['day_no']} already exists in this package."],
+            ]);
+        }
+
+        $day = PackageDay::create([
+            'package_id' => $package->id,
+            ...$data,
+        ]);
+
+        $this->auditService->log('package.day_add', 'package_day', $day->id, null, $day->toArray());
+
+        return response()->json(['data' => $day], 201);
+    }
+
+    public function updateDay(Request $request, PackageDay $day): JsonResponse
+    {
+        $data = $request->validate([
+            'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
+            'hotel_id' => ['nullable', 'uuid', 'exists:hotels,id'],
+            'title' => ['nullable', 'string', 'max:180'],
+            'sightseeing' => ['nullable', 'string', 'max:2000'],
+            'activities' => ['nullable', 'string', 'max:2000'],
+            'meals' => ['nullable', 'string', 'max:120'],
+            'transport' => ['nullable', 'string', 'max:120'],
+            'description' => ['nullable', 'string', 'max:4000'],
+        ]);
+
+        $day->update($data);
+        $this->auditService->log('package.day_update', 'package_day', $day->id, null, $day->fresh()->toArray());
+
+        return response()->json(['data' => $day->fresh()]);
+    }
+
+    public function reorderDays(Request $request, Package $package): JsonResponse
+    {
+        $data = $request->validate([
+            'day_ids' => ['required', 'array', 'min:1'],
+            'day_ids.*' => ['uuid'],
+        ]);
+
+        DB::transaction(function () use ($package, $data) {
+            // Offset first to avoid unique (package_id, day_no) collision
+            foreach ($data['day_ids'] as $idx => $dayId) {
+                PackageDay::where('package_id', $package->id)
+                    ->where('id', $dayId)
+                    ->update(['day_no' => 10000 + $idx + 1]);
+            }
+            foreach ($data['day_ids'] as $idx => $dayId) {
+                PackageDay::where('package_id', $package->id)
+                    ->where('id', $dayId)
+                    ->update(['day_no' => $idx + 1]);
+            }
+        });
+
+        $this->auditService->log('package.days_reorder', 'package', $package->id, null, ['day_ids' => $data['day_ids']]);
+
+        return response()->json(['data' => $package->days()->get()]);
+    }
+
+    public function addCost(Request $request, Package $package): JsonResponse
+    {
+        $data = $request->validate([
+            'service_type' => ['required', 'in:hotel,transport,flight,activity,guide,visa,other'],
+            'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'description' => ['required', 'string', 'max:255'],
+            'quantity' => ['required', 'numeric', 'min:0.01'],
+            'unit' => ['required', 'string', 'max:30'],
+            'nights_days' => ['required', 'integer', 'min:1', 'max:90'],
+            'unit_cost' => ['required', 'numeric', 'min:0'],
+            'taxable_treatment' => ['sometimes', 'in:standard,exempt,zero_rated'],
+        ]);
+
+        $totalCost = $this->pricingService->computeLineTotal(
+            (string) $data['quantity'],
+            (int) $data['nights_days'],
+            (string) $data['unit_cost']
+        );
+
+        $svc = PackageService::create([
+            'package_id' => $package->id,
+            ...$data,
+            'total_cost' => $totalCost,
+        ]);
+
+        $totals = $this->pricingService->calculateTotals($package);
+        $this->auditService->log('package.cost_add', 'package_service', $svc->id, null, $svc->toArray());
+
+        return response()->json([
+            'data' => [
+                'service' => $svc,
+                'totals' => $totals,
+            ],
+        ], 201);
+    }
+
+    public function calculate(Request $request, Package $package): JsonResponse
+    {
+        $data = $request->validate([
+            'markup' => ['sometimes', 'numeric', 'min:0'],
+            'discount' => ['sometimes', 'numeric', 'min:0'],
+            'commission' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        if (!empty($data)) {
+            $package->update($data);
+        }
+
+        $totals = $this->pricingService->calculateTotals($package->fresh());
+        $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
+
+        if (!$canSeeCosts) {
+            return response()->json([
+                'data' => [
+                    'selling_price' => $totals['selling_price'],
+                    'discount' => $totals['discount'],
+                ],
+            ]);
+        }
+
+        return response()->json(['data' => $totals]);
+    }
+
+    public function preview(Package $package): JsonResponse
+    {
+        $package->load(['days.destination:id,name', 'days.hotel:id,name']);
+
+        // Client-facing preview NEVER exposes internal costs or margins
+        return response()->json([
+            'data' => [
+                'id' => $package->id,
+                'package_code' => $package->package_code,
+                'name' => $package->name,
+                'category' => $package->category,
+                'duration_days' => $package->duration_days,
+                'duration_nights' => $package->duration_nights,
+                'hotel_category' => $package->hotel_category,
+                'meal_plan' => $package->meal_plan,
+                'selling_price' => $package->selling_price,
+                'days' => $package->days,
+            ],
+        ]);
+    }
+
+    public function clone(Request $request, Package $package): JsonResponse
+    {
+        $data = $request->validate([
+            'package_code' => ['required', 'string', 'max:40'],
+            'name' => ['sometimes', 'string', 'max:200'],
+        ]);
+
+        if (Package::withTrashed()->where('package_code', $data['package_code'])->exists()) {
+            throw ValidationException::withMessages(['package_code' => ['Package code already exists.']]);
+        }
+
+        $cloned = DB::transaction(function () use ($package, $data) {
+            $newPkg = $package->replicate();
+            $newPkg->package_code = $data['package_code'];
+            $newPkg->name = $data['name'] ?? ($package->name . ' (Copy)');
+            $newPkg->status = 'draft';
+            $newPkg->approval_status = 'pending';
+            $newPkg->save();
+
+            foreach ($package->days as $day) {
+                $newDay = $day->replicate();
+                $newDay->package_id = $newPkg->id;
+                $newDay->save();
+            }
+
+            foreach ($package->services as $svc) {
+                $newSvc = $svc->replicate();
+                $newSvc->package_id = $newPkg->id;
+                $newSvc->save();
+            }
+
+            return $newPkg;
+        });
+
+        $this->auditService->log('package.clone', 'package', $cloned->id, ['source_id' => $package->id], $cloned->toArray());
+        $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
+
+        return response()->json(['data' => $this->formatPackage($cloned, $canSeeCosts)], 201);
+    }
+
+    private function formatPackage(Package $p, bool $canSeeCosts): array
+    {
+        $base = [
+            'id' => $p->id,
+            'package_code' => $p->package_code,
+            'name' => $p->name,
+            'category' => $p->category,
+            'duration_days' => $p->duration_days,
+            'duration_nights' => $p->duration_nights,
+            'hotel_category' => $p->hotel_category,
+            'meal_plan' => $p->meal_plan,
+            'status' => $p->status,
+            'discount' => $p->discount,
+            'selling_price' => $p->selling_price,
+            'approval_status' => $p->approval_status,
+            'created_at' => $p->created_at?->toIso8601String(),
+        ];
+
+        if ($canSeeCosts) {
+            $base['markup'] = $p->markup;
+            $base['commission'] = $p->commission;
+        }
+
+        return $base;
+    }
+
+    private function formatPackageDetail(Package $p, bool $canSeeCosts): array
+    {
+        $base = $this->formatPackage($p, $canSeeCosts);
+        $base['days'] = $p->days;
+        $base['destinations'] = $p->destinations;
+
+        if ($canSeeCosts) {
+            $base['services'] = $p->services;
+            $totals = $this->pricingService->calculateTotals($p);
+            $base['totals'] = $totals;
+        }
+
+        return $base;
+    }
+}

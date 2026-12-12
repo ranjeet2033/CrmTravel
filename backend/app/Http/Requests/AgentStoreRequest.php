@@ -1,0 +1,36 @@
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class AgentStoreRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rules(): array
+    {
+        return [
+            'agent_code' => ['required', 'string', 'max:40'],
+            'legal_name' => ['required', 'string', 'max:200'],
+            'trading_name' => ['required', 'string', 'max:200'],
+            'contact_name' => ['required', 'string', 'max:150'],
+            'mobile' => ['required', 'string', 'regex:/^(\+91)?[6-9]\d{9}$/', 'max:20'],
+            'email' => ['required', 'email', 'max:191'],
+            'address' => ['nullable', 'string', 'max:1000'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'pin' => ['nullable', 'string', 'regex:/^\d{6}$/'],
+            'pan' => ['nullable', 'string', 'regex:/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/'],
+            'gstin' => ['nullable', 'string', 'regex:/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/'],
+            'category' => ['sometimes', 'in:retail,corporate,dmc,consolidator'],
+            'negotiated_rate' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'commission' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'credit_limit' => ['sometimes', 'numeric', 'min:0', 'max:999999999.99'],
+            'credit_days' => ['sometimes', 'integer', 'min:0', 'max:365'],
+        ];
+    }
+}

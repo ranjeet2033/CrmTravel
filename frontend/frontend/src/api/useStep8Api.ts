@@ -1,0 +1,138 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiRequest, PaginatedResponse } from './justToursClient';
+
+export interface BookingRecord {
+  id: string;
+  booking_no: string;
+  booking_type: 'B2B' | 'B2C';
+  lead_id: string | null;
+  quotation_id: string | null;
+  accepted_revision: number | null;
+  customer_id: string | null;
+  agent_id: string | null;
+  booking_date: string;
+  travel_start: string | null;
+  travel_end: string | null;
+  selling_value: string;
+  discount: string;
+  tax: string;
+  total: string;
+  advance_required: string;
+  advance_received: string;
+  balance: string;
+  credit_approved_by: string | null;
+  financial_status: string;
+  operations_status: string;
+  special_instructions: string | null;
+  version: number;
+  created_at: string;
+  customer?: { id: string; name: string } | null;
+  agent?: { id: string; trading_name: string } | null;
+  quotation?: { id: string; quotation_no: string; revision_no: number } | null;
+}
+
+export interface BookingDetailRecord extends BookingRecord {
+  travellers: Array<{ id: string; full_name: string; nationality: string; document_ref_masked: string | null }>;
+  services: Array<{ id: string; service_type: string; description: string; cost: string; selling_value: string; supplier?: { id: string; name: string } | null }>;
+  amendments: Array<{ id: string; amendment_no: number; reason: string; old_values: Record<string, unknown>; new_values: Record<string, unknown>; amount_delta: string; approval_status: string }>;
+  cancellation: { id: string; reason: string; cancelled_at: string; charges: string; refund_due: string; status: string } | null;
+  payment_schedules: Array<{ id: string; due_date: string; amount: string; status: string }>;
+  status_history: Array<{ id: string; status_type: string; from_status: string | null; to_status: string; remarks: string | null; occurred_at: string }>;
+}
+
+function qs(params: Record<string, string | number | undefined>): string {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '') sp.set(k, String(v));
+  });
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export function useBookingsQuery(params: { search?: string; financial_status?: string; operations_status?: string; page?: number; page_size?: number }) {
+  return useQuery({
+    queryKey: ['bookings', params],
+    queryFn: () => apiRequest<PaginatedResponse<BookingRecord>>(`/bookings${qs(params)}`),
+  });
+}
+
+export function useBookingDetailQuery(id: string | null) {
+  return useQuery({
+    queryKey: ['bookings', id],
+    queryFn: () => apiRequest<{ data: BookingDetailRecord }>(`/bookings/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useCreateBookingMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: Record<string, unknown>) =>
+      apiRequest<{ data: BookingRecord }>('/bookings', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey: `bk-${crypto.randomUUID()}`,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['bookings'] }),
+  });
+}
+
+export function useBookingActionMutation(action: 'confirm' | 'approve-credit' | 'complete' | 'send-confirmation' | 'generate-documents' | 'generate-invoice') {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiRequest(`/bookings/${id}/${action}`, { method: 'POST' }),
+    onSuccess: (_, id) => {
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['bookings', id] });
+    },
+  });
+}
+
+export function useAddBookingAmendmentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: { reason: string; new_values: Record<string, unknown>; amount_delta: string } }) =>
+      apiRequest(`/bookings/${id}/amendments`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['bookings', vars.id] }),
+  });
+}
+
+export function useAmendmentActionMutation(action: 'approve' | 'reject') {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (amendmentId: string) =>
+      apiRequest(`/booking-amendments/${amendmentId}/${action}`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['bookings'] }),
+  });
+}
+
+export function useCancelBookingMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, reason, charges }: { id: string; reason: string; charges: string }) =>
+      apiRequest(`/bookings/${id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason, charges }),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['bookings', vars.id] });
+    },
+  });
+}
+
+export function useSavePaymentScheduleMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, items }: { id: string; items: Array<{ due_date: string; amount: string }> }) =>
+      apiRequest(`/bookings/${id}/payment-schedule`, {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['bookings', vars.id] }),
+  });
+}
