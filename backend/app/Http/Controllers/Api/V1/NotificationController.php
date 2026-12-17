@@ -54,4 +54,16 @@ class NotificationController extends Controller
 
         return response()->json(['data' => $notification->fresh()]);
     }
+
+    public function markAllRead(Request $request): JsonResponse
+    {
+        $updated = NotificationRecord::where('recipient_user_id', $request->user()->id)
+            ->whereNull('read_at')
+            ->update([
+                'read_at' => now(),
+                'status' => 'read',
+            ]);
+
+        return response()->json(['data' => ['marked_count' => $updated]]);
+    }
 }

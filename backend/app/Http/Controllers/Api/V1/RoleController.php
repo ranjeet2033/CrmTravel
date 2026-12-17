@@ -17,9 +17,11 @@ class RoleController extends Controller
         private readonly AuditService $auditService
     ) {}
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $roles = Role::withCount(['users', 'permissions'])->orderBy('name')->get();
+        $roles = $this->scopeCompany(Role::withCount(['users', 'permissions']), $request->user())
+            ->orderBy('name')
+            ->get();
 
         return response()->json([
             'data' => $roles->map(fn (Role $r) => [
@@ -62,8 +64,9 @@ class RoleController extends Controller
         return response()->json(['data' => $role], 201);
     }
 
-    public function show(Role $role): JsonResponse
+    public function show(Request $request, Role $role): JsonResponse
     {
+        $this->ensureSameTenant($role, $request->user());
         $role->load('permissions');
 
         return response()->json([
@@ -85,6 +88,7 @@ class RoleController extends Controller
 
     public function update(Request $request, Role $role): JsonResponse
     {
+        $this->ensureSameTenant($role, $request->user());
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:100'],
             'description' => ['nullable', 'string', 'max:255'],
@@ -97,8 +101,9 @@ class RoleController extends Controller
         return response()->json(['data' => $role->fresh()]);
     }
 
-    public function destroy(Role $role): JsonResponse
+    public function destroy(Request $request, Role $role): JsonResponse
     {
+        $this->ensureSameTenant($role, $request->user());
         if ($role->is_system) {
             throw new HttpException(403, 'System roles cannot be deleted.');
         }
@@ -112,6 +117,7 @@ class RoleController extends Controller
 
     public function syncPermissions(Request $request, Role $role): JsonResponse
     {
+        $this->ensureSameTenant($role, $request->user());
         $validated = $request->validate([
             'permission_ids' => ['required', 'array'],
             'permission_ids.*' => ['uuid', 'exists:permissions,id'],

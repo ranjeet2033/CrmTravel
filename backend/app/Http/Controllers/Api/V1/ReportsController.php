@@ -33,11 +33,14 @@ class ReportsController extends Controller
         private readonly AuditService $auditService
     ) {}
 
-    public function definitions(): JsonResponse
+    public function definitions(Request $request): JsonResponse
     {
+        $companyId = $this->tenantCompanyId($request->user());
         return response()->json([
             'data' => ReportDefinition::orderBy('category')->orderBy('name')->get(),
-            'revenue_basis' => SystemSetting::where('key', 'revenue_recognition_basis')->value('value') ?? 'invoiced_posted',
+            'revenue_basis' => SystemSetting::when($companyId, fn ($q) => $q->where('company_id', $companyId))
+                ->where('key', 'revenue_recognition_basis')
+                ->value('value') ?? 'invoiced_posted',
         ]);
     }
 
@@ -69,10 +72,13 @@ class ReportsController extends Controller
     // ACC-005: Profit & Loss (reconciled to GL posted journals)
     public function profitLoss(Request $request): Response
     {
+        $user = $request->user();
         $from = $request->input('from');
         $to = $request->input('to');
 
-        $accounts = Account::whereIn('account_type', ['income', 'expense'])->where('is_active', true)->orderBy('account_code')->get();
+        $accounts = $this->scopeCompany(Account::whereIn('account_type', ['income', 'expense'])->where('is_active', true), $user)
+            ->orderBy('account_code')
+            ->get();
         $rows = [];
         $totalIncome = '0.00';
         $totalExpense = '0.00';
@@ -105,11 +111,14 @@ class ReportsController extends Controller
         }
 
         $netProfit = bcsub($totalIncome, $totalExpense, 2);
+        $companyId = $this->tenantCompanyId($user);
         return $this->respondOrExport($request, 'profit-loss', $rows, [
             'total_income' => $totalIncome,
             'total_expense' => $totalExpense,
             'net_profit' => $netProfit,
-            'revenue_basis' => SystemSetting::where('key', 'revenue_recognition_basis')->value('value') ?? 'invoiced_posted',
+            'revenue_basis' => SystemSetting::when($companyId, fn ($q) => $q->where('company_id', $companyId))
+                ->where('key', 'revenue_recognition_basis')
+                ->value('value') ?? 'invoiced_posted',
         ]);
     }
 
@@ -117,7 +126,9 @@ class ReportsController extends Controller
     public function balanceSheet(Request $request): Response
     {
         $asOf = $request->input('to');
-        $accounts = Account::whereIn('account_type', ['asset', 'liability', 'equity'])->where('is_active', true)->orderBy('account_code')->get();
+        $accounts = $this->scopeCompany(Account::whereIn('account_type', ['asset', 'liability', 'equity'])->where('is_active', true), $request->user())
+            ->orderBy('account_code')
+            ->get();
         $rows = [];
         $assets = '0.00';
         $liabilities = '0.00';
@@ -159,7 +170,7 @@ class ReportsController extends Controller
     {
         $from = $request->input('from');
         $to = $request->input('to');
-        $cashBankIds = Account::whereIn('account_code', ['1100', '1200'])->pluck('id');
+        $cashBankIds = $this->scopeCompany(Account::whereIn('account_code', ['1100', '1200']), $request->user())->pluck('id');
 
         $lines = JournalLine::with(['journalEntry:id,voucher_no,voucher_type,voucher_date,narration', 'account:id,account_code,name'])
             ->whereIn('account_id', $cashBankIds)
@@ -209,8 +220,10 @@ class ReportsController extends Controller
             if (!$user->hasPermission('packages', 'reveal') && !$user->hasPermission('invoices', 'view')) {
                 throw new HttpException(403, 'Forbidden: cost and margin visibility requires elevated permission.');
             }
-            $bq = Booking::with(['customer:id,name', 'agent:id,trading_name'])
-                ->where('operations_status', '!=', 'cancelled');
+            $bq = $this->scopeCompany(
+                Booking::with(['customer:id,name', 'agent:id,trading_name'])->where('operations_status', '!=', 'cancelled'),
+                $user
+            );
             if ($from) $bq->whereDate('booking_date', '>=', $from);
             if ($to) $bq->whereDate('booking_date', '<=', $to);
             if ($bookingType) $bq->where('booking_type', $bookingType);
@@ -252,7 +265,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'lead-funnel') {
-            $lq = Lead::query();
+            $lq = $this->scopeCompany(Lead::query(), $user);
             if ($from) $lq->whereDate('created_at', '>=', $from);
             if ($to) $lq->whereDate('created_at', '<=', $to);
             if ($leadScope === 'own') $lq->where('owner_user_id', $user->id);
@@ -267,7 +280,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'source-conversion') {
-            $lq = Lead::with('source:id,name');
+            $lq = $this->scopeCompany(Lead::with('source:id,name'), $user);
             if ($from) $lq->whereDate('created_at', '>=', $from);
             if ($to) $lq->whereDate('created_at', '<=', $to);
             if ($leadScope === 'own') $lq->where('owner_user_id', $user->id);
@@ -287,7 +300,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'quotation-pipeline') {
-            $qq = Quotation::query();
+            $qq = $this->scopeCompany(Quotation::query(), $user);
             if ($from) $qq->whereDate('issue_date', '>=', $from);
             if ($to) $qq->whereDate('issue_date', '<=', $to);
             if ($user->permissionScope('quotations', 'view') === 'own') {
@@ -305,7 +318,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'bookings-summary') {
-            $bq = Booking::query();
+            $bq = $this->scopeCompany(Booking::query(), $user);
             if ($from) $bq->whereDate('booking_date', '>=', $from);
             if ($to) $bq->whereDate('booking_date', '<=', $to);
             if ($status) $bq->where('operations_status', $status);
@@ -325,7 +338,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'agent-performance') {
-            $rows = Agent::all()->map(function ($a) {
+            $rows = $this->scopeCompany(Agent::query(), $user)->get()->map(function ($a) {
                 $bCount = Booking::where('agent_id', $a->id)->where('operations_status', '!=', 'cancelled')->count();
                 $invoiced = number_format((float) Invoice::where('agent_id', $a->id)->where('status', '!=', 'draft')->sum('grand_total'), 2, '.', '');
                 return [
@@ -340,7 +353,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'customer-history') {
-            $rows = Customer::all()->map(function ($c) {
+            $rows = $this->scopeCompany(Customer::query(), $user)->get()->map(function ($c) {
                 $bCount = Booking::where('customer_id', $c->id)->where('operations_status', '!=', 'cancelled')->count();
                 $receipts = number_format((float) Receipt::where('party_type', 'customer')->where('party_id', $c->id)->sum('amount'), 2, '.', '');
                 return [
@@ -354,7 +367,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'employee-performance') {
-            $uq = User::query();
+            $uq = $this->scopeCompany(User::query(), $user);
             if ($leadScope === 'own') $uq->where('id', $user->id);
             $rows = $uq->get()->map(function ($u) {
                 $leads = Lead::where('owner_user_id', $u->id)->count();
@@ -369,7 +382,7 @@ class ReportsController extends Controller
         }
 
         if ($key === 'collections') {
-            $rq = Receipt::query();
+            $rq = $this->scopeCompany(Receipt::query(), $user);
             if ($from) $rq->whereDate('receipt_date', '>=', $from);
             if ($to) $rq->whereDate('receipt_date', '<=', $to);
             $rows = $rq->get()->map(fn ($r) => [
@@ -386,7 +399,7 @@ class ReportsController extends Controller
 
         if ($key === 'receivables') {
             $rows = [];
-            foreach (Invoice::whereIn('status', ['posted', 'partially_paid', 'overdue'])->get() as $inv) {
+            foreach ($this->scopeCompany(Invoice::whereIn('status', ['posted', 'partially_paid', 'overdue']), $user)->get() as $inv) {
                 $open = $this->settlementService->invoiceOpenBalance($inv);
                 if (bccomp($open, '0.00', 2) <= 0) continue;
                 $rows[] = [
@@ -401,7 +414,7 @@ class ReportsController extends Controller
 
         if ($key === 'payables') {
             $rows = [];
-            foreach (PurchaseInvoice::whereIn('status', ['posted', 'partially_paid'])->get() as $pi) {
+            foreach ($this->scopeCompany(PurchaseInvoice::whereIn('status', ['posted', 'partially_paid']), $user)->get() as $pi) {
                 $open = $this->settlementService->purchaseInvoiceOpenBalance($pi);
                 if (bccomp($open, '0.00', 2) <= 0) continue;
                 $rows[] = [

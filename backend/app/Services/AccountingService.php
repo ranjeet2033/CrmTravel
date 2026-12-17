@@ -21,7 +21,7 @@ class AccountingService
 
     public function createDraft(array $data, User $actor): JournalEntry
     {
-        $company = Company::active();
+        $company = !empty($actor->company_id) ? Company::findOrFail($actor->company_id) : Company::active();
         $fy = FinancialYear::where('company_id', $company->id)
             ->where('start_date', '<=', $data['voucher_date'])
             ->where('end_date', '>=', $data['voucher_date'])

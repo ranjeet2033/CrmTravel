@@ -31,12 +31,15 @@ export interface PackageDayRecord {
   meals: string | null;
   transport: string | null;
   description: string | null;
+  destination?: { id: string; name: string } | null;
+  hotel?: { id: string; name: string } | null;
 }
 
 export interface PackageServiceRecord {
   id: string;
   service_type: string;
   vendor_id: string | null;
+  tax_code_id?: string | null;
   description: string;
   quantity: string;
   unit: string;
@@ -44,6 +47,7 @@ export interface PackageServiceRecord {
   unit_cost: string;
   taxable_treatment: string;
   total_cost: string;
+  vendor?: { id: string; name: string } | null;
 }
 
 export interface PackageTotals {
@@ -167,7 +171,82 @@ export function useAddPackageCostMutation() {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['packages', vars.id] }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages'] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.id] });
+    },
+  });
+}
+
+export function useDeletePackageMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiRequest(`/packages/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (_, id) => {
+      qc.removeQueries({ queryKey: ['packages', id] });
+      qc.invalidateQueries({ queryKey: ['packages'], exact: false });
+    },
+  });
+}
+
+export function useUpdatePackageDayMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ dayId, payload }: { packageId: string; dayId: string; payload: Record<string, unknown> }) =>
+      apiRequest(`/package-days/${dayId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages', vars.packageId] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.packageId, 'preview'] });
+    },
+  });
+}
+
+export function useDeletePackageDayMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ dayId }: { packageId: string; dayId: string }) =>
+      apiRequest(`/package-days/${dayId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages', vars.packageId] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.packageId, 'preview'] });
+    },
+  });
+}
+
+export function useUpdatePackageCostMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ serviceId, payload }: { packageId: string; serviceId: string; payload: Record<string, unknown> }) =>
+      apiRequest(`/package-costs/${serviceId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages'] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.packageId] });
+    },
+  });
+}
+
+export function useDeletePackageCostMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ serviceId }: { packageId: string; serviceId: string }) =>
+      apiRequest(`/package-costs/${serviceId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['packages'] });
+      qc.invalidateQueries({ queryKey: ['packages', vars.packageId] });
+    },
   });
 }
 
@@ -189,10 +268,10 @@ export function useCalculatePackageMutation() {
 export function useClonePackageMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, package_code }: { id: string; package_code: string }) =>
+    mutationFn: ({ id, package_code, name }: { id: string; package_code: string; name?: string }) =>
       apiRequest(`/packages/${id}/clone`, {
         method: 'POST',
-        body: JSON.stringify({ package_code }),
+        body: JSON.stringify({ package_code, ...(name ? { name } : {}) }),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['packages'] }),
   });

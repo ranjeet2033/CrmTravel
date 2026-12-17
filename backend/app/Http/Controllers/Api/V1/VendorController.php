@@ -32,7 +32,7 @@ class VendorController extends Controller
     public function index(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = Vendor::query();
+        $query = $this->scopeCompany(Vendor::query(), $request->user());
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where(function ($q) use ($search) {
@@ -85,7 +85,8 @@ class VendorController extends Controller
             'payment_terms' => ['nullable', 'string', 'max:120'],
         ]);
 
-        if (Vendor::withTrashed()->where('vendor_code', $data['vendor_code'])->exists()) {
+        $company = Company::active();
+        if (Vendor::withTrashed()->where('company_id', $company->id)->where('vendor_code', $data['vendor_code'])->exists()) {
             throw ValidationException::withMessages(['vendor_code' => ['Vendor code already exists.']]);
         }
         if (!empty($data['gstin']) && Vendor::withTrashed()->where('gstin', $data['gstin'])->exists()) {
@@ -93,7 +94,7 @@ class VendorController extends Controller
         }
 
         $vendor = Vendor::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $company->id,
             ...$data,
             'mobile' => $this->authService->normalizeMobile($data['mobile']),
             'email' => !empty($data['email']) ? $this->authService->normalizeEmail($data['email']) : null,
@@ -106,8 +107,9 @@ class VendorController extends Controller
         return response()->json(['data' => $this->formatVendor($vendor)], 201);
     }
 
-    public function show(Vendor $vendor): JsonResponse
+    public function show(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $vendor->load(['rates', 'bankChanges', 'performances']);
         return response()->json([
             'data' => [
@@ -121,6 +123,7 @@ class VendorController extends Controller
 
     public function update(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:200'],
             'category' => ['sometimes', 'in:hotel,transport,airline,dmc,activity,guide'],
@@ -141,6 +144,12 @@ class VendorController extends Controller
         }
 
         $before = $this->formatVendor($vendor);
+        if (isset($data['mobile'])) {
+            $data['mobile'] = $this->authService->normalizeMobile($data['mobile']);
+        }
+        if (array_key_exists('email', $data)) {
+            $data['email'] = !empty($data['email']) ? $this->authService->normalizeEmail($data['email']) : null;
+        }
         $vendor->update($data);
         $after = $this->formatVendor($vendor->fresh());
         $this->auditService->log('vendor.update', 'vendor', $vendor->id, $before, $after);
@@ -148,23 +157,26 @@ class VendorController extends Controller
         return response()->json(['data' => $after]);
     }
 
-    public function destroy(Vendor $vendor): JsonResponse
+    public function destroy(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $before = $this->formatVendor($vendor);
         $vendor->delete();
         $this->auditService->log('vendor.delete', 'vendor', $vendor->id, $before, null);
         return response()->json(['data' => ['message' => 'Vendor archived.']]);
     }
 
-    public function verify(Vendor $vendor): JsonResponse
+    public function verify(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $vendor->update(['kyc_status' => 'verified']);
         $this->auditService->log('vendor.verify', 'vendor', $vendor->id, null, ['kyc_status' => 'verified']);
         return response()->json(['data' => $this->formatVendor($vendor->fresh())]);
     }
 
-    public function approve(Vendor $vendor): JsonResponse
+    public function approve(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $vendor->update(['kyc_status' => 'approved', 'status' => 'active']);
         $this->auditService->log('vendor.approve', 'vendor', $vendor->id, null, ['kyc_status' => 'approved']);
         return response()->json(['data' => $this->formatVendor($vendor->fresh())]);
@@ -172,6 +184,7 @@ class VendorController extends Controller
 
     public function addRate(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $data = $request->validate([
             'service' => ['required', 'string', 'max:120'],
             'rate' => ['required', 'numeric', 'min:0', 'max:999999999.99'],
@@ -210,6 +223,7 @@ class VendorController extends Controller
 
     public function requestBankChange(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $data = $request->validate([
             'new_bank_ref' => ['required', 'string', 'min:6', 'max:60'],
             'new_ifsc' => ['required', 'string', 'regex:/^[A-Z]{4}0[A-Z0-9]{6}$/'],
@@ -259,6 +273,7 @@ class VendorController extends Controller
 
     public function verifyBankChange(Request $request, Vendor $vendor, VendorBankChange $bankChange): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         if ($bankChange->vendor_id !== $vendor->id || $bankChange->status !== 'pending') {
             throw new HttpException(400, 'Invalid or already processed bank change request.');
         }
@@ -299,6 +314,7 @@ class VendorController extends Controller
 
     public function revealBank(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $this->auditService->log('vendor.bank_reveal', 'vendor', $vendor->id, null, [
             'revealed_by' => $request->user()->id,
         ]);
@@ -314,6 +330,7 @@ class VendorController extends Controller
 
     public function addPerformance(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $data = $request->validate([
             'service_confirmations' => ['required', 'integer', 'min:0'],
             'incidents' => ['required', 'integer', 'min:0'],
@@ -332,8 +349,9 @@ class VendorController extends Controller
         return response()->json(['data' => $perf], 201);
     }
 
-    public function ledger(Vendor $vendor): JsonResponse
+    public function ledger(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $bills = PurchaseInvoice::where('vendor_id', $vendor->id)->where('status', '!=', 'draft')->orderBy('invoice_date')->get();
         $payments = Payment::where('vendor_id', $vendor->id)->orderBy('payment_date')->get();
         $notes = CreditDebitNote::where('party_type', 'vendor')->where('party_id', $vendor->id)->orderBy('note_date')->get();
@@ -359,8 +377,9 @@ class VendorController extends Controller
         ]);
     }
 
-    public function statement(Vendor $vendor): JsonResponse
+    public function statement(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $bills = PurchaseInvoice::where('vendor_id', $vendor->id)->where('status', '!=', 'draft')->orderBy('invoice_date')->get();
         $payments = Payment::where('vendor_id', $vendor->id)->orderBy('payment_date')->get();
         $lines = [];
@@ -392,6 +411,7 @@ class VendorController extends Controller
 
     public function recordPayment(Request $request, Vendor $vendor): JsonResponse
     {
+        $this->ensureSameTenant($vendor, $request->user());
         $data = $request->validate([
             'payment_date' => ['required', 'date'],
             'booking_id' => ['nullable', 'uuid', 'exists:bookings,id'],

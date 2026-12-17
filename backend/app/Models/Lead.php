@@ -20,10 +20,17 @@ class Lead extends Model
         'agent_id',
         'customer_id',
         'source_id',
+        'external_lead_id',
         'campaign',
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'salutation',
         'contact_name',
         'mobile',
         'email',
+        'destination_name',
+        'travel_month',
         'travel_start',
         'travel_end',
         'adults',
@@ -32,6 +39,7 @@ class Lead extends Model
         'rooms',
         'hotel_category',
         'transport',
+        'service_type',
         'budget',
         'special_requirements',
         'priority',
@@ -40,6 +48,7 @@ class Lead extends Model
         'team',
         'next_followup_at',
         'lost_reason',
+        'raw_payload',
         'version',
     ];
 
@@ -54,6 +63,7 @@ class Lead extends Model
             'rooms' => 'integer',
             'budget' => 'decimal:2',
             'next_followup_at' => 'datetime',
+            'raw_payload' => 'array',
             'version' => 'integer',
         ];
     }
@@ -81,6 +91,7 @@ class Lead extends Model
     public function destinations(): BelongsToMany
     {
         return $this->belongsToMany(Destination::class, 'lead_destinations')
+            ->using(LeadDestination::class)
             ->withPivot('nights')
             ->withTimestamps();
     }
@@ -103,5 +114,20 @@ class Lead extends Model
     public function activities(): HasMany
     {
         return $this->hasMany(LeadActivity::class)->orderByDesc('occurred_at');
+    }
+
+    public function notes(): HasMany
+    {
+        return $this->hasMany(LeadNote::class)->orderByDesc('created_at');
+    }
+
+    public function quotations(): HasMany
+    {
+        return $this->hasMany(Quotation::class)->orderByDesc('created_at')->orderByDesc('revision_no');
+    }
+
+    public function bookings(): HasMany
+    {
+        return $this->hasMany(Booking::class)->orderByDesc('created_at');
     }
 }

@@ -33,10 +33,10 @@ class SettlementService
         private readonly AuditService $auditService
     ) {}
 
-    public function resolveSettlementGlAccountId(string $mode, ?string $bankAccountId): string
+    public function resolveSettlementGlAccountId(string $companyId, string $mode, ?string $bankAccountId): string
     {
         if ($mode === 'cash') {
-            return Account::where('account_code', '1100')->firstOrFail()->id;
+            return Account::resolveCode($companyId, '1100')->id;
         }
         if ($bankAccountId) {
             $ba = BankAccount::find($bankAccountId);
@@ -44,7 +44,7 @@ class SettlementService
                 return $ba->account_id;
             }
         }
-        return Account::where('account_code', '1200')->firstOrFail()->id;
+        return Account::resolveCode($companyId, '1200')->id;
     }
 
     public function invoiceOpenBalance(Invoice $invoice): string
@@ -136,7 +136,7 @@ class SettlementService
 
     public function createReceipt(array $data, User $user): Receipt
     {
-        $company = Company::active();
+        $company = !empty($user->company_id) ? Company::findOrFail($user->company_id) : Company::active();
         $amount = number_format((float) $data['amount'], 2, '.', '');
         if (bccomp($amount, '0.00', 2) <= 0) {
             throw ValidationException::withMessages(['amount' => ['Receipt amount must be greater than zero.']]);
@@ -144,8 +144,8 @@ class SettlementService
 
         return DB::transaction(function () use ($data, $user, $company, $amount) {
             $receiptNo = $this->numberingService->nextNumber($company->id, 'receipt');
-            $glCashBankId = $this->resolveSettlementGlAccountId($data['mode'], $data['bank_account_id'] ?? null);
-            $arAcc = Account::where('account_code', '1300')->firstOrFail();
+            $glCashBankId = $this->resolveSettlementGlAccountId($company->id, $data['mode'], $data['bank_account_id'] ?? null);
+            $arAcc = Account::resolveCode($company->id, '1300');
 
             $receipt = Receipt::create([
                 'company_id' => $company->id,
@@ -277,7 +277,7 @@ class SettlementService
 
     public function createPayment(array $data, User $user): Payment
     {
-        $company = Company::active();
+        $company = !empty($user->company_id) ? Company::findOrFail($user->company_id) : Company::active();
         $amount = number_format((float) $data['amount'], 2, '.', '');
         if (bccomp($amount, '0.00', 2) <= 0) {
             throw ValidationException::withMessages(['amount' => ['Payment amount must be greater than zero.']]);
@@ -297,8 +297,8 @@ class SettlementService
 
         return DB::transaction(function () use ($data, $user, $company, $amount, $isApprovedAdvance, $allocations) {
             $paymentNo = $this->numberingService->nextNumber($company->id, 'voucher');
-            $glCashBankId = $this->resolveSettlementGlAccountId($data['mode'], $data['bank_account_id'] ?? null);
-            $apAcc = Account::where('account_code', '2100')->firstOrFail();
+            $glCashBankId = $this->resolveSettlementGlAccountId($company->id, $data['mode'], $data['bank_account_id'] ?? null);
+            $apAcc = Account::resolveCode($company->id, '2100');
 
             $payment = Payment::create([
                 'company_id' => $company->id,
@@ -394,7 +394,7 @@ class SettlementService
 
     public function createCreditNote(array $data, User $user): CreditDebitNote
     {
-        $company = Company::active();
+        $company = !empty($user->company_id) ? Company::findOrFail($user->company_id) : Company::active();
         $companyState = $company->state_code ?? '27';
 
         return DB::transaction(function () use ($data, $user, $company, $companyState) {
@@ -452,11 +452,11 @@ class SettlementService
                 'reversal_amount' => $comp['tax_total'],
             ]);
 
-            $arAcc = Account::where('account_code', '1300')->firstOrFail();
-            $salesAcc = Account::where('account_code', '4100')->firstOrFail();
-            $cgstAcc = Account::where('account_code', '2300')->firstOrFail();
-            $sgstAcc = Account::where('account_code', '2310')->firstOrFail();
-            $igstAcc = Account::where('account_code', '2320')->firstOrFail();
+            $arAcc = Account::resolveCode($company->id, '1300');
+            $salesAcc = Account::resolveCode($company->id, '4100');
+            $cgstAcc = Account::resolveCode($company->id, '2300');
+            $sgstAcc = Account::resolveCode($company->id, '2310');
+            $igstAcc = Account::resolveCode($company->id, '2320');
 
             $lines = [
                 ['account_id' => $salesAcc->id, 'debit' => $taxable, 'credit' => '0.00', 'booking_id' => $orig->booking_id],
@@ -493,7 +493,7 @@ class SettlementService
 
     public function createDebitNote(array $data, User $user): CreditDebitNote
     {
-        $company = Company::active();
+        $company = !empty($user->company_id) ? Company::findOrFail($user->company_id) : Company::active();
         $companyState = $company->state_code ?? '27';
 
         return DB::transaction(function () use ($data, $user, $company, $companyState) {
@@ -528,8 +528,8 @@ class SettlementService
                 'created_by' => $user->id,
             ]);
 
-            $apAcc = Account::where('account_code', '2100')->firstOrFail();
-            $costAcc = Account::where('account_code', '5100')->firstOrFail();
+            $apAcc = Account::resolveCode($company->id, '2100');
+            $costAcc = Account::resolveCode($company->id, '5100');
             $lines = [
                 ['account_id' => $apAcc->id, 'debit' => $comp['line_total'], 'credit' => '0.00', 'party_type' => 'vendor', 'party_id' => $origPi->vendor_id],
                 ['account_id' => $costAcc->id, 'debit' => '0.00', 'credit' => $comp['line_total']],
@@ -573,8 +573,8 @@ class SettlementService
                 return $locked->fresh();
             }
 
-            $arAcc = Account::where('account_code', '1300')->firstOrFail();
-            $glCashBankId = $this->resolveSettlementGlAccountId($locked->mode, $locked->bank_account_id);
+            $arAcc = Account::resolveCode($locked->company_id, '1300');
+            $glCashBankId = $this->resolveSettlementGlAccountId($locked->company_id, $locked->mode, $locked->bank_account_id);
 
             $jeDraft = $this->accountingService->createDraft([
                 'voucher_type' => 'payment',

@@ -37,7 +37,8 @@ class HrController extends Controller
         $user = $request->user();
         $canSeeRestricted = $user->hasRole('hr_admin') || $user->hasRole('super_admin');
 
-        $rows = Employee::with(['user.roles:id,name,slug', 'manager:id,employee_code,name'])
+        $rows = $this->scopeCompany(Employee::query(), $user)
+            ->with(['user.roles:id,name,slug', 'manager:id,employee_code,name'])
             ->orderBy('employee_code')
             ->get()
             ->map(function (Employee $e) use ($canSeeRestricted) {
@@ -57,10 +58,10 @@ class HrController extends Controller
     public function storeEmployee(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'employee_code' => ['required', 'string', 'max:40', 'unique:employees,employee_code'],
+            'employee_code' => ['required', 'string', 'max:40'],
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:160', 'unique:users,email'],
-            'mobile' => ['required', 'string', 'regex:/^[0-9]{10,15}$/', 'unique:users,mobile'],
+            'mobile' => ['required', 'string', 'regex:/^[0-9+\-\s()]{10,20}$/'],
             'password' => ['sometimes', 'string', 'min:8'],
             'department' => ['nullable', 'string', 'max:100'],
             'designation' => ['nullable', 'string', 'max:100'],
@@ -72,7 +73,18 @@ class HrController extends Controller
         ]);
 
         $company = Company::active();
-        $role = Role::where('slug', $data['crm_role'])->firstOrFail();
+        $mobile = $this->authService->normalizeMobile($data['mobile']);
+        if (User::where('mobile', $mobile)->exists()) {
+            throw ValidationException::withMessages(['mobile' => ['The mobile has already been taken.']]);
+        }
+        if (Employee::where('company_id', $company->id)->where('employee_code', $data['employee_code'])->exists()) {
+            throw ValidationException::withMessages(['employee_code' => ['The employee code has already been taken.']]);
+        }
+
+        $role = Role::where('company_id', $company->id)->where('slug', $data['crm_role'])->first()
+            ?? Role::where('slug', $data['crm_role'])->firstOrFail();
+
+        $data['mobile'] = $mobile;
 
         $emp = DB::transaction(function () use ($data, $company, $role) {
             $user = User::create([
@@ -178,7 +190,7 @@ class HrController extends Controller
     // Attendance
     public function attendance(Request $request): JsonResponse
     {
-        $q = Attendance::with('employee:id,employee_code,name')->orderByDesc('attendance_date');
+        $q = $this->scopeCompany(Attendance::with('employee:id,employee_code,name'), $request->user())->orderByDesc('attendance_date');
         if ($request->filled('employee_id')) {
             $q->where('employee_id', $request->input('employee_id'));
         }
@@ -208,17 +220,18 @@ class HrController extends Controller
     }
 
     // Leaves
-    public function leaveTypes(): JsonResponse
+    public function leaveTypes(Request $request): JsonResponse
     {
-        return response()->json(['data' => LeaveType::where('is_active', true)->orderBy('name')->get()]);
+        return response()->json(['data' => $this->scopeCompany(LeaveType::where('is_active', true), $request->user())->orderBy('name')->get()]);
     }
 
-    public function leaveRequests(): JsonResponse
+    public function leaveRequests(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => LeaveRequest::with(['employee:id,employee_code,name', 'leaveType:id,code,name'])
-                ->orderByDesc('created_at')
-                ->get(),
+            'data' => $this->scopeCompany(
+                LeaveRequest::with(['employee:id,employee_code,name', 'leaveType:id,code,name']),
+                $request->user()
+            )->orderByDesc('created_at')->get(),
         ]);
     }
 
@@ -249,6 +262,7 @@ class HrController extends Controller
 
     public function approveLeave(Request $request, LeaveRequest $leaveRequest): JsonResponse
     {
+        $this->ensureSameTenant($leaveRequest, $request->user());
         if ($leaveRequest->status !== 'pending') {
             throw new HttpException(400, 'Leave request already processed.');
         }
@@ -263,6 +277,7 @@ class HrController extends Controller
 
     public function rejectLeave(Request $request, LeaveRequest $leaveRequest): JsonResponse
     {
+        $this->ensureSameTenant($leaveRequest, $request->user());
         if ($leaveRequest->status !== 'pending') {
             throw new HttpException(400, 'Leave request already processed.');
         }
@@ -278,7 +293,7 @@ class HrController extends Controller
     // Sales Targets & Performance Attribution (X-29)
     public function salesTargets(Request $request): JsonResponse
     {
-        $q = SalesTarget::with('employee:id,employee_code,name')->orderByDesc('period');
+        $q = $this->scopeCompany(SalesTarget::with('employee:id,employee_code,name'), $request->user())->orderByDesc('period');
         if ($request->filled('employee_id')) {
             $q->where('employee_id', $request->input('employee_id'));
         }
@@ -307,8 +322,9 @@ class HrController extends Controller
 
     public function performance(Request $request, Employee $employee): JsonResponse
     {
+        $this->ensureSameTenant($employee, $request->user());
         $period = $request->input('period', now('Asia/Kolkata')->format('Y-m'));
-        $rule = AttributionRule::where('is_active', true)->first();
+        $rule = $this->scopeCompany(AttributionRule::where('is_active', true), $request->user())->first();
         $userId = $employee->user_id;
 
         $leadsAssigned = Lead::where('owner_user_id', $userId)->count();

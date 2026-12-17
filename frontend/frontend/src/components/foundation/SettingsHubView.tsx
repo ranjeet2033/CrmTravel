@@ -9,6 +9,10 @@ import {
   Sliders,
   Activity,
   Server,
+  KeyRound,
+  Globe,
+  CreditCard,
+  Crown,
   Settings,
   ArrowRight,
 } from 'lucide-react';
@@ -23,12 +27,25 @@ const SETTINGS_CARDS = [
   { to: '/approval-limits', title: 'Approval Limits', desc: 'Role-based discount caps and credit override thresholds.', module: 'approval_limits', action: 'view', icon: Sliders },
   { to: '/audit-logs', title: 'Audit Logs', desc: 'Immutable append-only activity log with before/after diff.', module: 'audit_logs', action: 'view', icon: Activity },
   { to: '/system-health', title: 'System Health', desc: 'Database latency, storage, queue, and integration adapters.', module: 'system_health', action: 'view', icon: Server },
+  { to: '/integrations', title: 'Integrations & Keys', desc: 'Configure SMTP Email, WhatsApp API, SMS Gateway, and Webhook Secret.', module: 'company', action: 'view', icon: KeyRound },
+  { to: '/lead-integrations', title: 'Online Lead Capture', desc: 'Connect Google Ads, Facebook/Instagram, Justdial, TravelTriangle & IndiaMART webhooks.', module: 'company', action: 'view', planModule: 'leads', icon: Globe },
+  { to: '/website', title: 'Website & CMS', desc: 'Manage website settings, SEO, CMS pages, banners, destinations, blogs, gallery, testimonials & themes.', module: 'company', action: 'view', planModule: 'website', icon: Globe },
+  { to: '/billing', title: 'Plan & Billing', desc: 'View CRM subscription plan, user/lead usage, and upgrade via Razorpay or Cashfree.', module: 'company', action: 'view', icon: CreditCard },
+  { to: '/saas-admin', title: 'Super Admin SaaS', desc: 'Create Basic/Standard/Premium plans, manage tenant businesses, and configure Razorpay & Cashfree.', module: 'company', action: 'edit', platformAdminOnly: true, icon: Crown },
 ];
 
 export default function SettingsHubView() {
-  const { theme, can } = useAuthStore();
+  const { theme, can, user } = useAuthStore();
   const isDark = theme === 'dark';
-  const visible = SETTINGS_CARDS.filter((c) => can(c.module, c.action));
+  const planModules = user?.subscription?.modules;
+  const visible = SETTINGS_CARDS.filter((c) => {
+    if (!can(c.module, c.action)) return false;
+    if ('platformAdminOnly' in c && c.platformAdminOnly && !user?.is_platform_admin) return false;
+    if ('planModule' in c && c.planModule && Array.isArray(planModules) && planModules.length > 0 && !user?.is_platform_admin) {
+      return planModules.includes(c.planModule);
+    }
+    return true;
+  });
 
   return (
     <div className="space-y-6">

@@ -108,4 +108,29 @@ class Booking extends Model
     {
         return $this->hasMany(BookingStatusHistory::class)->orderByDesc('occurred_at');
     }
+
+    public function vouchers(): HasMany
+    {
+        return $this->hasMany(Voucher::class)->orderByDesc('created_at');
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class)->orderByDesc('created_at');
+    }
+
+    public function receipts(): HasMany
+    {
+        return $this->hasMany(Receipt::class)->orderByDesc('receipt_date');
+    }
+
+    public function reservations(): HasMany
+    {
+        return $this->hasMany(Reservation::class)->orderByDesc('created_at');
+    }
+
+    public function expenses(): HasMany
+    {
+        return $this->hasMany(BookingExpense::class)->orderByDesc('created_at');
+    }
 }

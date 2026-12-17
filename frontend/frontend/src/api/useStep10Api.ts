@@ -64,6 +64,7 @@ export interface LedgerRow {
 }
 
 export interface TrialBalanceRow {
+  id?: string;
   account_id: string;
   account_code: string;
   account_name: string;
@@ -79,10 +80,37 @@ export function useAccountsQuery() {
   });
 }
 
+export function useCreateAccountMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      account_code: string;
+      name: string;
+      parent_id?: string | null;
+      account_type: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+      normal_balance: 'debit' | 'credit';
+    }) =>
+      apiRequest<{ data: AccountRecord }>('/accounts', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts'] }),
+  });
+}
+
 export function useFinancialYearsQuery() {
   return useQuery({
     queryKey: ['financial-years'],
     queryFn: () => apiRequest<{ data: FinancialYearRecord[] }>('/financial-years'),
+  });
+}
+
+export function useCloseFinancialYearMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiRequest<{ data: FinancialYearRecord }>(`/financial-years/${id}/close`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['financial-years'] }),
   });
 }
 
@@ -127,6 +155,8 @@ export function usePostJournalMutation() {
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
       qc.invalidateQueries({ queryKey: ['trial-balance'] });
       qc.invalidateQueries({ queryKey: ['ledger'] });
+      qc.invalidateQueries({ queryKey: ['cash-book'] });
+      qc.invalidateQueries({ queryKey: ['bank-book'] });
     },
   });
 }
@@ -144,6 +174,8 @@ export function useReverseJournalMutation() {
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
       qc.invalidateQueries({ queryKey: ['trial-balance'] });
       qc.invalidateQueries({ queryKey: ['ledger'] });
+      qc.invalidateQueries({ queryKey: ['cash-book'] });
+      qc.invalidateQueries({ queryKey: ['bank-book'] });
     },
   });
 }

@@ -8,6 +8,7 @@ use App\Models\ApprovalLimit;
 use App\Models\Company;
 use App\Services\AuditService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ApprovalLimitController extends Controller
 {
@@ -15,9 +16,9 @@ class ApprovalLimitController extends Controller
         private readonly AuditService $auditService
     ) {}
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $limits = ApprovalLimit::with(['role', 'employee.user'])
+        $limits = $this->scopeCompany(ApprovalLimit::with(['role', 'employee.user']), $request->user())
             ->orderBy('module')
             ->get();
 
@@ -39,6 +40,7 @@ class ApprovalLimitController extends Controller
 
     public function update(ApprovalLimitRequest $request, ApprovalLimit $approvalLimit): JsonResponse
     {
+        $this->ensureSameTenant($approvalLimit, $request->user());
         $before = $approvalLimit->toArray();
         $approvalLimit->update($request->validated());
         $after = $approvalLimit->fresh()->toArray();
@@ -48,8 +50,9 @@ class ApprovalLimitController extends Controller
         return response()->json(['data' => $approvalLimit->fresh(['role', 'employee.user'])]);
     }
 
-    public function destroy(ApprovalLimit $approvalLimit): JsonResponse
+    public function destroy(Request $request, ApprovalLimit $approvalLimit): JsonResponse
     {
+        $this->ensureSameTenant($approvalLimit, $request->user());
         $before = $approvalLimit->toArray();
         $approvalLimit->delete();
         $this->auditService->log('approval_limit.delete', 'approval_limit', $approvalLimit->id, $before, null);

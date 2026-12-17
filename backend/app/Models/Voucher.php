@@ -35,4 +35,9 @@ class Voucher extends Model
     {
         return $this->belongsTo(Reservation::class);
     }
+
+    public function file(): BelongsTo
+    {
+        return $this->belongsTo(FileRecord::class, 'file_id');
+    }
 }

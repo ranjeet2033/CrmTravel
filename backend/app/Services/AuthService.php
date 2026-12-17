@@ -277,6 +277,11 @@ class AuthService
     {
         $user->loadMissing(['roles', 'employee', 'company']);
 
+        $subSummary = null;
+        if ($user->company && !$user->is_platform_admin) {
+            $subSummary = app(SaasBillingService::class)->getCompanySubscriptionSummary($user->company);
+        }
+
         return [
             'id' => $user->id,
             'company_id' => $user->company_id,
@@ -284,6 +289,8 @@ class AuthService
             'email' => $user->email,
             'mobile' => $user->mobile,
             'status' => $user->status,
+            'is_platform_admin' => (bool) $user->is_platform_admin,
+            'subscription' => $subSummary,
             'mfa_enabled' => $user->mfa_enabled,
             'last_login_at' => $user->last_login_at?->toIso8601String(),
             'roles' => $user->roles->map(fn ($r) => [

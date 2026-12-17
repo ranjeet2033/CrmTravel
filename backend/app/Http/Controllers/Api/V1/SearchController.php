@@ -45,7 +45,7 @@ class SearchController extends Controller
                         ->orWhere('contact_name', 'like', "%{$q}%")
                         ->orWhere('mobile', 'like', "%{$q}%");
                 });
-            if ($user->hasRole('sales_executive')) {
+            if ($user->permissionScope('leads', 'view') === 'own') {
                 $leadQ->where('owner_user_id', $user->id);
             }
             $results['leads'] = $leadQ->select('id', 'lead_no as code', 'contact_name as name')->limit(5)->get();

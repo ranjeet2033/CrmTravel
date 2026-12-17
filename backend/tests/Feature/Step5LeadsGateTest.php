@@ -226,4 +226,123 @@ class Step5LeadsGateTest extends TestCase
             'adults' => 2,
         ])->assertStatus(201)->assertJsonStructure(['data' => ['lead_no', 'message']]);
     }
+
+    public function test_full_enquiry_query_fields_create_and_update(): void
+    {
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+        $sourceId = \App\Models\LeadSource::first()?->id;
+
+        $created = $this->postJson('/api/v1/leads', [
+            'lead_type' => 'B2C',
+            'source_id' => $sourceId,
+            'salutation' => 'Mr.',
+            'contact_name' => 'Rahul Khanna',
+            'mobile' => '+919877777777',
+            'email' => 'rahul@khanna.in',
+            'destination_name' => 'Kerala (Munnar & Alleppey)',
+            'travel_month' => 'December',
+            'travel_start' => '2026-12-18',
+            'travel_end' => '2026-12-20',
+            'adults' => 2,
+            'children' => 1,
+            'infants' => 0,
+            'service_type' => 'Full Package',
+            'priority' => 'high',
+            'budget' => '125000.00',
+            'special_requirements' => 'Houseboat + private cab needed',
+        ], $headers)->assertStatus(201)
+            ->assertJsonPath('data.salutation', 'Mr.')
+            ->assertJsonPath('data.destination_name', 'Kerala (Munnar & Alleppey)')
+            ->assertJsonPath('data.travel_month', 'December')
+            ->assertJsonPath('data.service_type', 'Full Package')
+            ->assertJsonPath('data.priority', 'high')
+            ->json('data');
+
+        $this->patchJson("/api/v1/leads/{$created['id']}", [
+            'version' => 1,
+            'salutation' => 'Dr.',
+            'destination_name' => 'Kashmir',
+            'travel_month' => 'January',
+            'service_type' => 'Hotel Only',
+        ], $headers)->assertStatus(200)
+            ->assertJsonPath('data.salutation', 'Dr.')
+            ->assertJsonPath('data.destination_name', 'Kashmir')
+            ->assertJsonPath('data.travel_month', 'January')
+            ->assertJsonPath('data.service_type', 'Hotel Only');
+    }
+
+    public function test_query_360_notes_status_pipeline_and_bulk_assign(): void
+    {
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+        $adminId = $tokens['user']['id'];
+
+        $lead = $this->postJson('/api/v1/leads', [
+            'lead_type' => 'B2C',
+            'contact_name' => 'Query 360 Client',
+            'mobile' => '+919888888888',
+            'email' => 'q360@example.com',
+            'destination_name' => 'Jammu and Kashmir',
+            'adults' => 2,
+        ], $headers)->assertStatus(201)->json('data');
+
+        // Add note
+        $this->postJson("/api/v1/leads/{$lead['id']}/notes", [
+            'body' => 'Client requested 4-star Srinagar houseboat.',
+        ], $headers)->assertStatus(201)->assertJsonPath('data.body', 'Client requested 4-star Srinagar houseboat.');
+
+        // Update status via pipeline
+        $this->postJson("/api/v1/leads/{$lead['id']}/status", [
+            'status' => 'pipelined',
+            'note' => 'Discussed December dates.',
+        ], $headers)->assertStatus(200)->assertJsonPath('data.status', 'pipelined');
+
+        // Bulk assign
+        $this->postJson('/api/v1/leads/bulk-assign', [
+            'lead_ids' => [$lead['id']],
+            'assigned_user_id' => $adminId,
+        ], $headers)->assertStatus(200)->assertJsonPath('data.updated', 1);
+
+        // Show returns full 360 payload including notes, quotations, bookings, messages meta
+        $pkg = \App\Models\Package::create([
+            'company_id' => Company::active()->id,
+            'package_code' => 'PKG-TEST-1',
+            'name' => 'Test Kashmir Package',
+            'category' => 'domestic',
+            'duration_days' => 4,
+            'duration_nights' => 3,
+            'status' => 'active',
+            'selling_price' => '25000.00',
+            'approval_status' => 'approved',
+        ]);
+        \App\Models\Quotation::create([
+            'company_id' => Company::active()->id,
+            'quotation_no' => 'JT/QT/TEST/0001',
+            'revision_no' => 1,
+            'lead_id' => $lead['id'],
+            'package_id' => $pkg->id,
+            'issue_date' => '2026-12-16',
+            'valid_until' => '2026-12-30',
+            'status' => 'sent',
+            'subtotal' => '25000.00',
+            'discount_total' => '0.00',
+            'taxable_total' => '25000.00',
+            'tax_total' => '0.00',
+            'grand_total' => '25000.00',
+            'prepared_by' => $adminId,
+        ]);
+
+        $this->getJson("/api/v1/leads/{$lead['id']}", $headers)
+            ->assertStatus(200)
+            ->assertJsonCount(2, 'data.notes')
+            ->assertJsonCount(1, 'data.quotations')
+            ->assertJsonPath('data.quotations.0.package.name', 'Test Kashmir Package')
+            ->assertJsonStructure(['data' => ['notes', 'quotations', 'bookings', 'followups', 'activities'], 'meta' => ['messages']]);
+
+        // Index returns status_counts in meta and eager-loaded quotations.package
+        $this->getJson('/api/v1/leads', $headers)
+            ->assertStatus(200)
+            ->assertJsonStructure(['meta' => ['total_all', 'status_counts']]);
+    }
 }

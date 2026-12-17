@@ -23,9 +23,9 @@ class SupplyMasterController extends Controller
     ) {}
 
     // Destinations
-    public function destinations(): JsonResponse
+    public function destinations(Request $request): JsonResponse
     {
-        $rows = Destination::orderBy('name')->get();
+        $rows = $this->scopeCompany(Destination::query(), $request->user())->orderBy('name')->get();
         return response()->json(['data' => $rows]);
     }
 
@@ -52,17 +52,18 @@ class SupplyMasterController extends Controller
         return response()->json(['data' => $dest], 201);
     }
 
-    public function destroyDestination(Destination $destination): JsonResponse
+    public function destroyDestination(Request $request, Destination $destination): JsonResponse
     {
+        $this->ensureSameTenant($destination, $request->user());
         $destination->delete();
         $this->auditService->log('destination.delete', 'destination', $destination->id);
         return response()->json(['data' => ['message' => 'Destination deleted.']]);
     }
 
     // Hotels
-    public function hotels(): JsonResponse
+    public function hotels(Request $request): JsonResponse
     {
-        return response()->json(['data' => Hotel::with(['vendor:id,name', 'destination:id,name'])->orderBy('name')->get()]);
+        return response()->json(['data' => $this->scopeCompany(Hotel::with(['vendor:id,name', 'destination:id,name']), $request->user())->orderBy('name')->get()]);
     }
 
     public function storeHotel(Request $request): JsonResponse
@@ -82,9 +83,9 @@ class SupplyMasterController extends Controller
     }
 
     // Vehicles
-    public function vehicles(): JsonResponse
+    public function vehicles(Request $request): JsonResponse
     {
-        return response()->json(['data' => Vehicle::with('vendor:id,name')->orderBy('registration_no')->get()]);
+        return response()->json(['data' => $this->scopeCompany(Vehicle::with('vendor:id,name'), $request->user())->orderBy('registration_no')->get()]);
     }
 
     public function storeVehicle(Request $request): JsonResponse
@@ -97,13 +98,14 @@ class SupplyMasterController extends Controller
             'status' => ['sometimes', 'in:active,maintenance,inactive'],
         ]);
 
+        $company = Company::active();
         $regNo = strtoupper(preg_replace('/\s+/', '', $data['registration_no']));
-        if (Vehicle::withTrashed()->where('registration_no', $regNo)->exists()) {
+        if (Vehicle::withTrashed()->where('company_id', $company->id)->where('registration_no', $regNo)->exists()) {
             throw ValidationException::withMessages(['registration_no' => ['Vehicle registration number already exists.']]);
         }
 
         $vehicle = Vehicle::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $company->id,
             ...$data,
             'registration_no' => $regNo,
         ]);
@@ -112,9 +114,9 @@ class SupplyMasterController extends Controller
     }
 
     // Drivers (restricted data)
-    public function drivers(): JsonResponse
+    public function drivers(Request $request): JsonResponse
     {
-        $drivers = Driver::with('vendor:id,name')->orderBy('name')->get()->map(fn (Driver $d) => [
+        $drivers = $this->scopeCompany(Driver::with('vendor:id,name'), $request->user())->orderBy('name')->get()->map(fn (Driver $d) => [
             'id' => $d->id,
             'vendor_id' => $d->vendor_id,
             'vendor' => $d->vendor,
@@ -164,6 +166,7 @@ class SupplyMasterController extends Controller
 
     public function revealDriverLicence(Request $request, Driver $driver): JsonResponse
     {
+        $this->ensureSameTenant($driver, $request->user());
         $this->auditService->log('driver.licence_reveal', 'driver', $driver->id, null, [
             'revealed_by' => $request->user()->id,
         ]);
@@ -177,9 +180,9 @@ class SupplyMasterController extends Controller
     }
 
     // Lead Sources
-    public function leadSources(): JsonResponse
+    public function leadSources(Request $request): JsonResponse
     {
-        return response()->json(['data' => LeadSource::orderBy('name')->get()]);
+        return response()->json(['data' => $this->scopeCompany(LeadSource::query(), $request->user())->orderBy('name')->get()]);
     }
 
     public function storeLeadSource(Request $request): JsonResponse

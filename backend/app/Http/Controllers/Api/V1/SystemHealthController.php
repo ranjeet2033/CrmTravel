@@ -7,13 +7,14 @@ use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class SystemHealthController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
         $dbStatus = 'ok';
         $dbLatencyMs = 0;
@@ -46,8 +47,8 @@ class SystemHealthController extends Controller
                 'queue_driver' => config('queue.default'),
                 'metrics' => [
                     'active_company' => Company::active()?->trade_name,
-                    'users_count' => User::count(),
-                    'audit_logs_count' => AuditLog::count(),
+                    'users_count' => $this->scopeCompany(User::query(), $request->user())->count(),
+                    'audit_logs_count' => $this->scopeCompany(AuditLog::query(), $request->user())->count(),
                 ],
             ],
         ]);

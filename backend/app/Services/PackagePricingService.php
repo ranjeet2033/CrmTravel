@@ -22,7 +22,7 @@ class PackagePricingService
         return $this->round2($raw);
     }
 
-    public function calculateTotals(Package $package): array
+    public function calculateTotals(Package $package, bool $persist = true): array
     {
         $package->loadMissing('services');
         $baseCost = '0.00';
@@ -33,7 +33,7 @@ class PackagePricingService
                 (int) $svc->nights_days,
                 (string) $svc->unit_cost
             );
-            if ($lineTotal !== (string) $svc->total_cost) {
+            if ($persist && $lineTotal !== (string) $svc->total_cost) {
                 $svc->update(['total_cost' => $lineTotal]);
             }
             $baseCost = bcadd($baseCost, $lineTotal, 2);
@@ -43,15 +43,22 @@ class PackagePricingService
         $discount = (string) ($package->discount ?? '0.00');
         $commission = (string) ($package->commission ?? '0.00');
 
-        // selling_price = base_cost + markup - discount - commission (never negative)
-        $gross = bcadd($baseCost, $markup, 2);
-        $afterDiscount = bcsub($gross, $discount, 2);
-        $selling = bcsub($afterDiscount, $commission, 2);
-        if (bccomp($selling, '0.00', 2) < 0) {
-            $selling = '0.00';
-        }
+        // If a package has no service lines yet but already has a seeded/manual selling price, preserve it on read
+        if (!$persist && $package->services->isEmpty() && bccomp((string) ($package->selling_price ?? '0.00'), '0.00', 2) > 0) {
+            $selling = (string) $package->selling_price;
+        } else {
+            // selling_price = base_cost + markup - discount - commission (never negative)
+            $gross = bcadd($baseCost, $markup, 2);
+            $afterDiscount = bcsub($gross, $discount, 2);
+            $selling = bcsub($afterDiscount, $commission, 2);
+            if (bccomp($selling, '0.00', 2) < 0) {
+                $selling = '0.00';
+            }
 
-        $package->update(['selling_price' => $selling]);
+            if ($persist) {
+                $package->update(['selling_price' => $selling]);
+            }
+        }
 
         $margin = bcsub($selling, $baseCost, 2);
         $marginPercent = bccomp($selling, '0.00', 2) > 0

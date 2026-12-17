@@ -10,12 +10,16 @@ export const LEAD_STATUSES = [
   'new',
   'assigned',
   'contacted',
+  'no_response',
+  'pipelined',
   'requirement_captured',
   'quotation_in_progress',
   'quoted',
   'follow_up',
   'converted',
   'lost',
+  'invalid',
+  'postponed',
   'closed',
 ] as const;
 
@@ -90,16 +94,20 @@ export const SYSTEM_STATUSES = [
 ] as const;
 
 export const STATUS_REGISTRY: Record<string, StatusMeta> = {
-  // Lead (SRS 6.4)
+  // Lead (SRS 6.4 + Query Pipeline)
   new: { value: 'new', label: 'New', tone: 'sky' },
   assigned: { value: 'assigned', label: 'Assigned', tone: 'sky' },
   contacted: { value: 'contacted', label: 'Contacted', tone: 'sky' },
+  no_response: { value: 'no_response', label: 'No Response', tone: 'slate' },
+  pipelined: { value: 'pipelined', label: 'Pipelined', tone: 'violet' },
   requirement_captured: { value: 'requirement_captured', label: 'Requirement Captured', tone: 'violet' },
   quotation_in_progress: { value: 'quotation_in_progress', label: 'Quotation in Progress', tone: 'amber' },
-  quoted: { value: 'quoted', label: 'Quoted', tone: 'amber' },
-  follow_up: { value: 'follow_up', label: 'Follow-up', tone: 'amber' },
-  converted: { value: 'converted', label: 'Converted', tone: 'emerald' },
+  quoted: { value: 'quoted', label: 'Package Sent', tone: 'amber' },
+  follow_up: { value: 'follow_up', label: 'Follow Up', tone: 'amber' },
+  converted: { value: 'converted', label: 'Confirmed', tone: 'emerald' },
   lost: { value: 'lost', label: 'Lost', tone: 'rose' },
+  invalid: { value: 'invalid', label: 'Invalid', tone: 'rose' },
+  postponed: { value: 'postponed', label: 'Postponed', tone: 'slate' },
   closed: { value: 'closed', label: 'Closed', tone: 'slate' },
 
   // Quotation

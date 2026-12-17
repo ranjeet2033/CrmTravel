@@ -90,6 +90,28 @@ export function useConfirmReservationMutation() {
   });
 }
 
+export function useRejectReservationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/reservations/${id}/reject`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['reservations'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+    },
+  });
+}
+
+export function useCancelReservationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/reservations/${id}/cancel`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['reservations'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+    },
+  });
+}
+
 export function useTransportAssignmentsQuery() {
   return useQuery({
     queryKey: ['transport-assignments'],

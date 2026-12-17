@@ -20,6 +20,9 @@ class Quotation extends Model
         'customer_id',
         'agent_id',
         'package_id',
+        'title',
+        'destinations_route',
+        'cover_photo_url',
         'issue_date',
         'valid_until',
         'status',
@@ -31,6 +34,17 @@ class Quotation extends Model
         'taxable_total',
         'tax_total',
         'grand_total',
+        'pricing_mode',
+        'gst_mode',
+        'base_markup_percent',
+        'extra_markup',
+        'cgst_percent',
+        'sgst_percent',
+        'igst_percent',
+        'tcs_percent',
+        'currency',
+        'selected_option',
+        'early_bird_offer',
         'terms',
         'inclusions',
         'exclusions',
@@ -56,6 +70,13 @@ class Quotation extends Model
             'taxable_total' => 'decimal:2',
             'tax_total' => 'decimal:2',
             'grand_total' => 'decimal:2',
+            'base_markup_percent' => 'decimal:2',
+            'extra_markup' => 'decimal:2',
+            'cgst_percent' => 'decimal:2',
+            'sgst_percent' => 'decimal:2',
+            'igst_percent' => 'decimal:2',
+            'tcs_percent' => 'decimal:2',
+            'selected_option' => 'integer',
             'payment_schedule' => 'array',
             'accepted_at' => 'datetime',
             'accepted_revision' => 'integer',
@@ -64,7 +85,12 @@ class Quotation extends Model
 
     public function items(): HasMany
     {
-        return $this->hasMany(QuotationItem::class);
+        return $this->hasMany(QuotationItem::class)->orderBy('day_no')->orderBy('created_at');
+    }
+
+    public function days(): HasMany
+    {
+        return $this->hasMany(QuotationDay::class)->orderBy('day_no');
     }
 
     public function approvals(): HasMany
@@ -90,6 +116,11 @@ class Quotation extends Model
     public function agent(): BelongsTo
     {
         return $this->belongsTo(Agent::class);
+    }
+
+    public function package(): BelongsTo
+    {
+        return $this->belongsTo(Package::class);
     }
 
     public function preparer(): BelongsTo

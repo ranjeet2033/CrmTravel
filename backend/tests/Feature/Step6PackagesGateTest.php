@@ -161,8 +161,37 @@ class Step6PackagesGateTest extends TestCase
         ], $salesHeaders)->assertStatus(403);
 
         // Clone works for authorised user
-        $this->postJson("/api/v1/packages/{$pkg['id']}/clone", [
+        $cloned = $this->postJson("/api/v1/packages/{$pkg['id']}/clone", [
             'package_code' => 'PKG-SEC-02',
-        ], $adminHeaders)->assertStatus(201);
+        ], $adminHeaders)->assertStatus(201)->json('data');
+
+        // Edit & delete day + edit & delete cost line + delete cloned package
+        $d1 = $this->postJson("/api/v1/packages/{$cloned['id']}/days", [
+            'day_no' => 1,
+            'title' => 'Alleppey Houseboat Check-in',
+            'meals' => 'All Meals',
+        ], $adminHeaders)->assertStatus(201)->json('data');
+
+        $this->patchJson("/api/v1/package-days/{$d1['id']}", [
+            'title' => 'Alleppey Backwater Houseboat',
+        ], $adminHeaders)->assertStatus(200)->assertJsonPath('data.title', 'Alleppey Backwater Houseboat');
+
+        $cost = $this->postJson("/api/v1/packages/{$cloned['id']}/costs", [
+            'service_type' => 'hotel',
+            'description' => 'Backwater Houseboat',
+            'quantity' => '1',
+            'unit' => 'room',
+            'nights_days' => 2,
+            'unit_cost' => '4000.00',
+        ], $adminHeaders)->assertStatus(201)->json('data.service');
+
+        $this->patchJson("/api/v1/package-costs/{$cost['id']}", [
+            'unit_cost' => '4500.00',
+            'nights_days' => 3,
+        ], $adminHeaders)->assertStatus(200)->assertJsonPath('data.service.total_cost', '13500.00');
+
+        $this->deleteJson("/api/v1/package-costs/{$cost['id']}", [], $adminHeaders)->assertStatus(200);
+        $this->deleteJson("/api/v1/package-days/{$d1['id']}", [], $adminHeaders)->assertStatus(200);
+        $this->deleteJson("/api/v1/packages/{$cloned['id']}", [], $adminHeaders)->assertStatus(200);
     }
 }

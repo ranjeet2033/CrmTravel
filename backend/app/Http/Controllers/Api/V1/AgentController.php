@@ -38,7 +38,7 @@ class AgentController extends Controller
     {
         $user = $request->user();
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = Agent::query();
+        $query = $this->scopeCompany(Agent::query(), $user);
 
         // BR-011: B2B Agent portal users see only their own linked agent(s)
         if ($user->hasRole('b2b_agent')) {
@@ -86,7 +86,7 @@ class AgentController extends Controller
         $company = Company::active();
         $data = $request->validated();
 
-        if (Agent::withTrashed()->where('agent_code', $data['agent_code'])->exists()) {
+        if (Agent::withTrashed()->where('company_id', $company->id)->where('agent_code', $data['agent_code'])->exists()) {
             throw ValidationException::withMessages(['agent_code' => ['Agent code already exists.']]);
         }
 
@@ -141,24 +141,27 @@ class AgentController extends Controller
         return response()->json(['data' => $after]);
     }
 
-    public function destroy(Agent $agent): JsonResponse
+    public function destroy(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $before = $agent->toArray();
         $agent->delete();
         $this->auditService->log('agent.delete', 'agent', $agent->id, $before, null);
         return response()->json(['data' => ['message' => 'Agent archived.']]);
     }
 
-    public function verify(Agent $agent): JsonResponse
+    public function verify(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $before = ['kyc_status' => $agent->kyc_status];
         $agent->update(['kyc_status' => 'verified']);
         $this->auditService->log('agent.verify', 'agent', $agent->id, $before, ['kyc_status' => 'verified']);
         return response()->json(['data' => $agent->fresh()]);
     }
 
-    public function approve(Agent $agent): JsonResponse
+    public function approve(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $before = ['kyc_status' => $agent->kyc_status];
         $agent->update(['kyc_status' => 'approved', 'status' => 'active']);
         $this->auditService->log('agent.approve', 'agent', $agent->id, $before, ['kyc_status' => 'approved']);
@@ -167,6 +170,7 @@ class AgentController extends Controller
 
     public function reject(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $validated = $request->validate(['remarks' => ['nullable', 'string', 'max:500']]);
         $before = ['kyc_status' => $agent->kyc_status];
         $agent->update(['kyc_status' => 'rejected']);
@@ -177,8 +181,9 @@ class AgentController extends Controller
         return response()->json(['data' => $agent->fresh()]);
     }
 
-    public function block(Agent $agent): JsonResponse
+    public function block(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $before = ['status' => $agent->status];
         DB::transaction(function () use ($agent) {
             $agent->update(['status' => 'blocked']);
@@ -193,6 +198,7 @@ class AgentController extends Controller
 
     public function createLogin(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:150'],
             'email' => ['sometimes', 'email', 'max:191'],
@@ -206,7 +212,8 @@ class AgentController extends Controller
             throw ValidationException::withMessages(['email' => ['Email is already registered to a user.']]);
         }
 
-        $b2bRole = Role::where('slug', 'b2b_agent')->firstOrFail();
+        $b2bRole = Role::where('company_id', $agent->company_id)->where('slug', 'b2b_agent')->first()
+            ?? Role::where('slug', 'b2b_agent')->firstOrFail();
 
         $link = DB::transaction(function () use ($validated, $agent, $email, $b2bRole) {
             $user = User::create([
@@ -241,6 +248,7 @@ class AgentController extends Controller
 
     public function addRate(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $validated = $request->validate([
             'rule' => ['required', 'array'],
             'effective_from' => ['required', 'date'],
@@ -262,6 +270,7 @@ class AgentController extends Controller
 
     public function addDocument(Request $request, Agent $agent): JsonResponse
     {
+        $this->authorizeAgentAccess($request->user(), $agent);
         $validated = $request->validate([
             'file_id' => ['required', 'uuid', 'exists:files,id'],
             'type' => ['required', 'string', 'max:60'],
@@ -309,6 +318,7 @@ class AgentController extends Controller
 
     private function authorizeAgentAccess(User $user, Agent $agent): void
     {
+        $this->ensureSameTenant($agent, $user);
         if ($user->hasRole('b2b_agent')) {
             $linked = AgentUserLink::where('user_id', $user->id)
                 ->where('agent_id', $agent->id)

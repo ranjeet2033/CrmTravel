@@ -12,7 +12,7 @@ class AuditLogController extends Controller
     public function index(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 25), 1), 100);
-        $query = AuditLog::with('actor:id,name,email');
+        $query = $this->scopeCompany(AuditLog::with('actor:id,name,email'), $request->user());
 
         if ($action = $request->string('action')->trim()->toString()) {
             $query->where('action', 'like', "%{$action}%");
@@ -56,8 +56,9 @@ class AuditLogController extends Controller
         ]);
     }
 
-    public function show(AuditLog $auditLog): JsonResponse
+    public function show(Request $request, AuditLog $auditLog): JsonResponse
     {
+        $this->ensureSameTenant($auditLog, $request->user());
         return response()->json(['data' => $auditLog->load('actor:id,name,email')]);
     }
 }

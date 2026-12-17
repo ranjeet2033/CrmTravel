@@ -1,0 +1,42 @@
+<IfModule mod_negotiation.c>
+    Options -MultiViews -Indexes
+</IfModule>
+
+DirectoryIndex index.html index.php
+
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+    SetEnvIf X-XSRF-Token "(.*)" HTTP_X_XSRF_TOKEN=$1
+</IfModule>
+
+<IfModule mod_headers.c>
+    <FilesMatch "^(index\.html|index\.php|sw\.js|registerSW\.js|manifest\.webmanifest)$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </FilesMatch>
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block direct web access to dotfiles (.env, .git, etc.) except .well-known
+    RewriteRule ^\.(?!well-known/) - [F,L]
+
+    # Forward Authorization & XSRF headers to PHP-FPM / LiteSpeed
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    RewriteCond %{HTTP:X-XSRF-Token} .
+    RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
+
+    # Route Laravel API, Sanctum & health check endpoints to index.php (../crmtravel-app)
+    RewriteRule ^(api|sanctum)(/.*)?$ index.php [L]
+    RewriteRule ^up$ index.php [L]
+
+    # Serve existing static files and directories directly (assets/, icons/, sw.js, favicon.ico, etc.)
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Fallback all client routes to React SPA entry (index.html)
+    RewriteRule ^ index.html [L]
+</IfModule>

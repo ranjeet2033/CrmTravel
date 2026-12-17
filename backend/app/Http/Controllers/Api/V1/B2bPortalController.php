@@ -24,6 +24,7 @@ use App\Models\Voucher;
 use App\Services\AuditService;
 use App\Services\FileService;
 use App\Services\NumberingService;
+use App\Services\QuotationService;
 use App\Services\SettlementService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -39,7 +40,8 @@ class B2bPortalController extends Controller
         private readonly NumberingService $numberingService,
         private readonly SettlementService $settlementService,
         private readonly FileService $fileService,
-        private readonly AuditService $auditService
+        private readonly AuditService $auditService,
+        private readonly QuotationService $quotationService
     ) {}
 
     private function resolveAgent(User $user): Agent
@@ -58,6 +60,11 @@ class B2bPortalController extends Controller
             'quotation_no' => $q->quotation_no,
             'revision_no' => $q->revision_no,
             'lead_id' => $q->lead_id,
+            'title' => $q->title,
+            'destinations_route' => $q->destinations_route,
+            'currency' => $q->currency,
+            'selected_option' => $q->selected_option,
+            'early_bird_offer' => $q->early_bird_offer,
             'issue_date' => $q->issue_date?->toDateString(),
             'valid_until' => $q->valid_until?->toDateString(),
             'status' => $q->status,
@@ -73,8 +80,17 @@ class B2bPortalController extends Controller
             'exclusions' => $q->exclusions,
             'cancellation_policy' => $q->cancellation_policy,
             'accepted_at' => $q->accepted_at,
+            'days' => $q->relationLoaded('days') ? $q->days->map(fn ($d) => [
+                'day_no' => $d->day_no,
+                'day_date' => $d->day_date?->toDateString(),
+                'destination_name' => $d->destination_name,
+                'title' => $d->title,
+                'description' => $d->description,
+            ])->values()->all() : [],
             'items' => $q->items->map(fn ($it) => [
                 'id' => $it->id,
+                'day_no' => $it->day_no,
+                'hotel_option' => $it->hotel_option,
                 'service_type' => $it->service_type,
                 'description' => $it->description,
                 'qty' => $it->qty,
@@ -83,7 +99,13 @@ class B2bPortalController extends Controller
                 'taxable_value' => $it->taxable_value,
                 'tax_amount' => $it->tax_amount,
                 'total' => $it->total,
-                // X-30: cost_snapshot intentionally omitted
+                'meal_plan' => $it->meal_plan,
+                'room_type' => $it->room_type,
+                'star_rating' => $it->star_rating,
+                'check_in' => $it->check_in?->toDateString(),
+                'check_out' => $it->check_out?->toDateString(),
+                'notes' => $it->notes,
+                // X-30: cost_snapshot, net_cost, markup_percent intentionally omitted
             ])->values()->all(),
         ];
     }
@@ -216,14 +238,14 @@ class B2bPortalController extends Controller
             'special_requirements' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $company = Company::active();
-        $leadNo = $this->numberingService->nextNumber($company->id, 'lead');
+        $companyId = $agent->company_id ?: Company::active()->id;
+        $leadNo = $this->numberingService->nextNumber($companyId, 'lead');
 
         // BR-011: agent_id derived strictly from token, client-sent agent_id ignored
         $lead = Lead::create([
-            'company_id' => $company->id,
+            'company_id' => $companyId,
             'lead_no' => $leadNo,
-            'lead_type' => 'b2b',
+            'lead_type' => 'B2B',
             'agent_id' => $agent->id,
             'contact_name' => $data['contact_name'],
             'mobile' => $data['mobile'],
@@ -246,7 +268,7 @@ class B2bPortalController extends Controller
     public function quotations(Request $request): JsonResponse
     {
         $agent = $this->resolveAgent($request->user());
-        $rows = Quotation::with('items')
+        $rows = Quotation::with(['items', 'days'])
             ->where('agent_id', $agent->id)
             ->orderByDesc('created_at')
             ->get()
@@ -282,7 +304,7 @@ class B2bPortalController extends Controller
             'occurred_at' => now(),
         ]);
 
-        return response()->json(['data' => $this->sanitizeQuotation($quotation->fresh('items'))]);
+        return response()->json(['data' => $this->sanitizeQuotation($quotation->fresh(['items', 'days']))]);
     }
 
     public function requestQuotationRevision(Request $request, Quotation $quotation): JsonResponse
@@ -305,7 +327,7 @@ class B2bPortalController extends Controller
             'occurred_at' => now(),
         ]);
 
-        return response()->json(['data' => $this->sanitizeQuotation($quotation->fresh('items'))]);
+        return response()->json(['data' => $this->sanitizeQuotation($quotation->fresh(['items', 'days']))]);
     }
 
     public function bookings(Request $request): JsonResponse
@@ -371,7 +393,7 @@ class B2bPortalController extends Controller
                 'version' => 1,
             ]);
 
-            foreach ($quotation->items as $it) {
+            foreach ($this->quotationService->selectedItemsForBooking($quotation) as $it) {
                 BookingService::create([
                     'booking_id' => $bk->id,
                     'service_type' => $it->service_type,

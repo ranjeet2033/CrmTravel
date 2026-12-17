@@ -29,7 +29,10 @@ class OperationsController extends Controller
     // Reservations
     public function indexReservations(Request $request): JsonResponse
     {
-        $query = Reservation::with(['booking:id,booking_no', 'supplier:id,name', 'hotel:id,name']);
+        $query = $this->scopeCompany(
+            Reservation::with(['booking:id,booking_no', 'supplier:id,name', 'hotel:id,name']),
+            $request->user()
+        );
         if ($bookingId = $request->input('booking_id')) {
             $query->where('booking_id', $bookingId);
         }
@@ -66,6 +69,7 @@ class OperationsController extends Controller
 
     public function updateReservation(Request $request, Reservation $reservation): JsonResponse
     {
+        $this->ensureSameTenant($reservation, $request->user());
         $data = $request->validate([
             'room_type' => ['sometimes', 'string', 'max:100'],
             'check_in' => ['sometimes', 'date'],
@@ -79,6 +83,7 @@ class OperationsController extends Controller
 
     public function confirmReservation(Request $request, Reservation $reservation): JsonResponse
     {
+        $this->ensureSameTenant($reservation, $request->user());
         $data = $request->validate([
             'confirmation_no' => ['required', 'string', 'min:2', 'max:80'],
         ]);
@@ -130,7 +135,10 @@ class OperationsController extends Controller
     // Transport Assignments
     public function indexTransport(Request $request): JsonResponse
     {
-        $query = TransportAssignment::with(['booking:id,booking_no', 'driver:id,name,mobile', 'vehicle:id,registration_no,category']);
+        $query = $this->scopeCompany(
+            TransportAssignment::with(['booking:id,booking_no', 'driver:id,name,mobile', 'vehicle:id,registration_no,category']),
+            $request->user()
+        );
         if ($bookingId = $request->input('booking_id')) {
             $query->where('booking_id', $bookingId);
         }
@@ -151,20 +159,24 @@ class OperationsController extends Controller
             'agreed_cost' => ['sometimes', 'numeric', 'min:0'],
         ]);
 
-        // X-14: Flag overlapping driver/vehicle assignments
-        $conflicts = TransportAssignment::query()
-            ->where('start_at', '<', $data['end_at'])
-            ->where('end_at', '>', $data['start_at'])
-            ->where(function ($q) use ($data) {
-                if (!empty($data['driver_id'])) {
-                    $q->orWhere('driver_id', $data['driver_id']);
-                }
-                if (!empty($data['vehicle_id'])) {
-                    $q->orWhere('vehicle_id', $data['vehicle_id']);
-                }
-            })
-            ->with(['booking:id,booking_no'])
-            ->get();
+        // X-14: Flag overlapping driver/vehicle assignments (only when driver or vehicle specified)
+        $conflicts = collect();
+        if (!empty($data['driver_id']) || !empty($data['vehicle_id'])) {
+            $conflicts = TransportAssignment::query()
+                ->where('company_id', $booking->company_id)
+                ->where('start_at', '<', $data['end_at'])
+                ->where('end_at', '>', $data['start_at'])
+                ->where(function ($q) use ($data) {
+                    if (!empty($data['driver_id'])) {
+                        $q->orWhere('driver_id', $data['driver_id']);
+                    }
+                    if (!empty($data['vehicle_id'])) {
+                        $q->orWhere('vehicle_id', $data['vehicle_id']);
+                    }
+                })
+                ->with(['booking:id,booking_no'])
+                ->get();
+        }
 
         $assignment = TransportAssignment::create([
             'company_id' => $booking->company_id,
@@ -188,7 +200,7 @@ class OperationsController extends Controller
     // Operation Tasks
     public function indexTasks(Request $request): JsonResponse
     {
-        $query = OperationTask::with(['booking:id,booking_no', 'assignee:id,name']);
+        $query = $this->scopeCompany(OperationTask::with(['booking:id,booking_no', 'assignee:id,name']), $request->user());
         if ($bookingId = $request->input('booking_id')) {
             $query->where('booking_id', $bookingId);
         }
@@ -219,6 +231,7 @@ class OperationsController extends Controller
 
     public function updateTask(Request $request, OperationTask $task): JsonResponse
     {
+        $this->ensureSameTenant($task, $request->user());
         $data = $request->validate([
             'status' => ['required', 'in:pending,in_progress,completed,cancelled'],
             'notes' => ['nullable', 'string', 'max:1000'],
@@ -230,7 +243,10 @@ class OperationsController extends Controller
     // Vouchers
     public function indexVouchers(Request $request): JsonResponse
     {
-        $query = Voucher::with(['booking:id,booking_no', 'reservation:id,confirmation_no,check_in,check_out']);
+        $query = $this->scopeCompany(
+            Voucher::with(['booking:id,booking_no', 'reservation:id,confirmation_no,check_in,check_out']),
+            $request->user()
+        );
         if ($bookingId = $request->input('booking_id')) {
             $query->where('booking_id', $bookingId);
         }
@@ -261,8 +277,9 @@ class OperationsController extends Controller
         return response()->json(['data' => $voucher], 201);
     }
 
-    public function voucherPdf(Voucher $voucher): JsonResponse
+    public function voucherPdf(Request $request, Voucher $voucher): JsonResponse
     {
+        $this->ensureSameTenant($voucher, $request->user());
         $voucher->load(['booking.customer:id,name', 'booking.travellers', 'reservation.hotel:id,name,address']);
         return response()->json(['data' => $voucher]);
     }
@@ -270,7 +287,7 @@ class OperationsController extends Controller
     // Booking Expenses (X-16)
     public function indexExpenses(Request $request): JsonResponse
     {
-        $query = BookingExpense::with(['booking:id,booking_no', 'vendor:id,name']);
+        $query = $this->scopeCompany(BookingExpense::with(['booking:id,booking_no', 'vendor:id,name']), $request->user());
         if ($bookingId = $request->input('booking_id')) {
             $query->where('booking_id', $bookingId);
         }

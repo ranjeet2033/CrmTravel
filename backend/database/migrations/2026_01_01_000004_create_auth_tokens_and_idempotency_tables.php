@@ -14,8 +14,8 @@ return new class extends Migration
             $table->string('token_hash', 64)->unique();
             $table->string('refresh_token_hash', 64)->unique();
             $table->uuid('family_id')->index();
-            $table->timestamp('expires_at');
-            $table->timestamp('refresh_expires_at');
+            $table->dateTime('expires_at');
+            $table->dateTime('refresh_expires_at');
             $table->timestamp('revoked_at')->nullable()->index();
             $table->timestamp('last_used_at')->nullable();
             $table->string('ip', 45)->nullable();

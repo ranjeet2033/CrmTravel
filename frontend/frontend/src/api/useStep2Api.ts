@@ -64,6 +64,7 @@ export function useNotificationsQuery(unreadOnly = false) {
       apiRequest<NotificationsResponse>(
         `/notifications${unreadOnly ? '?unread_only=1' : ''}`
       ),
+    refetchInterval: 30000,
   });
 }
 
@@ -73,6 +74,17 @@ export function useMarkNotificationReadMutation() {
     mutationFn: (id: string) =>
       apiRequest<{ data: NotificationItem }>(`/notifications/${id}/read`, {
         method: 'PATCH',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+}
+
+export function useMarkAllNotificationsReadMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ data: { marked_count: number } }>('/notifications/mark-all-read', {
+        method: 'POST',
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
   });

@@ -28,6 +28,7 @@ export interface BookingRecord {
   created_at: string;
   customer?: { id: string; name: string } | null;
   agent?: { id: string; trading_name: string } | null;
+  lead?: { id: string; contact_name: string } | null;
   quotation?: { id: string; quotation_no: string; revision_no: number } | null;
 }
 
@@ -81,7 +82,7 @@ export function useBookingActionMutation(action: 'confirm' | 'approve-credit' | 
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      apiRequest(`/bookings/${id}/${action}`, { method: 'POST' }),
+      apiRequest<{ data?: { documents?: string[]; status?: string } }>(`/bookings/${id}/${action}`, { method: 'POST' }),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ['bookings'] });
       qc.invalidateQueries({ queryKey: ['bookings', id] });
@@ -134,5 +135,27 @@ export function useSavePaymentScheduleMutation() {
         body: JSON.stringify({ items }),
       }),
     onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['bookings', vars.id] }),
+  });
+}
+
+export function useAddBookingTravellerMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      bookingId,
+      payload,
+    }: {
+      bookingId: string;
+      payload: { full_name: string; dob?: string; nationality?: string; document_ref_masked?: string };
+    }) =>
+      apiRequest(`/bookings/${bookingId}/travellers`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['bookings', vars.bookingId] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
   });
 }

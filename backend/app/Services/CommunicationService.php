@@ -60,6 +60,7 @@ class CommunicationService
         $this->assertConsentAllowed($channel, $relatedType, $relatedId);
 
         $body = $data['body'] ?? '';
+        $subject = trim((string) ($data['subject'] ?? ''));
         $templateId = $data['template_id'] ?? null;
 
         if ($templateId) {
@@ -71,6 +72,13 @@ class CommunicationService
                 throw ValidationException::withMessages(['template_id' => ['WhatsApp template requires an approved provider_template_id.']]);
             }
             $body = $this->renderTemplate($tpl, $data['variables'] ?? []);
+            if ($subject === '' && !empty($tpl->subject)) {
+                $subject = (string) $tpl->subject;
+            }
+        }
+
+        if ($channel === 'email' && $subject !== '' && !str_starts_with($body, 'Subject:')) {
+            $body = "Subject: {$subject}\n\n{$body}";
         }
 
         $scheduledAt = $data['scheduled_at'] ?? null;

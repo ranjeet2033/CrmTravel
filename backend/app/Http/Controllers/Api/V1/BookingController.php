@@ -10,14 +10,17 @@ use App\Models\BookingCancellation;
 use App\Models\BookingPaymentSchedule;
 use App\Models\BookingService;
 use App\Models\BookingStatusHistory;
+use App\Models\BookingTraveller;
 use App\Models\Company;
 use App\Models\CreditDebitNote;
 use App\Models\Invoice;
 use App\Models\Quotation;
 use App\Models\Refund;
+use App\Models\User;
 use App\Services\AuditService;
 use App\Services\CommunicationService;
 use App\Services\NumberingService;
+use App\Services\QuotationService;
 use App\Services\SettlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,13 +34,15 @@ class BookingController extends Controller
         private readonly AuditService $auditService,
         private readonly NumberingService $numberingService,
         private readonly SettlementService $settlementService,
-        private readonly CommunicationService $commService
+        private readonly CommunicationService $commService,
+        private readonly QuotationService $quotationService
     ) {}
 
     public function index(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = Booking::with(['customer:id,name', 'agent:id,trading_name', 'quotation:id,quotation_no,revision_no']);
+        $query = $this->scopedQuery($request->user())
+            ->with(['customer:id,name', 'agent:id,trading_name', 'quotation:id,quotation_no,revision_no']);
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where('booking_no', 'like', "%{$search}%");
@@ -150,7 +155,7 @@ class BookingController extends Controller
             ]);
 
             if ($quotation) {
-                foreach ($quotation->items as $item) {
+                foreach ($this->quotationService->selectedItemsForBooking($quotation) as $item) {
                     BookingService::create([
                         'booking_id' => $booking->id,
                         'service_type' => $item->service_type,
@@ -181,8 +186,10 @@ class BookingController extends Controller
         ], 201);
     }
 
-    public function show(Booking $booking): JsonResponse
+    public function show(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
+
         $booking->load([
             'customer',
             'agent',
@@ -200,6 +207,7 @@ class BookingController extends Controller
 
     public function confirm(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Cancelled booking cannot be confirmed.');
         }
@@ -252,6 +260,7 @@ class BookingController extends Controller
 
     public function approveCredit(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Cannot approve credit on a cancelled booking.');
         }
@@ -270,6 +279,7 @@ class BookingController extends Controller
 
     public function addAmendment(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Cancelled booking is read-only and cannot be amended.');
         }
@@ -312,6 +322,7 @@ class BookingController extends Controller
         }
 
         $booking = Booking::findOrFail($amendment->booking_id);
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Cannot approve amendment on a cancelled booking.');
         }
@@ -358,6 +369,7 @@ class BookingController extends Controller
 
     public function rejectAmendment(Request $request, BookingAmendment $amendment): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), Booking::findOrFail($amendment->booking_id));
         if ($amendment->approval_status !== 'pending') {
             throw new HttpException(400, 'Amendment already processed.');
         }
@@ -374,6 +386,7 @@ class BookingController extends Controller
 
     public function cancel(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Booking is already cancelled.');
         }
@@ -471,6 +484,7 @@ class BookingController extends Controller
 
     public function paymentSchedule(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Cancelled booking cannot be modified.');
         }
@@ -498,6 +512,7 @@ class BookingController extends Controller
 
     public function complete(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         if ($booking->operations_status === 'cancelled') {
             throw new HttpException(400, 'Cancelled booking cannot be completed.');
         }
@@ -518,12 +533,16 @@ class BookingController extends Controller
 
     public function sendConfirmation(Request $request, Booking $booking): JsonResponse
     {
-        $recipient = $booking->customer?->email ?? $booking->agent?->email ?? $booking->customer?->mobile ?? $booking->agent?->mobile;
+        $this->authorizeBookingAccess($request->user(), $booking);
+        $channel = $request->validate(['channel' => ['sometimes', 'in:email,whatsapp,sms']])['channel'] ?? 'email';
+        $recipient = in_array($channel, ['whatsapp', 'sms'], true)
+            ? ($booking->customer?->mobile ?? $booking->agent?->mobile ?? $booking->lead?->mobile)
+            : ($booking->customer?->email ?? $booking->agent?->email ?? $booking->lead?->email);
         $msg = null;
         if ($recipient) {
             $msg = $this->commService->dispatchMessage([
                 'recipient' => $recipient,
-                'channel' => $request->input('channel', 'email'),
+                'channel' => $channel,
                 'body' => "Booking {$booking->booking_no} confirmed. Travel: {$booking->travel_start} to {$booking->travel_end}.",
                 'related_type' => $booking->agent_id ? 'agent' : 'customer',
                 'related_id' => $booking->agent_id ?? $booking->customer_id,
@@ -533,8 +552,9 @@ class BookingController extends Controller
         return response()->json(['data' => ['status' => $msg?->status ?? 'queued', 'message_id' => $msg?->message_id]]);
     }
 
-    public function generateDocuments(Booking $booking): JsonResponse
+    public function generateDocuments(Request $request, Booking $booking): JsonResponse
     {
+        $this->authorizeBookingAccess($request->user(), $booking);
         $this->auditService->log('booking.generate_documents', 'booking', $booking->id);
         return response()->json([
             'data' => [
@@ -546,11 +566,12 @@ class BookingController extends Controller
 
     public function generateInvoice(Request $request, Booking $booking): JsonResponse
     {
-        $taxCode = \App\Models\TaxCode::where('is_active', true)->first();
+        $this->authorizeBookingAccess($request->user(), $booking);
+        $company = Company::active();
+        $taxCode = \App\Models\TaxCode::where('company_id', $company->id)->where('is_active', true)->first();
         if (!$taxCode) {
             throw new HttpException(422, 'No active tax code configured.');
         }
-        $company = Company::active();
         $inv = \App\Models\Invoice::create([
             'company_id' => $company->id,
             'invoice_type' => 'tax_invoice',
@@ -579,5 +600,75 @@ class BookingController extends Controller
             'total' => $booking->total,
         ]);
         return response()->json(['data' => $inv->fresh('items')], 201);
+    }
+
+    public function addTraveller(Request $request, Booking $booking): JsonResponse
+    {
+        $this->authorizeBookingAccess($request->user(), $booking);
+        $data = $request->validate([
+            'full_name' => ['required', 'string', 'min:2', 'max:180'],
+            'dob' => ['nullable', 'date'],
+            'nationality' => ['nullable', 'string', 'max:80'],
+            'document_ref_masked' => ['nullable', 'string', 'max:60'],
+        ]);
+
+        $traveller = BookingTraveller::create([
+            'booking_id' => $booking->id,
+            'full_name' => trim($data['full_name']),
+            'dob' => $data['dob'] ?? null,
+            'nationality' => $data['nationality'] ?? 'Indian',
+            'document_ref_masked' => $data['document_ref_masked'] ?? null,
+        ]);
+
+        $this->auditService->log('booking.add_traveller', 'booking', $booking->id, null, $traveller->toArray());
+
+        return response()->json(['data' => $traveller], 201);
+    }
+
+    private function scopedQuery(User $user)
+    {
+        $query = $this->scopeCompany(Booking::query(), $user);
+        $scope = $user->permissionScope('bookings', 'view');
+
+        if ($scope === 'own') {
+            $query->where(function ($q) use ($user) {
+                $q->whereHas('lead', fn ($lq) => $lq->where('owner_user_id', $user->id))
+                    ->orWhereHas('quotation', fn ($qq) => $qq->where('prepared_by', $user->id));
+            });
+        } elseif ($scope === 'team') {
+            $team = $user->employee?->department;
+            $query->where(function ($q) use ($user, $team) {
+                $q->whereHas('lead', function ($lq) use ($user, $team) {
+                    $lq->where('owner_user_id', $user->id);
+                    if ($team) {
+                        $lq->orWhere('team', $team);
+                    }
+                })->orWhereHas('quotation', fn ($qq) => $qq->where('prepared_by', $user->id));
+            });
+        }
+
+        return $query;
+    }
+
+    private function authorizeBookingAccess(User $user, Booking $booking): void
+    {
+        $this->ensureSameTenant($booking, $user);
+        $scope = $user->permissionScope('bookings', 'view');
+
+        if ($scope === 'own') {
+            $isLeadOwner = $booking->lead && $booking->lead->owner_user_id === $user->id;
+            $isQuotePreparer = $booking->quotation && $booking->quotation->prepared_by === $user->id;
+            if (!$isLeadOwner && !$isQuotePreparer) {
+                throw new HttpException(403, 'Forbidden: cannot access another executive\'s booking.');
+            }
+        } elseif ($scope === 'team') {
+            $team = $user->employee?->department;
+            $isLeadOwner = $booking->lead && $booking->lead->owner_user_id === $user->id;
+            $isQuotePreparer = $booking->quotation && $booking->quotation->prepared_by === $user->id;
+            $isTeam = $team && $booking->lead && $booking->lead->team === $team;
+            if (!$isLeadOwner && !$isQuotePreparer && !$isTeam) {
+                throw new HttpException(403, 'Forbidden: cannot access another executive\'s booking.');
+            }
+        }
     }
 }

@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\NumberSequence;
 use App\Services\AuditService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class NumberingController extends Controller
@@ -16,9 +17,10 @@ class NumberingController extends Controller
         private readonly AuditService $auditService
     ) {}
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $sequences = NumberSequence::orderBy('financial_year', 'desc')
+        $sequences = $this->scopeCompany(NumberSequence::query(), $request->user())
+            ->orderBy('financial_year', 'desc')
             ->orderBy('type')
             ->get();
 
@@ -51,6 +53,7 @@ class NumberingController extends Controller
 
     public function update(NumberingRequest $request, NumberSequence $sequence): JsonResponse
     {
+        $this->ensureSameTenant($sequence, $request->user());
         $before = $sequence->toArray();
         $sequence->update($request->validated());
         $after = $sequence->fresh()->toArray();

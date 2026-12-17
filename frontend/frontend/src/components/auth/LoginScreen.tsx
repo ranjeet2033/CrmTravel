@@ -45,10 +45,10 @@ export default function LoginScreen() {
     try {
       const res = await loginMut.mutateAsync({ identifier: identifier.trim(), password });
       const d = res.data;
-      if (d.requires_otp) {
+      if ('requires_otp' in d && d.requires_otp) {
         setOtpChallenge(d.challenge_id);
         addToast('OTP sent for verification.', 'info');
-      } else {
+      } else if ('access_token' in d) {
         setSession(d.access_token, d.refresh_token, d.user);
         addToast(`Welcome back, ${d.user.name}`, 'success');
       }
@@ -236,8 +236,9 @@ export default function LoginScreen() {
                 {loginMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 Sign In
               </button>
-              <div className="pt-3 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
+              <div className="pt-3 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                 <Link to="/agent/login" className="hover:text-blue-400">B2B Agent Portal →</Link>
+                <Link to="/signup" className="hover:text-blue-400">Start Free Trial →</Link>
                 <Link to="/customer/login" className="hover:text-blue-400">B2C Guest Portal →</Link>
               </div>
             </form>

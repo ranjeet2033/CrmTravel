@@ -16,6 +16,18 @@ export interface AuthUser {
   email: string;
   mobile: string | null;
   status: string;
+  is_platform_admin?: boolean;
+  subscription?: {
+    status: string;
+    plan_name: string;
+    plan_id: string | null;
+    modules?: string[];
+    ends_at: string | null;
+    days_remaining: number;
+    is_trial: boolean;
+    is_expired: boolean;
+    is_expiring_soon: boolean;
+  } | null;
   mfa_enabled: boolean;
   last_login_at: string | null;
   roles: AuthRole[];
@@ -49,7 +61,7 @@ interface AuthState {
   setUser: (user: AuthUser) => void;
   clearSession: () => void;
   setTheme: (theme: 'dark' | 'light') => void;
-  addToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+  addToast: (messageOrType: string, typeOrMessage?: string) => void;
   removeToast: (id: string) => void;
   can: (module: string, action: string, requiredScope?: ScopeLevel) => boolean;
 }
@@ -142,7 +154,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ theme });
   },
 
-  addToast: (message, type = 'info') => {
+  addToast: (messageOrType, typeOrMessage) => {
+    const isLevelFirst =
+      typeOrMessage !== undefined &&
+      (messageOrType === 'success' || messageOrType === 'error' || messageOrType === 'info');
+    const type: 'success' | 'error' | 'info' = isLevelFirst
+      ? (messageOrType as 'success' | 'error' | 'info')
+      : typeOrMessage === 'success' || typeOrMessage === 'error' || typeOrMessage === 'info'
+      ? typeOrMessage
+      : 'info';
+    const message = isLevelFirst ? String(typeOrMessage) : messageOrType;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     set((s) => ({ toasts: [...s.toasts, { id, message, type }] }));
     if (typeof window !== 'undefined') {

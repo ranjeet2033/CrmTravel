@@ -128,7 +128,7 @@ class Step4VendorsMastersGateTest extends TestCase
         $adminTokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
         $adminHeaders = ['Authorization' => 'Bearer ' . $adminTokens['access_token']];
 
-        $this->assertEquals(6, LeadSource::count());
+        $this->assertEquals(13, LeadSource::count());
 
         $vendor = $this->postJson('/api/v1/vendors', [
             'vendor_code' => 'VND-003',

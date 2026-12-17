@@ -50,6 +50,11 @@ class Reservation extends Model
         return $this->belongsTo(Vendor::class, 'supplier_id');
     }
 
+    public function vendor(): BelongsTo
+    {
+        return $this->supplier();
+    }
+
     public function hotel(): BelongsTo
     {
         return $this->belongsTo(Hotel::class);

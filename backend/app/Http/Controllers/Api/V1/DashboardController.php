@@ -33,13 +33,16 @@ class DashboardController extends Controller
         [$fromUtc, $toUtc] = $this->resolveWindow($range, $request->input('from'), $request->input('to'));
         $fromDate = $fromUtc->copy()->setTimezone('Asia/Kolkata')->toDateString();
         $toDate = $toUtc->copy()->setTimezone('Asia/Kolkata')->toDateString();
-        $revenueBasis = SystemSetting::where('key', 'revenue_recognition_basis')->value('value') ?? 'invoiced_posted';
+        $companyId = $this->tenantCompanyId($user);
+        $revenueBasis = SystemSetting::when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->where('key', 'revenue_recognition_basis')
+            ->value('value') ?? 'invoiced_posted';
 
         $widgets = [];
 
         if ($user->hasPermission('leads', 'view')) {
             $leadScope = $user->permissionScope('leads', 'view');
-            $lq = Lead::whereBetween('created_at', [$fromUtc, $toUtc]);
+            $lq = $this->scopeCompany(Lead::whereBetween('created_at', [$fromUtc, $toUtc]), $user);
             if ($leadScope === 'own') {
                 $lq->where('owner_user_id', $user->id);
             }
@@ -54,9 +57,12 @@ class DashboardController extends Controller
 
         if ($user->hasPermission('quotations', 'view')) {
             $qScope = $user->permissionScope('quotations', 'view');
-            $qq = Quotation::whereDate('issue_date', '>=', $fromDate)
-                ->whereDate('issue_date', '<=', $toDate)
-                ->whereIn('status', ['draft', 'pending_approval', 'approved', 'sent', 'viewed', 'revision_requested']);
+            $qq = $this->scopeCompany(
+                Quotation::whereDate('issue_date', '>=', $fromDate)
+                    ->whereDate('issue_date', '<=', $toDate)
+                    ->whereIn('status', ['draft', 'pending_approval', 'approved', 'sent', 'viewed', 'revision_requested']),
+                $user
+            );
             if ($qScope === 'own') {
                 $qq->where('prepared_by', $user->id);
             }
@@ -74,17 +80,23 @@ class DashboardController extends Controller
 
         if ($user->hasPermission('bookings', 'view')) {
             $bScope = $user->permissionScope('bookings', 'view');
-            $bq = Booking::whereDate('booking_date', '>=', $fromDate)
-                ->whereDate('booking_date', '<=', $toDate)
-                ->where('operations_status', '!=', 'cancelled')
-                ->where('operations_status', '!=', 'pending');
+            $bq = $this->scopeCompany(
+                Booking::whereDate('booking_date', '>=', $fromDate)
+                    ->whereDate('booking_date', '<=', $toDate)
+                    ->where('operations_status', '!=', 'cancelled')
+                    ->where('operations_status', '!=', 'pending'),
+                $user
+            );
             if ($bScope === 'own') {
                 $bq->whereHas('lead', fn ($q) => $q->where('owner_user_id', $user->id));
             }
             $bRows = $bq->get(['total']);
 
-            $upQ = Booking::where('travel_start', '>=', Carbon::now('Asia/Kolkata')->toDateString())
-                ->whereIn('operations_status', ['confirmed', 'in_operations']);
+            $upQ = $this->scopeCompany(
+                Booking::where('travel_start', '>=', Carbon::now('Asia/Kolkata')->toDateString())
+                    ->whereIn('operations_status', ['confirmed', 'in_operations']),
+                $user
+            );
             if ($bScope === 'own') {
                 $upQ->whereHas('lead', fn ($q) => $q->where('owner_user_id', $user->id));
             }
@@ -110,21 +122,29 @@ class DashboardController extends Controller
             || $user->hasPermission('payments', 'view');
 
         if ($hasFinancialPerm) {
-            $collections = number_format((float) Receipt::whereDate('receipt_date', '>=', $fromDate)->whereDate('receipt_date', '<=', $toDate)->sum('amount'), 2, '.', '');
+            $collections = number_format(
+                (float) $this->scopeCompany(
+                    Receipt::whereDate('receipt_date', '>=', $fromDate)->whereDate('receipt_date', '<=', $toDate),
+                    $user
+                )->sum('amount'),
+                2,
+                '.',
+                ''
+            );
 
             $openReceivables = '0.00';
-            foreach (Invoice::whereIn('status', ['posted', 'partially_paid', 'overdue'])->get() as $inv) {
+            foreach ($this->scopeCompany(Invoice::whereIn('status', ['posted', 'partially_paid', 'overdue']), $user)->get() as $inv) {
                 $openReceivables = bcadd($openReceivables, $this->settlementService->invoiceOpenBalance($inv), 2);
             }
 
             $openPayables = '0.00';
-            foreach (PurchaseInvoice::whereIn('status', ['posted', 'partially_paid'])->get() as $pi) {
+            foreach ($this->scopeCompany(PurchaseInvoice::whereIn('status', ['posted', 'partially_paid']), $user)->get() as $pi) {
                 $openPayables = bcadd($openPayables, $this->settlementService->purchaseInvoiceOpenBalance($pi), 2);
             }
 
             $outGst = '0.00';
             $inItc = '0.00';
-            foreach (TaxTransaction::all() as $tt) {
+            foreach ($this->scopeCompany(TaxTransaction::query(), $user)->get() as $tt) {
                 $t = bcadd(bcadd((string) $tt->cgst, (string) $tt->sgst, 2), (string) $tt->igst, 2);
                 if ($tt->source_type === 'invoice') {
                     $outGst = bcadd($outGst, $t, 2);
@@ -162,10 +182,12 @@ class DashboardController extends Controller
             ];
 
             if ($user->hasPermission('packages', 'reveal') || $user->hasPermission('invoices', 'view')) {
-                $confirmedBookings = Booking::whereDate('booking_date', '>=', $fromDate)
-                    ->whereDate('booking_date', '<=', $toDate)
-                    ->where('operations_status', '!=', 'cancelled')
-                    ->get();
+                $confirmedBookings = $this->scopeCompany(
+                    Booking::whereDate('booking_date', '>=', $fromDate)
+                        ->whereDate('booking_date', '<=', $toDate)
+                        ->where('operations_status', '!=', 'cancelled'),
+                    $user
+                )->get();
                 $netSelling = '0.00';
                 $directCosts = '0.00';
                 foreach ($confirmedBookings as $bk) {

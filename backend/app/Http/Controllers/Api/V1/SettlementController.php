@@ -38,10 +38,10 @@ class SettlementController extends Controller
     public function receipts(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 25), 1), 100);
-        $paginated = Receipt::with(['allocations.invoice:id,invoice_no,grand_total', 'booking:id,booking_no'])
-            ->orderByDesc('receipt_date')
-            ->orderByDesc('created_at')
-            ->paginate($perPage);
+        $paginated = $this->scopeCompany(
+            Receipt::with(['allocations.invoice:id,invoice_no,grand_total', 'booking:id,booking_no']),
+            $request->user()
+        )->orderByDesc('receipt_date')->orderByDesc('created_at')->paginate($perPage);
 
         return response()->json([
             'data' => $paginated->items(),
@@ -84,6 +84,7 @@ class SettlementController extends Controller
 
     public function allocateReceipt(Request $request, Receipt $receipt): JsonResponse
     {
+        $this->ensureSameTenant($receipt, $request->user());
         $data = $request->validate([
             'allocations' => ['required', 'array', 'min:1'],
             'allocations.*.invoice_id' => ['required', 'uuid', 'exists:invoices,id'],
@@ -96,6 +97,7 @@ class SettlementController extends Controller
 
     public function unallocateReceipt(Request $request, Receipt $receipt): JsonResponse
     {
+        $this->ensureSameTenant($receipt, $request->user());
         $data = $request->validate([
             'allocation_id' => ['required', 'uuid', 'exists:receipt_allocations,id'],
         ]);
@@ -108,10 +110,10 @@ class SettlementController extends Controller
     public function payments(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 25), 1), 100);
-        $paginated = Payment::with(['vendor:id,name,vendor_code', 'allocations.purchaseInvoice:id,supplier_invoice_no,grand_total'])
-            ->orderByDesc('payment_date')
-            ->orderByDesc('created_at')
-            ->paginate($perPage);
+        $paginated = $this->scopeCompany(
+            Payment::with(['vendor:id,name,vendor_code', 'allocations.purchaseInvoice:id,supplier_invoice_no,grand_total']),
+            $request->user()
+        )->orderByDesc('payment_date')->orderByDesc('created_at')->paginate($perPage);
 
         return response()->json([
             'data' => $paginated->items(),
@@ -146,6 +148,7 @@ class SettlementController extends Controller
 
     public function allocatePayment(Request $request, Payment $payment): JsonResponse
     {
+        $this->ensureSameTenant($payment, $request->user());
         $data = $request->validate([
             'allocations' => ['required', 'array', 'min:1'],
             'allocations.*.purchase_invoice_id' => ['required', 'uuid', 'exists:purchase_invoices,id'],
@@ -157,12 +160,13 @@ class SettlementController extends Controller
     }
 
     // Credit & Debit Notes (ACC-022)
-    public function creditDebitNotes(): JsonResponse
+    public function creditDebitNotes(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => CreditDebitNote::with(['originalInvoice:id,invoice_no', 'originalPurchaseInvoice:id,supplier_invoice_no'])
-                ->orderByDesc('note_date')
-                ->get(),
+            'data' => $this->scopeCompany(
+                CreditDebitNote::with(['originalInvoice:id,invoice_no', 'originalPurchaseInvoice:id,supplier_invoice_no']),
+                $request->user()
+            )->orderByDesc('note_date')->get(),
         ]);
     }
 
@@ -195,10 +199,12 @@ class SettlementController extends Controller
     }
 
     // Refunds (Maker-Checker)
-    public function refunds(): JsonResponse
+    public function refunds(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => Refund::with(['booking:id,booking_no'])->orderByDesc('created_at')->get(),
+            'data' => $this->scopeCompany(Refund::with(['booking:id,booking_no']), $request->user())
+                ->orderByDesc('created_at')
+                ->get(),
         ]);
     }
 
@@ -232,18 +238,20 @@ class SettlementController extends Controller
 
     public function approveRefund(Request $request, Refund $refund): JsonResponse
     {
+        $this->ensureSameTenant($refund, $request->user());
         return response()->json(['data' => $this->settlementService->approveRefund($refund, true, $request->user())]);
     }
 
     public function rejectRefund(Request $request, Refund $refund): JsonResponse
     {
+        $this->ensureSameTenant($refund, $request->user());
         return response()->json(['data' => $this->settlementService->approveRefund($refund, false, $request->user())]);
     }
 
     // Bank Accounts & Reconciliation (ACC-023)
-    public function bankAccounts(): JsonResponse
+    public function bankAccounts(Request $request): JsonResponse
     {
-        $rows = BankAccount::with('glAccount:id,account_code,name')->orderBy('bank_name')->get()->map(fn (BankAccount $b) => [
+        $rows = $this->scopeCompany(BankAccount::with('glAccount:id,account_code,name'), $request->user())->orderBy('bank_name')->get()->map(fn (BankAccount $b) => [
             'id' => $b->id,
             'bank_name' => $b->bank_name,
             'account_name' => $b->account_name,
@@ -271,9 +279,10 @@ class SettlementController extends Controller
             'account_id' => ['nullable', 'uuid', 'exists:accounts,id'],
         ]);
 
-        $glId = $data['account_id'] ?? Account::where('account_code', '1200')->first()?->id;
+        $companyId = $this->tenantCompanyId($request->user());
+        $glId = $data['account_id'] ?? ($companyId ? Account::resolveCode($companyId, '1200')->id : null);
         $ba = BankAccount::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $companyId ?? Company::active()->id,
             'account_id' => $glId,
             'bank_name' => $data['bank_name'],
             'account_name' => $data['account_name'],
@@ -397,10 +406,10 @@ class SettlementController extends Controller
     }
 
     // Ageing Reports (ACC-024)
-    public function receivablesAgeing(): JsonResponse
+    public function receivablesAgeing(Request $request): JsonResponse
     {
         $today = Carbon::now('Asia/Kolkata')->startOfDay();
-        $invoices = Invoice::with(['customer:id,name', 'agent:id,trading_name'])
+        $invoices = $this->scopeCompany(Invoice::with(['customer:id,name', 'agent:id,trading_name']), $request->user())
             ->whereIn('status', ['posted', 'partially_paid', 'overdue'])
             ->get();
 
@@ -430,10 +439,10 @@ class SettlementController extends Controller
         return response()->json(['data' => $rows]);
     }
 
-    public function payablesAgeing(): JsonResponse
+    public function payablesAgeing(Request $request): JsonResponse
     {
         $today = Carbon::now('Asia/Kolkata')->startOfDay();
-        $bills = PurchaseInvoice::with(['vendor:id,name'])
+        $bills = $this->scopeCompany(PurchaseInvoice::with(['vendor:id,name']), $request->user())
             ->whereIn('status', ['posted', 'partially_paid'])
             ->get();
 

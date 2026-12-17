@@ -80,7 +80,8 @@ class PaymentGatewayService
             }
 
             // Verified success -> create receipt & allocate if invoice_id present
-            $systemUser = \App\Models\User::where('email', 'admin@justtours.in')->first()
+            $systemUser = \App\Models\User::where('company_id', $session->company_id)->first()
+                ?? \App\Models\User::where('email', 'admin@justtours.in')->first()
                 ?? \App\Models\User::firstOrFail();
 
             $receiptData = [

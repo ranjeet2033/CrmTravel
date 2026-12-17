@@ -242,7 +242,7 @@ class DemoLoginsSeeder extends Seeder
                 'due_date' => now('Asia/Kolkata')->addDays(13)->toDateString(),
                 'agent_id' => $agent->id,
                 'booking_id' => $b2bBooking->id,
-                'place_of_supply' => '27-Maharashtra',
+                'place_of_supply' => '27',
                 'taxable_total' => '120000.00',
                 'tax_total' => '6000.00',
                 'grand_total' => '126000.00',

@@ -110,6 +110,7 @@ export interface SupportTicketRecord {
   category: string;
   status: string;
   assigned_to: string | null;
+  assignee?: { id: string; name: string } | null;
   created_at: string;
   messages: Array<{ id: string; sender_type: string; body: string; created_at: string }>;
 }
@@ -269,6 +270,15 @@ export function useStaffTicketsQuery() {
   return useQuery({
     queryKey: ['staff-support-tickets'],
     queryFn: () => apiRequest<{ data: SupportTicketRecord[] }>('/support-tickets'),
+  });
+}
+
+export function useStaffTicketAssignMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, assigned_to }: { id: string; assigned_to: string }) =>
+      apiRequest(`/support-tickets/${id}/assign`, { method: 'POST', body: JSON.stringify({ assigned_to }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['staff-support-tickets'] }),
   });
 }
 

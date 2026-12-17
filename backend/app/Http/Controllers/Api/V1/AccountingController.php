@@ -22,10 +22,10 @@ class AccountingController extends Controller
         private readonly AuditService $auditService
     ) {}
 
-    public function accounts(): JsonResponse
+    public function accounts(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => Account::orderBy('account_code')->get(),
+            'data' => $this->scopeCompany(Account::query(), $request->user())->orderBy('account_code')->get(),
         ]);
     }
 
@@ -40,12 +40,13 @@ class AccountingController extends Controller
             'is_control' => ['sometimes', 'boolean'],
         ]);
 
-        if (Account::where('account_code', $data['account_code'])->exists()) {
+        $company = Company::active();
+        if (Account::where('company_id', $company->id)->where('account_code', $data['account_code'])->exists()) {
             throw ValidationException::withMessages(['account_code' => ['Account code already exists.']]);
         }
 
         $acc = Account::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $company->id,
             ...$data,
             'is_provisional' => true,
             'approval_status' => 'awaiting CA approval',
@@ -56,30 +57,33 @@ class AccountingController extends Controller
         return response()->json(['data' => $acc], 201);
     }
 
-    public function financialYears(): JsonResponse
+    public function financialYears(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => FinancialYear::with('periods')->orderByDesc('start_date')->get(),
+            'data' => $this->scopeCompany(FinancialYear::with('periods'), $request->user())->orderByDesc('start_date')->get(),
         ]);
     }
 
-    public function closeFinancialYear(FinancialYear $financialYear): JsonResponse
+    public function closeFinancialYear(Request $request, FinancialYear $financialYear): JsonResponse
     {
+        $this->ensureSameTenant($financialYear, $request->user());
         $financialYear->update(['status' => 'closed']);
         $financialYear->periods()->update(['is_locked' => true]);
         $this->auditService->log('financial_year.close', 'financial_year', $financialYear->id);
         return response()->json(['data' => $financialYear->fresh('periods')]);
     }
 
-    public function lockPeriod(AccountingPeriod $period): JsonResponse
+    public function lockPeriod(Request $request, AccountingPeriod $period): JsonResponse
     {
+        $this->ensureSameTenant($period, $request->user());
         $period->update(['is_locked' => true]);
         $this->auditService->log('accounting_period.lock', 'accounting_period', $period->id);
         return response()->json(['data' => $period->fresh()]);
     }
 
-    public function unlockPeriod(AccountingPeriod $period): JsonResponse
+    public function unlockPeriod(Request $request, AccountingPeriod $period): JsonResponse
     {
+        $this->ensureSameTenant($period, $request->user());
         $period->update(['is_locked' => false]);
         $this->auditService->log('accounting_period.unlock', 'accounting_period', $period->id);
         return response()->json(['data' => $period->fresh()]);
@@ -88,7 +92,10 @@ class AccountingController extends Controller
     public function journalEntries(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = JournalEntry::with(['lines.account:id,account_code,name', 'creator:id,name', 'poster:id,name']);
+        $query = $this->scopeCompany(
+            JournalEntry::with(['lines.account:id,account_code,name', 'creator:id,name', 'poster:id,name']),
+            $request->user()
+        );
 
         if ($status = $request->string('status')->trim()->toString()) {
             $query->where('status', $status);
@@ -132,12 +139,14 @@ class AccountingController extends Controller
 
     public function postJournalEntry(Request $request, JournalEntry $journalEntry): JsonResponse
     {
+        $this->ensureSameTenant($journalEntry, $request->user());
         $posted = $this->accountingService->post($journalEntry, $request->user());
         return response()->json(['data' => $posted]);
     }
 
     public function reverseJournalEntry(Request $request, JournalEntry $journalEntry): JsonResponse
     {
+        $this->ensureSameTenant($journalEntry, $request->user());
         $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:500']]);
         $rev = $this->accountingService->reverse($journalEntry, $request->user(), $data['reason']);
         return response()->json(['data' => $rev], 201);
@@ -147,10 +156,12 @@ class AccountingController extends Controller
     public function ledger(Request $request): JsonResponse
     {
         $accountId = $request->input('account_id');
+        $companyId = $this->tenantCompanyId($request->user());
         $query = JournalLine::query()
             ->join('journal_entries', 'journal_lines.journal_entry_id', '=', 'journal_entries.id')
             ->join('accounts', 'journal_lines.account_id', '=', 'accounts.id')
-            ->where('journal_entries.status', 'posted');
+            ->where('journal_entries.status', 'posted')
+            ->when($companyId, fn ($q) => $q->where('journal_entries.company_id', $companyId));
 
         if ($accountId) {
             $query->where('journal_lines.account_id', $accountId);
@@ -180,7 +191,7 @@ class AccountingController extends Controller
 
     public function dayBook(Request $request): JsonResponse
     {
-        $query = JournalEntry::with('lines.account:id,account_code,name')
+        $query = $this->scopeCompany(JournalEntry::with('lines.account:id,account_code,name'), $request->user())
             ->where('status', 'posted');
 
         if ($from = $request->input('from')) {
@@ -195,10 +206,13 @@ class AccountingController extends Controller
 
     public function trialBalance(Request $request): JsonResponse
     {
-        $accounts = Account::orderBy('account_code')->get();
+        $user = $request->user();
+        $companyId = $this->tenantCompanyId($user);
+        $accounts = $this->scopeCompany(Account::query(), $user)->orderBy('account_code')->get();
         $linesQuery = JournalLine::query()
             ->join('journal_entries', 'journal_lines.journal_entry_id', '=', 'journal_entries.id')
-            ->where('journal_entries.status', 'posted');
+            ->where('journal_entries.status', 'posted')
+            ->when($companyId, fn ($q) => $q->where('journal_entries.company_id', $companyId));
 
         if ($from = $request->input('from')) {
             $linesQuery->whereDate('journal_entries.voucher_date', '>=', $from);
@@ -252,7 +266,7 @@ class AccountingController extends Controller
 
     public function cashBook(Request $request): JsonResponse
     {
-        $cashAccount = Account::where('account_code', '1100')->first();
+        $cashAccount = $this->scopeCompany(Account::where('account_code', '1100'), $request->user())->first();
         if (!$cashAccount) return response()->json(['data' => []]);
         $request->merge(['account_id' => $cashAccount->id]);
         return $this->ledger($request);
@@ -260,7 +274,7 @@ class AccountingController extends Controller
 
     public function bankBook(Request $request): JsonResponse
     {
-        $bankAccount = Account::where('account_code', '1200')->first();
+        $bankAccount = $this->scopeCompany(Account::where('account_code', '1200'), $request->user())->first();
         if (!$bankAccount) return response()->json(['data' => []]);
         $request->merge(['account_id' => $bankAccount->id]);
         return $this->ledger($request);

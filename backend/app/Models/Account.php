@@ -42,4 +42,11 @@ class Account extends Model
     {
         return $this->hasMany(Account::class, 'parent_id');
     }
+
+    public static function resolveCode(string $companyId, string $code): self
+    {
+        return static::where('company_id', $companyId)
+            ->where('account_code', $code)
+            ->firstOrFail();
+    }
 }

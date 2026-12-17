@@ -44,8 +44,9 @@ class FileController extends Controller
         ], 201);
     }
 
-    public function signedLink(FileRecord $file): JsonResponse
+    public function signedLink(Request $request, FileRecord $file): JsonResponse
     {
+        $this->ensureSameTenant($file, $request->user());
         return response()->json([
             'data' => [
                 'download_url' => $this->fileService->signedDownloadUrl($file),

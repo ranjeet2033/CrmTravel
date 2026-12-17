@@ -40,8 +40,8 @@ return new class extends Migration
             $table->foreignUuid('supplier_id')->nullable()->constrained('vendors')->nullOnDelete();
             $table->string('pickup', 200);
             $table->string('drop', 200);
-            $table->timestamp('start_at');
-            $table->timestamp('end_at');
+            $table->dateTime('start_at');
+            $table->dateTime('end_at');
             $table->decimal('agreed_cost', 14, 2)->default('0.00');
             $table->timestamps();
 

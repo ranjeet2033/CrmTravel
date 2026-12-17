@@ -29,6 +29,7 @@ use App\Services\AuthService;
 use App\Services\FileService;
 use App\Services\NumberingService;
 use App\Services\PaymentGatewayService;
+use App\Services\QuotationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -45,7 +46,8 @@ class B2cPortalController extends Controller
         private readonly PaymentGatewayService $gatewayService,
         private readonly FileService $fileService,
         private readonly AuthService $authService,
-        private readonly AuditService $auditService
+        private readonly AuditService $auditService,
+        private readonly QuotationService $quotationService
     ) {}
 
     public function register(Request $request): JsonResponse
@@ -58,7 +60,8 @@ class B2cPortalController extends Controller
         ]);
 
         $company = Company::active();
-        $role = Role::where('slug', 'b2c_customer')->firstOrFail();
+        $role = Role::where('company_id', $company->id)->where('slug', 'b2c_customer')->first()
+            ?? Role::where('slug', 'b2c_customer')->firstOrFail();
 
         [$user, $customer] = DB::transaction(function () use ($data, $company, $role) {
             $user = User::create([
@@ -217,21 +220,46 @@ class B2cPortalController extends Controller
     public function quotations(Request $request): JsonResponse
     {
         $c = $this->resolveCustomer($request->user());
-        $rows = Quotation::with('items')->where('customer_id', $c->id)->orderByDesc('created_at')->get()->map(fn (Quotation $q) => [
+        $rows = Quotation::with(['items', 'days'])->where('customer_id', $c->id)->orderByDesc('created_at')->get()->map(fn (Quotation $q) => [
             'id' => $q->id,
             'quotation_no' => $q->quotation_no,
             'revision_no' => $q->revision_no,
+            'title' => $q->title,
+            'destinations_route' => $q->destinations_route,
+            'currency' => $q->currency,
+            'selected_option' => $q->selected_option,
+            'early_bird_offer' => $q->early_bird_offer,
             'issue_date' => $q->issue_date?->toDateString(),
             'valid_until' => $q->valid_until?->toDateString(),
+            'travel_start' => $q->travel_start?->toDateString(),
+            'travel_end' => $q->travel_end?->toDateString(),
             'status' => $q->status,
             'grand_total' => $q->grand_total,
             'terms' => $q->terms,
+            'inclusions' => $q->inclusions,
+            'exclusions' => $q->exclusions,
+            'cancellation_policy' => $q->cancellation_policy,
+            'days' => $q->days->map(fn ($d) => [
+                'day_no' => $d->day_no,
+                'day_date' => $d->day_date?->toDateString(),
+                'destination_name' => $d->destination_name,
+                'title' => $d->title,
+                'description' => $d->description,
+            ])->values()->all(),
             'items' => $q->items->map(fn ($it) => [
                 'id' => $it->id,
+                'day_no' => $it->day_no,
+                'hotel_option' => $it->hotel_option,
                 'service_type' => $it->service_type,
                 'description' => $it->description,
                 'qty' => $it->qty,
                 'total' => $it->total,
+                'meal_plan' => $it->meal_plan,
+                'room_type' => $it->room_type,
+                'star_rating' => $it->star_rating,
+                'check_in' => $it->check_in?->toDateString(),
+                'check_out' => $it->check_out?->toDateString(),
+                'notes' => $it->notes,
             ])->values()->all(),
         ]);
 
@@ -316,6 +344,10 @@ class B2cPortalController extends Controller
             throw ValidationException::withMessages(['quotation_id' => ['Only accepted quotations can be booked.']]);
         }
 
+        if (Booking::where('quotation_id', $quotation->id)->where('accepted_revision', $quotation->revision_no)->exists()) {
+            throw new HttpException(409, 'A booking already exists for this accepted quotation revision.');
+        }
+
         $company = Company::active();
         $booking = DB::transaction(function () use ($quotation, $c, $company, $request) {
             $bk = Booking::create([
@@ -340,7 +372,7 @@ class B2cPortalController extends Controller
                 'operations_status' => 'pending',
                 'version' => 1,
             ]);
-            foreach ($quotation->items as $it) {
+            foreach ($this->quotationService->selectedItemsForBooking($quotation) as $it) {
                 BookingService::create([
                     'booking_id' => $bk->id,
                     'service_type' => $it->service_type,

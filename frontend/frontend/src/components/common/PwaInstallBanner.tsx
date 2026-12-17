@@ -25,7 +25,7 @@ export default function PwaInstallBanner() {
 
   return (
     <div
-      className="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-80 z-50 rounded-xl bg-slate-900/95 backdrop-blur border border-slate-700 p-3 shadow-2xl flex items-center justify-between gap-3 text-xs text-slate-100"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:w-80 z-50 rounded-xl bg-slate-900/95 backdrop-blur border border-slate-700 p-3 shadow-2xl flex items-center justify-between gap-3 text-xs text-slate-100"
       style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
     >
       <div>

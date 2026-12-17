@@ -1,4 +1,5 @@
 import React from 'react';
+import { useAuthStore } from '../../store/authStore';
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,13 +17,16 @@ import {
 
 export interface ColumnDef<T = any> {
   key: string;
-  label: string;
+  label?: string;
+  header?: string;
   sortable?: boolean;
   className?: string;
   render?: (row: T, index: number) => React.ReactNode;
 }
 
 interface DataTableProps<T = any> {
+  title?: string;
+  exportFilename?: string;
   columns: ColumnDef<T>[];
   data: T[];
   isLoading?: boolean;
@@ -52,10 +56,12 @@ interface DataTableProps<T = any> {
   emptyActionLabel?: string;
   // Row Actions
   onRowClick?: (row: T) => void;
+  compact?: boolean;
   theme?: 'light' | 'dark';
 }
 
-export default function DataTable<T extends { id?: string | number }>({
+export default function DataTable<T extends { id?: string | number } = Record<string, any>>({
+  title,
   columns,
   data,
   isLoading = false,
@@ -80,17 +86,31 @@ export default function DataTable<T extends { id?: string | number }>({
   onEmptyAction,
   emptyActionLabel = 'Create New Record',
   onRowClick,
-  theme = 'dark',
+  compact = false,
+  theme,
 }: DataTableProps<T>) {
+  const cellPad = compact ? 'py-2 px-1.5' : 'py-3.5 px-4';
+  const headPad = compact ? 'py-2 px-1.5' : 'py-3 px-4';
+  const storeTheme = useAuthStore((s) => s.theme);
+  const resolvedTheme = theme ?? storeTheme;
   const allSelected = data.length > 0 && selectedIds.length === data.length;
   const isIndeterminate = selectedIds.length > 0 && selectedIds.length < data.length;
 
   return (
     <div
       className={`rounded-2xl border overflow-hidden flex flex-col transition-colors ${
-        theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+        resolvedTheme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-xs'
       }`}
     >
+      {title && (
+        <div
+          className={`px-4 py-3 border-b text-sm font-semibold ${
+            resolvedTheme === 'dark' ? 'border-slate-800 text-slate-100' : 'border-slate-200 text-slate-800'
+          }`}
+        >
+          {title}
+        </div>
+      )}
       {/* Bulk Actions Header */}
       {selectedIds.length > 0 && bulkActions && (
         <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-emerald-400">
@@ -101,8 +121,8 @@ export default function DataTable<T extends { id?: string | number }>({
         </div>
       )}
 
-      {/* Mobile Card View (< md) */}
-      <div className="md:hidden divide-y divide-inherit">
+      {/* Mobile Card View (< sm) */}
+      <div className="sm:hidden divide-y divide-inherit">
         {!isLoading && data.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-400">{emptyTitle}</div>
         ) : (
@@ -116,7 +136,7 @@ export default function DataTable<T extends { id?: string | number }>({
                 <div key={col.key} className="flex items-start justify-between gap-2">
                   <span className="text-slate-400 font-medium">{col.label ?? col.header}</span>
                   <div className="text-right">
-                    {col.render ? col.render(row) : String((row as Record<string, unknown>)[col.key] ?? '—')}
+                    {col.render ? col.render(row, idx) : String((row as Record<string, unknown>)[col.key] ?? '—')}
                   </div>
                 </div>
               ))}
@@ -125,18 +145,18 @@ export default function DataTable<T extends { id?: string | number }>({
         )}
       </div>
 
-      {/* Desktop Table Container (>= md) */}
-      <div className="hidden md:block overflow-x-auto min-h-[300px] flex-1">
-        <table className="w-full text-left text-xs">
+      {/* Desktop / Tablet Table Container (>= sm) */}
+      <div className="hidden sm:block overflow-x-auto min-h-[260px] flex-1">
+        <table className={`w-full text-left ${compact ? 'text-xs' : 'text-[13px]'}`}>
           {/* Table Header */}
           <thead
             className={`border-b border-inherit font-semibold select-none ${
-              theme === 'dark' ? 'bg-slate-950/40 text-slate-400' : 'bg-slate-50 text-slate-500'
+              resolvedTheme === 'dark' ? 'bg-slate-950/50 text-slate-400' : 'bg-slate-50/90 text-slate-600'
             }`}
           >
             <tr>
               {onToggleSelect && (
-                <th className="py-3 px-4 w-10">
+                <th className={`${headPad} w-8`}>
                   <input
                     type="checkbox"
                     checked={allSelected}
@@ -144,7 +164,7 @@ export default function DataTable<T extends { id?: string | number }>({
                       if (el) el.indeterminate = isIndeterminate;
                     }}
                     onChange={() => onToggleSelectAll && onToggleSelectAll()}
-                    className="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
+                    className="rounded border-slate-500 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
                   />
                 </th>
               )}
@@ -155,12 +175,16 @@ export default function DataTable<T extends { id?: string | number }>({
                   <th
                     key={col.key}
                     onClick={() => col.sortable && onSort && onSort(col.key)}
-                    className={`py-3 px-4 uppercase tracking-wider text-[11px] font-semibold transition-colors ${
-                      col.sortable ? 'cursor-pointer hover:text-slate-200' : ''
+                    className={`${headPad} uppercase tracking-wider text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
+                      col.sortable
+                        ? resolvedTheme === 'dark'
+                          ? 'cursor-pointer hover:text-slate-200'
+                          : 'cursor-pointer hover:text-slate-900'
+                        : ''
                     } ${col.className || ''}`}
                   >
                     <div className="flex items-center gap-1.5">
-                      <span>{col.label}</span>
+                      <span>{col.label ?? col.header ?? col.key}</span>
                       {col.sortable && (
                         <span className="text-slate-500">
                           {isSorted ? (
@@ -211,7 +235,7 @@ export default function DataTable<T extends { id?: string | number }>({
                       <AlertCircle className="h-5 w-5" />
                     </div>
                     <div className="max-w-md">
-                      <p className="font-semibold text-sm text-slate-200">Failed to load data</p>
+                      <p className={`font-semibold text-sm ${theme === 'dark' ? 'text-slate-100' : 'text-slate-900'}`}>Failed to load data</p>
                       <p className="text-xs text-slate-400 mt-1">
                         {errorMessage || 'An error occurred while fetching module records from Laravel backend.'}
                       </p>
@@ -219,7 +243,11 @@ export default function DataTable<T extends { id?: string | number }>({
                     {onRetry && (
                       <button
                         onClick={onRetry}
-                        className="mt-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 transition-colors"
+                        className={`mt-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          theme === 'dark'
+                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                            : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+                        }`}
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         <span>Retry</span>
@@ -237,7 +265,7 @@ export default function DataTable<T extends { id?: string | number }>({
                       <Inbox className="h-6 w-6" />
                     </div>
                     <div className="max-w-sm">
-                      <h4 className="font-bold text-sm text-slate-200">{emptyTitle}</h4>
+                      <h4 className={`font-bold text-sm ${resolvedTheme === 'dark' ? 'text-slate-100' : 'text-slate-900'}`}>{emptyTitle}</h4>
                       <p className="text-xs text-slate-400 mt-1">{emptyDescription}</p>
                     </div>
                     {onEmptyAction && (
@@ -262,14 +290,14 @@ export default function DataTable<T extends { id?: string | number }>({
                     className={`transition-colors ${
                       isSelected
                         ? 'bg-emerald-500/10'
-                        : theme === 'dark'
+                        : resolvedTheme === 'dark'
                         ? 'hover:bg-slate-800/40 text-slate-200'
                         : 'hover:bg-slate-50 text-slate-700'
                     } ${onRowClick ? 'cursor-pointer' : ''}`}
                   >
-                    {onToggleSelect && (
+                  {onToggleSelect && (
                       <td
-                        className="py-3 px-4 w-10"
+                        className={`${cellPad} w-8`}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (row.id !== undefined) onToggleSelect(row.id);
@@ -279,13 +307,13 @@ export default function DataTable<T extends { id?: string | number }>({
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => {}}
-                          className="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
+                          className="rounded border-slate-500 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
                         />
                       </td>
                     )}
 
                     {columns.map((col) => (
-                      <td key={col.key} className={`py-3 px-4 ${col.className || ''}`}>
+                      <td key={col.key} className={`${cellPad} align-top ${col.className || ''}`}>
                         {col.render ? col.render(row, index) : (row as any)[col.key] ?? '—'}
                       </td>
                     ))}
@@ -300,13 +328,13 @@ export default function DataTable<T extends { id?: string | number }>({
       {/* Pagination Footer */}
       <div
         className={`px-4 py-3 border-t border-inherit flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-          theme === 'dark' ? 'bg-slate-950/40 text-slate-400' : 'bg-slate-50 text-slate-500'
+          resolvedTheme === 'dark' ? 'bg-slate-950/40 text-slate-400' : 'bg-slate-50 text-slate-500'
         }`}
       >
         <div className="flex items-center gap-3">
           <span>
-            Showing page <strong className="text-slate-200">{currentPage}</strong> of{' '}
-            <strong className="text-slate-200">{totalPages || 1}</strong> ({totalRecords} records)
+            Showing page <strong className={resolvedTheme === 'dark' ? 'text-slate-200' : 'text-slate-900'}>{currentPage}</strong> of{' '}
+            <strong className={resolvedTheme === 'dark' ? 'text-slate-200' : 'text-slate-900'}>{totalPages || 1}</strong> ({totalRecords} records)
           </span>
 
           {onPerPageChange && (
@@ -316,7 +344,7 @@ export default function DataTable<T extends { id?: string | number }>({
                 value={perPage}
                 onChange={(e) => onPerPageChange(Number(e.target.value))}
                 className={`py-1 px-2 rounded-lg border text-xs ${
-                  theme === 'dark' ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-200'
+                  resolvedTheme === 'dark' ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-200'
                 }`}
               >
                 <option value={10}>10</option>
@@ -332,7 +360,9 @@ export default function DataTable<T extends { id?: string | number }>({
           <button
             onClick={() => onPageChange && onPageChange(currentPage - 1)}
             disabled={currentPage <= 1 || isLoading}
-            className="p-1.5 rounded-lg border border-inherit hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
+            className={`p-1.5 rounded-lg border border-inherit disabled:opacity-40 disabled:hover:bg-transparent transition-colors cursor-pointer ${
+              resolvedTheme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-200'
+            }`}
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -340,7 +370,9 @@ export default function DataTable<T extends { id?: string | number }>({
           <button
             onClick={() => onPageChange && onPageChange(currentPage + 1)}
             disabled={currentPage >= totalPages || isLoading}
-            className="p-1.5 rounded-lg border border-inherit hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
+            className={`p-1.5 rounded-lg border border-inherit disabled:opacity-40 disabled:hover:bg-transparent transition-colors cursor-pointer ${
+              resolvedTheme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-200'
+            }`}
           >
             <ChevronRight className="h-4 w-4" />
           </button>

@@ -121,10 +121,11 @@ function qs(params: Record<string, string | number | undefined>): string {
 }
 
 // Agents
-export function useAgentsQuery(params: { search?: string; status?: string; kyc_status?: string; page?: number; page_size?: number; sort_by?: string; sort_dir?: string }) {
+export function useAgentsQuery(params: { search?: string; status?: string; kyc_status?: string; page?: number; page_size?: number; sort_by?: string; sort_dir?: string }, enabled = true) {
   return useQuery({
     queryKey: ['agents', params],
     queryFn: () => apiRequest<PaginatedResponse<AgentRecord>>(`/agents${qs(params)}`),
+    enabled,
   });
 }
 
@@ -165,7 +166,21 @@ export function useUpdateAgentMutation() {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['agents'] }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['agents'] });
+      qc.invalidateQueries({ queryKey: ['agents', vars.id] });
+    },
+  });
+}
+
+export function useDeleteAgentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/agents/${id}`, { method: 'DELETE' }),
+    onSuccess: (_, id) => {
+      qc.removeQueries({ queryKey: ['agents', id] });
+      qc.invalidateQueries({ queryKey: ['agents'] });
+    },
   });
 }
 
@@ -250,6 +265,17 @@ export function useUpdateCustomerMutation() {
         body: JSON.stringify(payload),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['customers'] }),
+  });
+}
+
+export function useDeleteCustomerMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/customers/${id}`, { method: 'DELETE' }),
+    onSuccess: (_, id) => {
+      qc.removeQueries({ queryKey: ['customers', id] });
+      qc.invalidateQueries({ queryKey: ['customers'] });
+    },
   });
 }
 

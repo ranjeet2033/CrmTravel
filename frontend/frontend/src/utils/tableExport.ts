@@ -6,68 +6,266 @@ export interface ExportColumn<T = any> {
   accessor?: (row: T) => string | number;
 }
 
+/**
+ * Sanitizes text for jsPDF built-in Helvetica font (replaces ₹ with INR and normalizes dashes).
+ */
+export function pdfSafeText(val: unknown): string {
+  return String(val ?? '—')
+    .replace(/₹\s*/g, 'INR ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2013|\u2014/g, '-')
+    .replace(/[^\x20-\x7E\n]/g, ' ')
+    .trim();
+}
+
+function cValue<T>(col: ExportColumn<T>, row: T): string | number {
+  return col.accessor ? col.accessor(row) : (row as Record<string, unknown>)[col.key] as string | number;
+}
+
+function xmlEscape(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Generates a styled Excel 2003 SpreadsheetML (.xls) workbook with branded title banner,
+ * bold navy column headers, borders, alternating row shading, and auto-sized column widths.
+ */
 export function exportToExcelCSV<T>(filename: string, columns: ExportColumn<T>[], rows: T[]): void {
-  const escape = (val: unknown) => {
-    const str = String(val ?? '');
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
+  const safeTitle = filename.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const generatedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST';
+
+  const colWidths = columns.map((col) => {
+    let maxLen = String(col.label).length + 4;
+    for (const r of rows.slice(0, 200)) {
+      const len = String(cValue(col, r) ?? '').length;
+      if (len > maxLen) maxLen = len;
     }
-    return str;
-  };
+    return Math.min(Math.max(maxLen * 6.5, 75), 240);
+  });
 
-  const header = columns.map((c) => escape(c.label)).join(',');
-  const body = rows.map((row) =>
-    columns
-      .map((c) => {
-        const val = c.accessor ? c.accessor(row) : (row as any)[c.key];
-        return escape(val);
-      })
-      .join(',')
-  );
+  const colsXml = colWidths.map((w) => `<Column ss:AutoFitWidth="0" ss:Width="${w.toFixed(0)}"/>`).join('');
 
-  const csv = '\uFEFF' + [header, ...body].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const headerCells = columns
+    .map(
+      (c) =>
+        `<Cell ss:StyleID="sHeader"><Data ss:Type="String">${xmlEscape(String(c.label))}</Data></Cell>`
+    )
+    .join('');
+
+  const dataRows = rows
+    .map((row, rIdx) => {
+      const styleId = rIdx % 2 === 1 ? 'sCellAlt' : 'sCell';
+      const cells = columns
+        .map((c) => {
+          const raw = cValue(colOrSelf(c), row);
+          const str = String(raw ?? '');
+          const isPlainNum = typeof raw === 'number' && Number.isFinite(raw);
+          if (isPlainNum) {
+            return `<Cell ss:StyleID="${styleId}Num"><Data ss:Type="Number">${raw}</Data></Cell>`;
+          }
+          return `<Cell ss:StyleID="${styleId}"><Data ss:Type="String">${xmlEscape(str)}</Data></Cell>`;
+        })
+        .join('');
+      return `<Row ss:Height="20">${cells}</Row>`;
+    })
+    .join('');
+
+  const mergeAcross = Math.max(columns.length - 1, 0);
+  const workbook = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Default" ss:Name="Normal">
+   <Font ss:FontName="Calibri" ss:Size="10" ss:Color="#0F172A"/>
+  </Style>
+  <Style ss:ID="sTitle">
+   <Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/>
+   <Interior ss:Color="#0F172A" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:Horizontal="Left"/>
+  </Style>
+  <Style ss:ID="sSub">
+   <Font ss:FontName="Calibri" ss:Size="9" ss:Italic="1" ss:Color="#475569"/>
+   <Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:Horizontal="Left"/>
+  </Style>
+  <Style ss:ID="sHeader">
+   <Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/>
+   <Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:Horizontal="Left" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#3B82F6"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="sCell">
+   <Alignment ss:Vertical="Center" ss:Horizontal="Left" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="sCellAlt">
+   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:Horizontal="Left" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="sCellNum">
+   <Alignment ss:Vertical="Center" ss:Horizontal="Right"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="sCellAltNum">
+   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:Horizontal="Right"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="Export">
+  <Table>
+   ${colsXml}
+   <Row ss:Height="26">
+    <Cell ss:MergeAcross="${mergeAcross}" ss:StyleID="sTitle"><Data ss:Type="String">${xmlEscape(`JUST Tours CRM — ${safeTitle}`)}</Data></Cell>
+   </Row>
+   <Row ss:Height="18">
+    <Cell ss:MergeAcross="${mergeAcross}" ss:StyleID="sSub"><Data ss:Type="String">${xmlEscape(`Generated: ${generatedAt}  |  Total Records: ${rows.length}`)}</Data></Cell>
+   </Row>
+   <Row ss:Height="24">${headerCells}</Row>
+   ${dataRows}
+  </Table>
+ </Worksheet>
+</Workbook>`;
+
+  const blob = new Blob(['\uFEFF' + workbook], { type: 'application/vnd.ms-excel;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${filename}.csv`;
+  link.download = `${filename}.xls`;
   link.click();
   URL.revokeObjectURL(url);
 }
 
-export function exportToPDF<T>(title: string, filename: string, columns: ExportColumn<T>[], rows: T[]): void {
-  const doc = new jsPDF({ orientation: columns.length > 5 ? 'landscape' : 'portrait' });
-  doc.setFontSize(14);
-  doc.text(title, 14, 16);
-  doc.setFontSize(8);
-  doc.text(`Generated: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`, 14, 22);
-
-  let y = 30;
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const colWidth = (doc.internal.pageSize.getWidth() - 28) / Math.max(columns.length, 1);
-
-  doc.setFont('helvetica', 'bold');
-  columns.forEach((col, idx) => {
-    doc.text(String(col.label).slice(0, 22), 14 + idx * colWidth, y);
-  });
-  y += 6;
-  doc.setFont('helvetica', 'normal');
-
-  rows.forEach((row) => {
-    if (y > pageHeight - 16) {
-      doc.addPage();
-      y = 18;
-    }
-    columns.forEach((col, idx) => {
-      const val = cValue(col, row);
-      doc.text(String(val ?? '—').slice(0, 24), 14 + idx * colWidth, y);
-    });
-    y += 5.5;
-  });
-
-  doc.save(`${filename}.pdf`);
+function colOrSelf<T>(c: ExportColumn<T>): ExportColumn<T> {
+  return c;
 }
 
-function cValue<T>(col: ExportColumn<T>, row: T): string | number {
-  return col.accessor ? col.accessor(row) : (row as any)[col.key];
+/**
+ * Generates a corporate PDF table report with branded header banner, wrapped cells,
+ * alternating row fills, repeated table headers on page breaks, and page numbers.
+ */
+export function exportToPDF<T>(title: string, filename: string, columns: ExportColumn<T>[], rows: T[]): void {
+  const orientation = columns.length > 5 ? 'landscape' : 'portrait';
+  const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 12;
+  const usableWidth = pageWidth - margin * 2;
+  const colWidth = usableWidth / Math.max(columns.length, 1);
+
+  const drawTopBanner = (isFirstPage: boolean) => {
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, pageWidth, isFirstPage ? 24 : 14, 'F');
+    doc.setFillColor(37, 99, 235);
+    doc.rect(0, isFirstPage ? 24 : 14, pageWidth, 1.2, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isFirstPage ? 13 : 10);
+    doc.text(pdfSafeText(title), margin, isFirstPage ? 11 : 9);
+
+    if (isFirstPage) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(203, 213, 225);
+      const ts = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST';
+      doc.text(`JUST Tours CRM  |  Generated: ${ts}  |  Records: ${rows.length}`, margin, 18.5);
+    }
+  };
+
+  const drawTableHeader = (yPos: number): number => {
+    doc.setFillColor(30, 58, 138);
+    doc.rect(margin, yPos, usableWidth, 8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    columns.forEach((col, idx) => {
+      const label = pdfSafeText(col.label);
+      const wrapped = doc.splitTextToSize(label, colWidth - 3) as string[];
+      doc.text(wrapped[0] || '', margin + idx * colWidth + 1.5, yPos + 5.2);
+    });
+    return yPos + 8;
+  };
+
+  drawTopBanner(true);
+  let y = drawTableHeader(30);
+
+  if (rows.length === 0) {
+    doc.setTextColor(100, 116, 139);
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9);
+    doc.text('No records available for the selected criteria.', margin, y + 8);
+  } else {
+    rows.forEach((row, rIdx) => {
+      const wrappedCells = columns.map((col) => {
+        const txt = pdfSafeText(cValue(col, row) ?? '—');
+        return doc.splitTextToSize(txt, colWidth - 3) as string[];
+      });
+      const maxLines = Math.max(1, ...wrappedCells.map((lines) => Math.min(lines.length, 3)));
+      const rowHeight = Math.max(6.5, maxLines * 4 + 2.5);
+
+      if (y + rowHeight > pageHeight - 16) {
+        doc.addPage();
+        drawTopBanner(false);
+        y = drawTableHeader(19);
+      }
+
+      if (rIdx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, usableWidth, rowHeight, 'F');
+      }
+
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin, y + rowHeight, margin + usableWidth, y + rowHeight);
+
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+
+      wrappedCells.forEach((lines, idx) => {
+        doc.text(lines.slice(0, 3), margin + idx * colWidth + 1.5, y + 4.3);
+      });
+
+      y += rowHeight;
+    });
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(226, 232, 240);
+    doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('JUST Tours CRM · System Generated Report', margin, pageHeight - 6.5);
+    doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 6.5, { align: 'right' });
+  }
+
+  doc.save(`${filename}.pdf`);
 }

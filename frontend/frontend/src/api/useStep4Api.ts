@@ -131,7 +131,13 @@ export function useVendorLedgerQuery(id: string | null) {
     queryKey: ['vendors', id, 'ledger'],
     queryFn: () =>
       apiRequest<{
-        data: { vendor_code: string; opening_balance: string; closing_balance: string };
+        data: {
+          vendor_code: string;
+          opening_balance: string;
+          closing_balance: string;
+          bills?: Array<Record<string, unknown>>;
+          payments?: Array<Record<string, unknown>>;
+        };
       }>(`/vendors/${id}/ledger`),
     enabled: Boolean(id),
   });
@@ -161,6 +167,17 @@ export function useUpdateVendorMutation() {
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['vendors'] });
       qc.invalidateQueries({ queryKey: ['vendors', vars.id] });
+    },
+  });
+}
+
+export function useDeleteVendorMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/vendors/${id}`, { method: 'DELETE' }),
+    onSuccess: (_, id) => {
+      qc.removeQueries({ queryKey: ['vendors', id] });
+      qc.invalidateQueries({ queryKey: ['vendors'] });
     },
   });
 }
@@ -229,10 +246,11 @@ export function useAddVendorPerformanceMutation() {
 }
 
 // Supply Masters
-export function useDestinationsQuery() {
+export function useDestinationsQuery(enabled = true) {
   return useQuery({
     queryKey: ['destinations'],
     queryFn: () => apiRequest<{ data: DestinationRecord[] }>('/destinations'),
+    enabled,
   });
 }
 
@@ -241,6 +259,14 @@ export function useCreateDestinationMutation() {
   return useMutation({
     mutationFn: (payload: { parent_destination_id?: string | null; name: string; state_country_label: string }) =>
       apiRequest('/destinations', { method: 'POST', body: JSON.stringify(payload) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['destinations'] }),
+  });
+}
+
+export function useDeleteDestinationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/destinations/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['destinations'] }),
   });
 }

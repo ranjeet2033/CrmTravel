@@ -26,7 +26,7 @@ class UserController extends Controller
     public function index(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = User::with(['roles', 'employee']);
+        $query = $this->scopeCompany(User::with(['roles', 'employee']), $request->user());
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where(function ($q) use ($search) {
@@ -173,8 +173,9 @@ class UserController extends Controller
         return response()->json(['data' => $after]);
     }
 
-    public function deactivate(User $user): JsonResponse
+    public function deactivate(Request $request, User $user): JsonResponse
     {
+        $this->ensureSameTenant($user, $request->user());
         $before = ['status' => $user->status];
 
         DB::transaction(function () use ($user) {
@@ -191,6 +192,7 @@ class UserController extends Controller
 
     public function resetPassword(Request $request, User $user): JsonResponse
     {
+        $this->ensureSameTenant($user, $request->user());
         $validated = $request->validate([
             'password' => ['required', 'string', 'min:8', 'max:128'],
         ]);
@@ -204,8 +206,9 @@ class UserController extends Controller
         return response()->json(['data' => ['message' => 'User password reset and sessions revoked.']]);
     }
 
-    public function revokeSessions(User $user): JsonResponse
+    public function revokeSessions(Request $request, User $user): JsonResponse
     {
+        $this->ensureSameTenant($user, $request->user());
         $count = $this->authService->revokeAllForUser($user->id);
         $this->auditService->log('user.revoke_sessions', 'user', $user->id, null, ['revoked_count' => $count]);
 

@@ -332,6 +332,7 @@ class FoundationSeeder extends Seeder
                 'mobile' => '+919876543210',
                 'password_hash' => Hash::make('Admin@2026!'),
                 'status' => 'active',
+                'is_platform_admin' => true,
                 'mfa_enabled' => false,
             ]
         );
@@ -387,11 +388,88 @@ class FoundationSeeder extends Seeder
             ]
         );
 
-        // 7. Seed default Lead Sources (Step 4)
-        foreach (['Website', 'Phone', 'WhatsApp', 'Walk-in', 'Agent', 'Campaign'] as $sourceName) {
+        // 7. Seed default Lead Sources (Step 4 + Online Lead Platforms)
+        foreach ([
+            'Website',
+            'Phone',
+            'WhatsApp',
+            'Walk-in',
+            'Agent',
+            'Campaign',
+            'Google Ads',
+            'Facebook',
+            'Instagram',
+            'Justdial',
+            'TravelTriangle',
+            'IndiaMART',
+            'Webhook',
+        ] as $sourceName) {
             \App\Models\LeadSource::firstOrCreate([
                 'company_id' => $company->id,
                 'name' => $sourceName,
+            ]);
+        }
+
+        // 8. Seed default SaaS Subscription Plans (Basic, Standard, Premium)
+        $plans = [
+            [
+                'slug' => 'basic',
+                'name' => 'Basic',
+                'description' => 'Essential CRM for small travel agencies: Leads, Customers, Quotations & Bookings.',
+                'price_monthly' => 999,
+                'price_yearly' => 9990,
+                'trial_days' => 7,
+                'max_users' => 3,
+                'max_leads_per_month' => 300,
+                'modules' => ['leads', 'customers', 'packages', 'quotations', 'bookings'],
+                'sort_order' => 1,
+            ],
+            [
+                'slug' => 'standard',
+                'name' => 'Standard',
+                'description' => 'Growing agencies: includes Accounting, GST Invoicing & Online Lead Capture.',
+                'price_monthly' => 2499,
+                'price_yearly' => 24990,
+                'trial_days' => 14,
+                'max_users' => 10,
+                'max_leads_per_month' => 2000,
+                'modules' => ['leads', 'customers', 'packages', 'quotations', 'bookings', 'accounting', 'online_leads', 'reports'],
+                'sort_order' => 2,
+            ],
+            [
+                'slug' => 'premium',
+                'name' => 'Premium',
+                'description' => 'Full Enterprise Suite: Marketing, Website CMS, B2B/B2C Portals & Unlimited Users.',
+                'price_monthly' => 4999,
+                'price_yearly' => 49990,
+                'trial_days' => 14,
+                'max_users' => 0,
+                'max_leads_per_month' => 0,
+                'modules' => ['leads', 'customers', 'packages', 'quotations', 'bookings', 'accounting', 'online_leads', 'marketing', 'website', 'b2b_portal', 'b2c_portal', 'reports'],
+                'sort_order' => 3,
+            ],
+        ];
+
+        $premiumPlan = null;
+        foreach ($plans as $p) {
+            $createdPlan = \App\Models\SubscriptionPlan::firstOrCreate(
+                ['slug' => $p['slug']],
+                array_merge($p, ['is_active' => true])
+            );
+            if ($p['slug'] === 'premium') {
+                $premiumPlan = $createdPlan;
+            }
+        }
+
+        if ($premiumPlan && !\App\Models\CompanySubscription::where('company_id', $company->id)->exists()) {
+            \App\Models\CompanySubscription::create([
+                'company_id' => $company->id,
+                'plan_id' => $premiumPlan->id,
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'starts_at' => now(),
+                'ends_at' => now()->addYear(),
+                'auto_renew' => true,
             ]);
         }
     }

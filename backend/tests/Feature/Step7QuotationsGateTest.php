@@ -215,4 +215,108 @@ class Step7QuotationsGateTest extends TestCase
             ->assertJsonPath('data.grand_total', '10000.00')
             ->assertJsonCount(1, 'data.items');
     }
+
+    public function test_itinerary_builder_multi_option_pricing_and_library_db_flow(): void
+    {
+        $this->seed(\Database\Seeders\QueryDemoSeeder::class);
+
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+
+        // Library returns real DB items (ItineraryLibraryItem + Hotel + Vehicle masters)
+        $lib = $this->getJson('/api/v1/itinerary-library', $headers)
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertNotEmpty($lib);
+
+        $agent = \App\Models\Agent::firstOrFail();
+
+        $lead = $this->postJson('/api/v1/leads', [
+            'lead_type' => 'B2B',
+            'agent_id' => $agent->id,
+            'contact_name' => 'Builder Gate Agent',
+            'mobile' => '+919822334455',
+            'destination_name' => 'Jammu and Kashmir',
+            'travel_start' => '2026-12-08',
+            'travel_end' => '2026-12-10',
+            'adults' => 2,
+        ], $headers)->assertStatus(201)->json('data');
+
+        $q = $this->postJson('/api/v1/quotations', [
+            'lead_id' => $lead['id'],
+            'issue_date' => '2026-12-01',
+            'valid_until' => '2026-12-30',
+        ], $headers)->assertStatus(201)->json('data');
+
+        // Auto-generates 3 day rows on show
+        $this->getJson("/api/v1/quotations/{$q['id']}", $headers)
+            ->assertStatus(200)
+            ->assertJsonCount(3, 'data.days');
+
+        // Update builder title & day itinerary
+        $this->patchJson("/api/v1/quotations/{$q['id']}/builder", [
+            'title' => 'Kashmir 2N/3D Custom',
+            'destinations_route' => 'Srinagar, Pahalgam',
+            'days' => [
+                ['day_no' => 1, 'destination_name' => 'Pahalgam', 'title' => 'Airport to Pahalgam'],
+                ['day_no' => 2, 'destination_name' => 'Srinagar', 'title' => 'Back to Srinagar'],
+            ],
+        ], $headers)->assertStatus(200)->assertJsonPath('data.title', 'Kashmir 2N/3D Custom');
+
+        // Add shared transport + Option 1 hotel + Option 2 hotel
+        $this->postJson("/api/v1/quotations/{$q['id']}/items", [
+            'day_no' => 1,
+            'hotel_option' => 0,
+            'service_type' => 'Transportation - Private',
+            'description' => 'Sedan Cab',
+            'qty' => 1,
+            'net_cost' => 1500,
+            'markup_percent' => 0,
+        ], $headers)->assertStatus(201);
+
+        $opt1 = $this->postJson("/api/v1/quotations/{$q['id']}/items", [
+            'day_no' => 1,
+            'hotel_option' => 1,
+            'service_type' => 'Accommodation',
+            'description' => 'Pahalgam Retreat',
+            'qty' => 1,
+            'net_cost' => 3200,
+            'markup_percent' => 0,
+            'star_rating' => 3,
+            'room_type' => 'Deluxe',
+            'meal_plan' => 'MAP',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $this->postJson("/api/v1/quotations/{$q['id']}/items", [
+            'day_no' => 1,
+            'hotel_option' => 2,
+            'service_type' => 'Accommodation',
+            'description' => 'Pineview Heritage',
+            'qty' => 1,
+            'net_cost' => 6000,
+            'markup_percent' => 0,
+            'star_rating' => 4,
+            'room_type' => 'Suite',
+            'meal_plan' => 'MAP',
+        ], $headers)->assertStatus(201);
+
+        // Configure GST on Markup mode + extra markup
+        $pricing = $this->patchJson("/api/v1/quotations/{$q['id']}/pricing", [
+            'gst_mode' => 'on_markup',
+            'extra_markup' => 1000,
+            'igst_percent' => 5,
+            'selected_option' => 1,
+        ], $headers)->assertStatus(200)->json('meta.pricing_summary');
+
+        // Option 1: Net=4700, Extra=1000 -> Subtotal=5700, Tax on Markup (1000*5%)=50, Grand=5750
+        $this->assertEquals('5750.00', $pricing['options'][1]['grand_total']);
+        // Option 2: Net=7500, Extra=1000 -> Subtotal=8500, Tax on Markup (1000*5%)=50, Grand=8550
+        $this->assertEquals('8550.00', $pricing['options'][2]['grand_total']);
+
+        // Update item & remove works
+        $this->patchJson("/api/v1/quotation-items/{$opt1['id']}", [
+            'net_cost' => 4000,
+            'markup_percent' => 10,
+        ], $headers)->assertStatus(200)->assertJsonPath('data.unit_rate', '4400.00');
+    }
 }

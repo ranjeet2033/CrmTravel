@@ -31,9 +31,9 @@ class GstInvoiceController extends Controller
     ) {}
 
     // Tax Codes (SCR-146)
-    public function taxCodes(): JsonResponse
+    public function taxCodes(Request $request): JsonResponse
     {
-        return response()->json(['data' => TaxCode::orderBy('code')->get()]);
+        return response()->json(['data' => $this->scopeCompany(TaxCode::query(), $request->user())->orderBy('code')->get()]);
     }
 
     public function storeTaxCode(Request $request): JsonResponse
@@ -48,17 +48,19 @@ class GstInvoiceController extends Controller
             'ca_approved' => ['sometimes', 'boolean'],
         ]);
 
-        if (TaxCode::where('code', $data['code'])->exists()) {
+        $company = Company::active();
+        if (TaxCode::where('company_id', $company->id)->where('code', $data['code'])->exists()) {
             throw ValidationException::withMessages(['code' => ['Tax code already exists.']]);
         }
 
-        $tc = TaxCode::create(['company_id' => Company::active()->id, ...$data]);
+        $tc = TaxCode::create(['company_id' => $company->id, ...$data]);
         $this->auditService->log('tax_code.create', 'tax_code', $tc->id, null, $tc->toArray());
         return response()->json(['data' => $tc], 201);
     }
 
     public function updateTaxCode(Request $request, TaxCode $taxCode): JsonResponse
     {
+        $this->ensureSameTenant($taxCode, $request->user());
         $data = $request->validate([
             'ca_approved' => ['sometimes', 'boolean'],
             'effective_to' => ['nullable', 'date'],
@@ -73,7 +75,10 @@ class GstInvoiceController extends Controller
     public function invoices(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $paginated = Invoice::with(['customer:id,name', 'agent:id,trading_name', 'booking:id,booking_no', 'items'])
+        $paginated = $this->scopeCompany(
+            Invoice::with(['customer:id,name', 'agent:id,trading_name', 'booking:id,booking_no', 'items']),
+            $request->user()
+        )
             ->orderByDesc('invoice_date')
             ->orderByDesc('created_at')
             ->paginate($perPage);
@@ -166,8 +171,9 @@ class GstInvoiceController extends Controller
         return response()->json(['data' => $invoice], 201);
     }
 
-    public function validateInvoice(Invoice $invoice): JsonResponse
+    public function validateInvoice(Request $request, Invoice $invoice): JsonResponse
     {
+        $this->ensureSameTenant($invoice, $request->user());
         $errors = [];
         if ($invoice->items()->count() === 0) {
             $errors[] = 'Invoice has no line items.';
@@ -189,6 +195,7 @@ class GstInvoiceController extends Controller
 
     public function postInvoice(Request $request, Invoice $invoice): JsonResponse
     {
+        $this->ensureSameTenant($invoice, $request->user());
         if ($invoice->status !== 'draft') {
             throw new HttpException(400, 'Only draft invoices can be posted.');
         }
@@ -200,11 +207,11 @@ class GstInvoiceController extends Controller
             $locked = Invoice::with('items')->lockForUpdate()->findOrFail($invoice->id);
             $invoiceNo = $this->numberingService->nextNumber($company->id, 'invoice');
 
-            $arAcc = Account::where('account_code', '1300')->firstOrFail();
-            $salesAcc = Account::where('account_code', '4100')->firstOrFail();
-            $cgstAcc = Account::where('account_code', '2300')->firstOrFail();
-            $sgstAcc = Account::where('account_code', '2310')->firstOrFail();
-            $igstAcc = Account::where('account_code', '2320')->firstOrFail();
+            $arAcc = Account::resolveCode($company->id, '1300');
+            $salesAcc = Account::resolveCode($company->id, '4100');
+            $cgstAcc = Account::resolveCode($company->id, '2300');
+            $sgstAcc = Account::resolveCode($company->id, '2310');
+            $igstAcc = Account::resolveCode($company->id, '2320');
 
             $sumCgst = '0.00';
             $sumSgst = '0.00';
@@ -291,10 +298,12 @@ class GstInvoiceController extends Controller
     }
 
     // Purchase Invoices (ACC-011)
-    public function purchaseInvoices(): JsonResponse
+    public function purchaseInvoices(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => PurchaseInvoice::with(['vendor:id,name,gstin', 'items'])->orderByDesc('invoice_date')->get(),
+            'data' => $this->scopeCompany(PurchaseInvoice::with(['vendor:id,name,gstin', 'items']), $request->user())
+                ->orderByDesc('invoice_date')
+                ->get(),
         ]);
     }
 
@@ -388,6 +397,7 @@ class GstInvoiceController extends Controller
 
     public function postPurchaseInvoice(Request $request, PurchaseInvoice $purchaseInvoice): JsonResponse
     {
+        $this->ensureSameTenant($purchaseInvoice, $request->user());
         if ($purchaseInvoice->status !== 'draft') {
             throw new HttpException(400, 'Purchase invoice already posted.');
         }
@@ -398,11 +408,11 @@ class GstInvoiceController extends Controller
         $posted = DB::transaction(function () use ($purchaseInvoice, $user, $company) {
             $locked = PurchaseInvoice::with('items')->lockForUpdate()->findOrFail($purchaseInvoice->id);
 
-            $apAcc = Account::where('account_code', '2100')->firstOrFail();
-            $costAcc = Account::where('account_code', '5100')->firstOrFail();
-            $inCgst = Account::where('account_code', '1400')->firstOrFail();
-            $inSgst = Account::where('account_code', '1410')->firstOrFail();
-            $inIgst = Account::where('account_code', '1420')->firstOrFail();
+            $apAcc = Account::resolveCode($company->id, '2100');
+            $costAcc = Account::resolveCode($company->id, '5100');
+            $inCgst = Account::resolveCode($company->id, '1400');
+            $inSgst = Account::resolveCode($company->id, '1410');
+            $inIgst = Account::resolveCode($company->id, '1420');
 
             $sumCgst = '0.00';
             $sumSgst = '0.00';
@@ -471,7 +481,7 @@ class GstInvoiceController extends Controller
     // GST Registers (ACC-012)
     public function gstRegister(Request $request): JsonResponse
     {
-        $rows = TaxTransaction::with('taxCode:id,code,sac,rate')
+        $rows = $this->scopeCompany(TaxTransaction::with('taxCode:id,code,sac,rate'), $request->user())
             ->orderByDesc('created_at')
             ->get();
 
@@ -496,9 +506,9 @@ class GstInvoiceController extends Controller
         ]);
     }
 
-    public function gstr1Working(): JsonResponse
+    public function gstr1Working(Request $request): JsonResponse
     {
-        $rows = TaxTransaction::where('source_type', 'invoice')->with('taxCode:id,code,sac,rate')->get();
+        $rows = $this->scopeCompany(TaxTransaction::where('source_type', 'invoice')->with('taxCode:id,code,sac,rate'), $request->user())->get();
         return response()->json(['data' => $rows]);
     }
 

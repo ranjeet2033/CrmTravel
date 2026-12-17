@@ -26,6 +26,14 @@ export interface ReceiptRecord {
   booking?: { id: string; booking_no: string } | null;
 }
 
+export interface PaymentAllocationRecord {
+  id: string;
+  payment_id: string;
+  purchase_invoice_id: string;
+  allocated_amount: string;
+  purchase_invoice?: { id: string; supplier_invoice_no: string; grand_total: string };
+}
+
 export interface PaymentRecord {
   id: string;
   payment_no: string;
@@ -38,6 +46,7 @@ export interface PaymentRecord {
   is_approved_advance: boolean;
   status: string;
   vendor?: { id: string; name: string; vendor_code: string };
+  allocations?: PaymentAllocationRecord[];
 }
 
 export interface CreditDebitNoteRecord {
@@ -95,6 +104,7 @@ export interface BankTransactionRecord {
 }
 
 export interface AgeingRow {
+  id?: string;
   invoice_id?: string;
   purchase_invoice_id?: string;
   invoice_no?: string | null;
@@ -140,6 +150,33 @@ export function useCreateReceiptMutation() {
       qc.invalidateQueries({ queryKey: ['receipts'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
+      qc.invalidateQueries({ queryKey: ['trial-balance'] });
+      qc.invalidateQueries({ queryKey: ['ledger'] });
+      qc.invalidateQueries({ queryKey: ['bank-book'] });
+      qc.invalidateQueries({ queryKey: ['cash-book'] });
+    },
+  });
+}
+
+export function useAllocateReceiptMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      receiptId,
+      allocations,
+    }: {
+      receiptId: string;
+      allocations: Array<{ invoice_id: string; amount: string }>;
+    }) =>
+      apiRequest<{ data: ReceiptRecord }>(`/receipts/${receiptId}/allocate`, {
+        method: 'POST',
+        body: JSON.stringify({ allocations }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['receipts'] });
+      qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
     },
   });
 }
@@ -155,6 +192,7 @@ export function useUnallocateReceiptMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['receipts'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
     },
   });
 }
@@ -187,6 +225,33 @@ export function useCreatePaymentMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['payments'] });
       qc.invalidateQueries({ queryKey: ['purchase-invoices'] });
+      qc.invalidateQueries({ queryKey: ['payables-ageing'] });
+      qc.invalidateQueries({ queryKey: ['trial-balance'] });
+      qc.invalidateQueries({ queryKey: ['ledger'] });
+      qc.invalidateQueries({ queryKey: ['bank-book'] });
+      qc.invalidateQueries({ queryKey: ['cash-book'] });
+    },
+  });
+}
+
+export function useAllocatePaymentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      paymentId,
+      allocations,
+    }: {
+      paymentId: string;
+      allocations: Array<{ purchase_invoice_id: string; amount: string }>;
+    }) =>
+      apiRequest<{ data: PaymentRecord }>(`/payments/${paymentId}/allocate`, {
+        method: 'POST',
+        body: JSON.stringify({ allocations }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['payments'] });
+      qc.invalidateQueries({ queryKey: ['purchase-invoices'] });
+      qc.invalidateQueries({ queryKey: ['payables-ageing'] });
     },
   });
 }
@@ -215,6 +280,33 @@ export function useCreateCreditNoteMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['credit-debit-notes'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
+      qc.invalidateQueries({ queryKey: ['trial-balance'] });
+      qc.invalidateQueries({ queryKey: ['ledger'] });
+    },
+  });
+}
+
+export function useCreateDebitNoteMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      original_purchase_invoice_id: string;
+      note_date: string;
+      taxable_value: string;
+      reason: string;
+    }) =>
+      apiRequest<{ data: CreditDebitNoteRecord }>('/debit-notes', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['credit-debit-notes'] });
+      qc.invalidateQueries({ queryKey: ['purchase-invoices'] });
+      qc.invalidateQueries({ queryKey: ['payables-ageing'] });
+      qc.invalidateQueries({ queryKey: ['trial-balance'] });
+      qc.invalidateQueries({ queryKey: ['ledger'] });
     },
   });
 }
@@ -223,6 +315,27 @@ export function useRefundsQuery() {
   return useQuery({
     queryKey: ['refunds'],
     queryFn: () => apiRequest<{ data: RefundRecord[] }>('/refunds'),
+  });
+}
+
+export function useCreateRefundMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      booking_id: string;
+      amount: string;
+      reason: string;
+      mode?: 'bank_transfer' | 'upi' | 'cheque';
+      bank_account_id?: string | null;
+    }) =>
+      apiRequest<{ data: RefundRecord }>('/refunds', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['refunds'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+    },
   });
 }
 

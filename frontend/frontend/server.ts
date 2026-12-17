@@ -1,7 +1,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
+import 'dotenv/config';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,22 +19,19 @@ import {
 } from './src/types';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
+const backend = new URL(process.env.VITE_API_URL || 'http://127.0.0.1:8000');
 
-// Enable JSON body parsing
-app.use(express.json({ limit: '10mb' }));
-
-// Forward /api/v1 and Laravel routes to Laravel 12 API backend (127.0.0.1:8000)
-app.use(['/api/v1', '/api/workspaces'], async (req: Request, res: Response, next: NextFunction) => {
-  const laravelUrl = `http://127.0.0.1:8000${req.originalUrl}`;
+// Forward /api/v1 and Laravel routes to Laravel 12 API backend (127.0.0.1:8000) before JSON parsing so multipart/form-data uploads pass through intact
+app.use(['/api/v1', '/api/workspaces'], async (req: Request, res: Response) => {
+  const laravelUrl = backend.origin + req.originalUrl;
   try {
     const forwardHeaders: Record<string, string> = {};
     for (const [key, val] of Object.entries(req.headers)) {
-      if (val && typeof val === 'string' && !['host', 'content-length'].includes(key.toLowerCase())) {
+      if (val && typeof val === 'string' && !['host', 'content-length', 'connection'].includes(key.toLowerCase())) {
         forwardHeaders[key] = val;
       }
     }
-    forwardHeaders['host'] = '127.0.0.1:8000';
     forwardHeaders['accept'] = 'application/json';
 
     const fetchOptions: RequestInit = {
@@ -42,12 +39,18 @@ app.use(['/api/v1', '/api/workspaces'], async (req: Request, res: Response, next
       headers: forwardHeaders,
     };
 
-    if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body && Object.keys(req.body).length > 0) {
-      fetchOptions.body = JSON.stringify(req.body);
-      forwardHeaders['content-type'] = 'application/json';
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const rawBody = Buffer.concat(chunks);
+      if (rawBody.length > 0) {
+        fetchOptions.body = rawBody;
+      }
     }
 
-    const laravelRes = await fetch(laravelUrl, fetchOptions);
+    const laravelRes = await fetch(laravelUrl, { ...fetchOptions, redirect: 'manual' });
     const contentType = laravelRes.headers.get('content-type') || '';
     res.status(laravelRes.status);
     laravelRes.headers.forEach((val, key) => {
@@ -56,18 +59,15 @@ app.use(['/api/v1', '/api/workspaces'], async (req: Request, res: Response, next
       }
     });
 
-    if (contentType.includes('application/json')) {
-      const data = await laravelRes.json();
-      return res.json(data);
-    } else {
-      const text = await laravelRes.text();
-      return res.send(text);
-    }
-  } catch (err: any) {
-    // If Laravel is not running or error, proceed to fallback handlers
-    next();
+    const buf = Buffer.from(await laravelRes.arrayBuffer());
+    return res.send(buf);
+  } catch {
+    return res.status(502).json({ code: 'BACKEND_UNAVAILABLE', message: 'CRM API unavailable.' });
   }
 });
+
+// Enable JSON body parsing for remaining local Express routes
+app.use(express.json({ limit: '10mb' }));
 
 // Graceful Gemini API client initialization
 let aiClient: GoogleGenAI | null = null;
@@ -996,7 +996,8 @@ Sincerely,
 // --- VITE DEV AND SPA SERVING CONFIGURATION ---
 
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--production')) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       root: path.resolve(__dirname),
       server: { middlewareMode: true },
@@ -1004,14 +1005,14 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath = path.basename(__dirname) === '.server' ? path.dirname(__dirname) : path.join(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, () => {
     console.log(`Enterprise CRM SaaS server running at http://localhost:${PORT}`);
   });
 }

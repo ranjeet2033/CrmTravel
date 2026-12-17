@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Building, Plus, Search, Download, FileText, Columns, Edit2, Eye, CheckCircle2, XCircle, Ban, KeyRound, X, Upload } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Building, Plus, Search, Download, FileText, Columns, Edit2, Eye, CheckCircle2, XCircle, Ban, KeyRound, X, Upload, Trash2 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
@@ -15,6 +15,7 @@ import {
   useAgentsQuery,
   useCreateAgentLoginMutation,
   useCreateAgentMutation,
+  useDeleteAgentMutation,
   useUpdateAgentMutation,
 } from '../../api/useStep3Api';
 import { useUploadFileMutation } from '../../api/useFoundationApi';
@@ -56,13 +57,26 @@ export default function AgentsView() {
     commission: '0.00',
     credit_limit: '0.00',
     credit_days: 0,
+    status: 'active' as AgentRecord['status'],
   });
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>('profile');
+  const [docType, setDocType] = useState('kyc_document');
   const [loginPass, setLoginPass] = useState('');
   const [rateFrom, setRateFrom] = useState('');
   const [rateMarkup, setRateMarkup] = useState('5');
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (formOpen) setFormOpen(false);
+        else if (selectedId) setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [formOpen, selectedId]);
 
   const { data: listRes, isLoading, isError, refetch } = useAgentsQuery({
     search: search || undefined,
@@ -79,6 +93,7 @@ export default function AgentsView() {
 
   const createMut = useCreateAgentMutation();
   const updateMut = useUpdateAgentMutation();
+  const deleteMut = useDeleteAgentMutation();
   const verifyMut = useAgentActionMutation('verify');
   const approveMut = useAgentActionMutation('approve');
   const rejectMut = useAgentActionMutation('reject');
@@ -113,6 +128,7 @@ export default function AgentsView() {
       commission: '0.00',
       credit_limit: '0.00',
       credit_days: 0,
+      status: 'active',
     });
     setFormOpen(true);
   };
@@ -137,6 +153,7 @@ export default function AgentsView() {
       commission: a.commission,
       credit_limit: a.credit_limit,
       credit_days: a.credit_days,
+      status: a.status,
     });
     setFormOpen(true);
   };
@@ -169,7 +186,7 @@ export default function AgentsView() {
     if (!file || !selectedId) return;
     try {
       const up = await uploadMut.mutateAsync(file);
-      await addDocMut.mutateAsync({ id: selectedId, payload: { file_id: up.data.id, type: 'kyc_document' } });
+      await addDocMut.mutateAsync({ id: selectedId, payload: { file_id: up.data.id, type: docType } });
       addToast('KYC document attached.', 'success');
     } catch (err: unknown) {
       addToast(err instanceof Error ? err.message : 'Upload failed', 'error');
@@ -181,7 +198,7 @@ export default function AgentsView() {
       key: 'agent_code',
       label: 'Code',
       sortable: true,
-      render: (a) => <span className="font-mono font-semibold text-blue-400">{a.agent_code}</span>,
+      render: (a) => <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">{a.agent_code}</span>,
     },
     {
       key: 'trading_name',
@@ -190,7 +207,7 @@ export default function AgentsView() {
       render: (a) => (
         <div>
           <div className="font-semibold">{a.trading_name}</div>
-          <div className="text-[11px] text-slate-400">{a.contact_name} · {a.mobile}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">{a.contact_name} · {a.mobile}</div>
         </div>
       ),
     },
@@ -204,11 +221,11 @@ export default function AgentsView() {
       className: 'text-right',
       render: (a) => (
         <div className="flex items-center justify-end gap-1">
-          <button type="button" onClick={() => { setSelectedId(a.id); setActiveTab('profile'); }} title="View Details" className="p-1.5 rounded-lg hover:bg-slate-800/60 text-slate-400 hover:text-blue-400 cursor-pointer">
+          <button type="button" onClick={() => { setSelectedId(a.id); setActiveTab('profile'); }} title="View Details" className={`p-1.5 rounded-lg cursor-pointer ${isDark ? 'hover:bg-slate-800/60 text-slate-400 hover:text-blue-400' : 'hover:bg-slate-100 text-slate-500 hover:text-blue-600'}`}>
             <Eye className="h-3.5 w-3.5" />
           </button>
           {can('agents', 'edit') && (
-            <button type="button" onClick={() => openEdit(a)} title="Edit" className="p-1.5 rounded-lg hover:bg-slate-800/60 text-slate-400 hover:text-slate-100 cursor-pointer">
+            <button type="button" onClick={() => openEdit(a)} title="Edit" className={`p-1.5 rounded-lg cursor-pointer ${isDark ? 'hover:bg-slate-800/60 text-slate-400 hover:text-slate-100' : 'hover:bg-slate-100 text-slate-500 hover:text-slate-900'}`}>
               <Edit2 className="h-3.5 w-3.5" />
             </button>
           )}
@@ -230,6 +247,9 @@ export default function AgentsView() {
 
   const isDark = theme === 'dark';
   const cardBg = isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+  const borderCls = isDark ? 'border-slate-800' : 'border-slate-200';
+  const subCardBg = isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200';
+  const secBtnCls = isDark ? 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50';
   const inputBg = isDark ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900';
 
   return (
@@ -243,10 +263,10 @@ export default function AgentsView() {
           <p className="text-xs text-slate-400 mt-1">SCR-020..024 · Partner agencies, KYC, effective-dated rates, portal logins, and ledger.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => exportToExcelCSV('just-tours-agents', exportCols, agents)} className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 text-xs flex items-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={() => exportToExcelCSV('just-tours-agents', exportCols, agents)} className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-slate-800 bg-slate-900 text-slate-200' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'}`}>
             <Download className="h-3.5 w-3.5" /> Excel
           </button>
-          <button type="button" onClick={() => exportToPDF('B2B Agents', 'just-tours-agents', exportCols, agents)} className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 text-xs flex items-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={() => exportToPDF('B2B Agents', 'just-tours-agents', exportCols, agents)} className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-slate-800 bg-slate-900 text-slate-200' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'}`}>
             <FileText className="h-3.5 w-3.5" /> PDF
           </button>
           {can('agents', 'create') && (
@@ -279,7 +299,7 @@ export default function AgentsView() {
           </select>
         </div>
         <div className="relative">
-          <button type="button" onClick={() => setColMenuOpen((v) => !v)} className="px-3 py-1.5 rounded-xl border border-slate-800 text-xs flex items-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={() => setColMenuOpen((v) => !v)} className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${secBtnCls}`}>
             <Columns className="h-3.5 w-3.5" /> Columns
           </button>
           {colMenuOpen && (
@@ -319,10 +339,10 @@ export default function AgentsView() {
       {/* Create/Edit Modal */}
       {formOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className={`w-full max-w-2xl rounded-2xl border p-6 shadow-2xl ${cardBg}`}>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className={`w-full max-w-2xl rounded-2xl border p-6 shadow-2xl max-h-[90vh] overflow-y-auto ${cardBg}`}>
+            <div className={`flex items-center justify-between pb-3 border-b ${borderCls}`}>
               <h2 className="text-base font-bold font-display">{editing ? 'Edit B2B Agent' : 'New B2B Agent'}</h2>
-              <button type="button" onClick={() => setFormOpen(false)}><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setFormOpen(false)} className="cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
             <form onSubmit={handleSave} className="mt-4 space-y-4">
               {formError && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">{formError}</div>}
@@ -362,10 +382,37 @@ export default function AgentsView() {
                 <FormField label="Credit Limit (INR)">
                   <input type="number" step="0.01" min="0" value={form.credit_limit} onChange={(e) => setForm({ ...form, credit_limit: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
                 </FormField>
+                <FormField label="Credit Days">
+                  <input type="number" min={0} value={form.credit_days} onChange={(e) => setForm({ ...form, credit_days: Number(e.target.value) || 0 })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                </FormField>
+                <FormField label="Negotiated Rate (%)">
+                  <input type="number" step="0.01" min="0" value={form.negotiated_rate} onChange={(e) => setForm({ ...form, negotiated_rate: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                </FormField>
+                <FormField label="Commission (%)">
+                  <input type="number" step="0.01" min="0" value={form.commission} onChange={(e) => setForm({ ...form, commission: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                </FormField>
+                <FormField label="City">
+                  <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                </FormField>
+                <FormField label="State">
+                  <input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                </FormField>
+                <FormField label="PIN Code">
+                  <input maxLength={10} value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                </FormField>
+                {editing && (
+                  <FormField label="Status">
+                    <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as AgentRecord['status'] })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive</option>
+                      <option value="blocked">Blocked</option>
+                    </select>
+                  </FormField>
+                )}
               </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs text-slate-400">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">Save Agent</button>
+              <div className={`flex justify-end gap-2 pt-3 border-t ${borderCls}`}>
+                <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer">Cancel</button>
+                <button type="submit" disabled={createMut.isPending || updateMut.isPending} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer">Save Agent</button>
               </div>
             </form>
           </div>
@@ -374,53 +421,141 @@ export default function AgentsView() {
 
       {/* Agent Detail Drawer */}
       {selectedId && detail && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end">
-          <div className={`w-full max-w-2xl h-full border-l p-6 flex flex-col overflow-y-auto ${cardBg}`}>
-            <div className="flex items-start justify-between pb-4 border-b border-slate-800">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end" onClick={() => setSelectedId(null)}>
+          <div className={`w-full max-w-2xl h-full border-l p-6 flex flex-col overflow-y-auto ${cardBg}`} onClick={(e) => e.stopPropagation()}>
+            <div className={`flex items-start justify-between pb-4 border-b ${borderCls}`}>
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-lg font-bold font-display">{detail.trading_name}</h2>
                   <StatusBadge status={detail.kyc_status} />
                   <StatusBadge status={detail.status} />
                 </div>
-                <p className="text-xs font-mono text-slate-400 mt-0.5">{detail.agent_code} · {detail.legal_name}</p>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">{detail.agent_code} · {detail.legal_name}</p>
               </div>
-              <button type="button" onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setSelectedId(null)} className="p-1 cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
 
             {/* Action Bar */}
-            <div className="flex flex-wrap gap-2 py-3 border-b border-slate-800">
+            <div className={`flex flex-wrap gap-2 py-3 border-b ${borderCls}`}>
               {can('agents', 'edit') && (
-                <button type="button" onClick={() => verifyMut.mutate({ id: detail.id })} className="px-3 py-1.5 rounded-lg bg-sky-600/15 text-sky-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                <button
+                  type="button"
+                  disabled={verifyMut.isPending}
+                  onClick={async () => {
+                    try {
+                      await verifyMut.mutateAsync({ id: detail.id });
+                      addToast('Agent KYC marked as verified.', 'success');
+                    } catch (err: unknown) {
+                      addToast(err instanceof Error ? err.message : 'Verify failed', 'error');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-sky-600/15 text-sky-700 dark:text-sky-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
                   <CheckCircle2 className="h-3.5 w-3.5" /> Verify
                 </button>
               )}
               {can('agents', 'approve') && (
                 <>
-                  <button type="button" onClick={() => approveMut.mutate({ id: detail.id })} className="px-3 py-1.5 rounded-lg bg-emerald-600/15 text-emerald-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <button
+                    type="button"
+                    disabled={approveMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await approveMut.mutateAsync({ id: detail.id });
+                        addToast('Agent approved & activated.', 'success');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Approve failed', 'error');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                   </button>
-                  <button type="button" onClick={() => rejectMut.mutate({ id: detail.id })} className="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <button
+                    type="button"
+                    disabled={rejectMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await rejectMut.mutateAsync({ id: detail.id });
+                        addToast('Agent KYC rejected.', 'info');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Reject failed', 'error');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-700 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
                     <XCircle className="h-3.5 w-3.5" /> Reject
                   </button>
                 </>
               )}
               {can('agents', 'administer') && (
-                <button type="button" onClick={() => blockMut.mutate({ id: detail.id })} className="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
-                  <Ban className="h-3.5 w-3.5" /> Block
-                </button>
+                <>
+                  {detail.status === 'blocked' || detail.status === 'inactive' ? (
+                    <button
+                      type="button"
+                      disabled={updateMut.isPending}
+                      onClick={async () => {
+                        try {
+                          await updateMut.mutateAsync({ id: detail.id, payload: { status: 'active' } });
+                          addToast('Agent reactivated.', 'success');
+                        } catch (err: unknown) {
+                          addToast(err instanceof Error ? err.message : 'Reactivate failed', 'error');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Activate
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={blockMut.isPending}
+                      onClick={async () => {
+                        try {
+                          await blockMut.mutateAsync({ id: detail.id });
+                          addToast('Agent blocked.', 'info');
+                        } catch (err: unknown) {
+                          addToast(err instanceof Error ? err.message : 'Block failed', 'error');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-700 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Ban className="h-3.5 w-3.5" /> Block
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={deleteMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await deleteMut.mutateAsync(detail.id);
+                        setSelectedId(null);
+                        addToast('Agent archived.', 'info');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Archive failed', 'error');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${secBtnCls}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-rose-500" /> Archive
+                  </button>
+                </>
               )}
             </div>
 
             {/* Tabs */}
-            <div className="flex flex-wrap gap-1 py-3 border-b border-slate-800">
+            <div className={`flex flex-wrap gap-1 py-3 border-b ${borderCls}`}>
               {(['profile', 'commercial', 'documents', 'rates', 'login', 'ledger'] as DetailTab[]).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setActiveTab(t)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize cursor-pointer ${
-                    activeTab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800/50'
+                    activeTab === t
+                      ? 'bg-blue-600 text-white'
+                      : isDark
+                      ? 'text-slate-400 hover:bg-slate-800/50'
+                      : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   {t}
@@ -431,37 +566,49 @@ export default function AgentsView() {
             <div className="py-4 text-xs space-y-4">
               {activeTab === 'profile' && (
                 <div className="grid grid-cols-2 gap-3">
-                  <div><span className="text-slate-400">Contact:</span> {detail.contact_name}</div>
-                  <div><span className="text-slate-400">Mobile:</span> <span className="font-mono">{detail.mobile}</span></div>
-                  <div><span className="text-slate-400">Email:</span> {detail.email}</div>
-                  <div><span className="text-slate-400">Category:</span> <span className="capitalize">{detail.category}</span></div>
-                  <div><span className="text-slate-400">PAN:</span> <span className="font-mono">{detail.pan || '—'}</span></div>
-                  <div><span className="text-slate-400">GSTIN:</span> <span className="font-mono">{detail.gstin || '—'}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Contact:</span> {detail.contact_name}</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Mobile:</span> <span className="font-mono">{detail.mobile}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Email:</span> {detail.email}</div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Category:</span> <span className="capitalize">{detail.category}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">PAN:</span> <span className="font-mono">{detail.pan || '—'}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">GSTIN:</span> <span className="font-mono">{detail.gstin || '—'}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">City / State:</span> {[detail.city, detail.state, detail.pin].filter(Boolean).join(', ') || '—'}</div>
                 </div>
               )}
 
               {activeTab === 'commercial' && (
                 <div className="grid grid-cols-2 gap-3">
-                  <div><span className="text-slate-400">Negotiated Rate:</span> <span className="font-mono">{detail.negotiated_rate}%</span></div>
-                  <div><span className="text-slate-400">Commission:</span> <span className="font-mono">{detail.commission}%</span></div>
-                  <div><span className="text-slate-400">Credit Limit:</span> <MoneyText value={detail.credit_limit} /></div>
-                  <div><span className="text-slate-400">Credit Days:</span> <span className="font-mono">{detail.credit_days} days</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Negotiated Rate:</span> <span className="font-mono">{detail.negotiated_rate}%</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Commission:</span> <span className="font-mono">{detail.commission}%</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Credit Limit:</span> <MoneyText value={detail.credit_limit} /></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Credit Days:</span> <span className="font-mono">{detail.credit_days} days</span></div>
                 </div>
               )}
 
               {activeTab === 'documents' && (
                 <div className="space-y-3">
-                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-800 hover:bg-slate-800/50 cursor-pointer">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Upload KYC Document</span>
-                    <input type="file" onChange={handleDocUpload} className="hidden" />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select value={docType} onChange={(e) => setDocType(e.target.value)} className={`px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                      <option value="kyc_document">KYC Document</option>
+                      <option value="pan_card">PAN Card</option>
+                      <option value="gst_certificate">GST Certificate</option>
+                      <option value="agreement">Partner Agreement</option>
+                    </select>
+                    <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border cursor-pointer ${secBtnCls}`}>
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{uploadMut.isPending ? 'Uploading...' : 'Upload Document'}</span>
+                      <input type="file" onChange={handleDocUpload} className="hidden" />
+                    </label>
+                  </div>
                   {(detail.documents || []).length === 0 ? (
                     <EmptyState title="No KYC documents" theme={theme} />
                   ) : (
                     detail.documents?.map((d) => (
-                      <div key={d.id} className="p-3 rounded-xl border border-slate-800 flex items-center justify-between">
-                        <span>{d.file?.file_name || d.type}</span>
+                      <div key={d.id} className={`p-3 rounded-xl border ${subCardBg} flex items-center justify-between`}>
+                        <div>
+                          <div className="font-semibold">{d.file?.file_name || d.type}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">{d.type.replace(/_/g, ' ')}</div>
+                        </div>
                         <StatusBadge status={d.verification_status} />
                       </div>
                     ))
@@ -475,11 +622,16 @@ export default function AgentsView() {
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (!rateFrom) return;
-                      await addRateMut.mutateAsync({
-                        id: detail.id,
-                        payload: { rule: { markup_percent: Number(rateMarkup) }, effective_from: rateFrom },
-                      });
-                      addToast('Effective-dated rate added.', 'success');
+                      try {
+                        await addRateMut.mutateAsync({
+                          id: detail.id,
+                          payload: { rule: { markup_percent: Number(rateMarkup) }, effective_from: rateFrom },
+                        });
+                        setRateFrom('');
+                        addToast('Effective-dated rate added.', 'success');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Failed to add rate', 'error');
+                      }
                     }}
                     className="flex flex-wrap items-end gap-2"
                   >
@@ -489,12 +641,14 @@ export default function AgentsView() {
                     <FormField label="Markup %">
                       <input type="number" step="0.01" value={rateMarkup} onChange={(e) => setRateMarkup(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs font-mono ${inputBg}`} />
                     </FormField>
-                    <button type="submit" className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">Add Rate</button>
+                    <button type="submit" disabled={addRateMut.isPending} className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer">Add Rate</button>
                   </form>
                   {detail.rates?.map((r) => (
-                    <div key={r.id} className="p-3 rounded-xl border border-slate-800 flex items-center justify-between font-mono">
+                    <div key={r.id} className={`p-3 rounded-xl border ${subCardBg} flex items-center justify-between font-mono`}>
                       <span>From {formatDate(r.effective_from)}</span>
-                      <span>{JSON.stringify(r.rule)}</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        Markup: {String((r.rule as Record<string, unknown>)?.markup_percent ?? 0)}%
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -506,21 +660,25 @@ export default function AgentsView() {
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (loginPass.length < 8) return;
-                      await createLoginMut.mutateAsync({ id: detail.id, payload: { password: loginPass } });
-                      setLoginPass('');
-                      addToast('B2B Agent portal login created.', 'success');
+                      try {
+                        await createLoginMut.mutateAsync({ id: detail.id, payload: { password: loginPass } });
+                        setLoginPass('');
+                        addToast('B2B Agent portal login created.', 'success');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Failed to create login', 'error');
+                      }
                     }}
                     className="flex items-end gap-2"
                   >
                     <FormField label="Portal Password (min 8 chars)" required>
                       <input type="password" minLength={8} required value={loginPass} onChange={(e) => setLoginPass(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`} />
                     </FormField>
-                    <button type="submit" className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1">
+                    <button type="submit" disabled={createLoginMut.isPending} className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
                       <KeyRound className="h-3.5 w-3.5" /> Create Login
                     </button>
                   </form>
                   {detail.user_links?.map((l) => (
-                    <div key={l.id} className="p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                    <div key={l.id} className={`p-3 rounded-xl border ${subCardBg} flex items-center justify-between`}>
                       <span>{l.user?.email} ({l.portal_role})</span>
                       <StatusBadge status={l.user?.status} />
                     </div>
@@ -530,20 +688,44 @@ export default function AgentsView() {
 
               {activeTab === 'ledger' && (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-3 p-3 rounded-xl border border-slate-800">
+                  <div className={`grid grid-cols-2 gap-3 p-3 rounded-xl border ${subCardBg}`}>
                     <div>
-                      <div className="text-slate-400">Opening Balance</div>
+                      <div className="text-slate-500 dark:text-slate-400">Opening Balance</div>
                       <MoneyText value={ledger?.opening_balance || '0.00'} className="text-sm font-bold" />
                     </div>
                     <div>
-                      <div className="text-slate-400">Closing Balance</div>
+                      <div className="text-slate-500 dark:text-slate-400">Closing Balance</div>
                       <MoneyText value={ledger?.closing_balance || '0.00'} className="text-sm font-bold" />
                     </div>
                   </div>
-                  <div className="space-y-2 text-xs">
-                    <div className="font-semibold text-slate-300">Posted Invoices ({(ledger?.invoices as Array<Record<string, unknown>> | undefined)?.length || 0})</div>
-                    <div className="font-semibold text-slate-300">Receipts ({(ledger?.receipts as Array<Record<string, unknown>> | undefined)?.length || 0})</div>
-                    <div className="font-semibold text-slate-300">Credit / Debit Notes ({(ledger?.credit_debit_notes as Array<Record<string, unknown>> | undefined)?.length || 0})</div>
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <div className="font-semibold mb-1.5">Posted Invoices ({(ledger?.invoices as Array<Record<string, unknown>> | undefined)?.length || 0})</div>
+                      {(ledger?.invoices as Array<Record<string, unknown>> | undefined)?.map((inv, idx) => (
+                        <div key={String(inv.id || idx)} className={`p-2.5 rounded-lg border ${borderCls} flex justify-between font-mono mb-1`}>
+                          <span>{String(inv.invoice_no || 'Invoice')} · {(inv.invoice_date || inv.issue_date) ? formatDate(String(inv.invoice_date || inv.issue_date)) : ''}</span>
+                          <MoneyText value={String(inv.grand_total ?? inv.total ?? '0.00')} className="font-bold" />
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <div className="font-semibold mb-1.5">Receipts ({(ledger?.receipts as Array<Record<string, unknown>> | undefined)?.length || 0})</div>
+                      {(ledger?.receipts as Array<Record<string, unknown>> | undefined)?.map((rec, idx) => (
+                        <div key={String(rec.id || idx)} className={`p-2.5 rounded-lg border ${borderCls} flex justify-between font-mono mb-1`}>
+                          <span>{String(rec.receipt_no || 'Receipt')} · {(rec.receipt_date || rec.payment_date) ? formatDate(String(rec.receipt_date || rec.payment_date)) : ''}</span>
+                          <MoneyText value={String(rec.amount || '0.00')} className="font-bold text-emerald-700 dark:text-emerald-400" />
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <div className="font-semibold mb-1.5">Credit / Debit Notes ({(ledger?.credit_debit_notes as Array<Record<string, unknown>> | undefined)?.length || 0})</div>
+                      {(ledger?.credit_debit_notes as Array<Record<string, unknown>> | undefined)?.map((cn, idx) => (
+                        <div key={String(cn.id || idx)} className={`p-2.5 rounded-lg border ${borderCls} flex justify-between font-mono mb-1`}>
+                          <span>{String(cn.note_no || 'Note')} ({String(cn.note_type || cn.type || 'note')})</span>
+                          <MoneyText value={String(cn.total ?? cn.amount ?? '0.00')} className="font-bold" />
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}

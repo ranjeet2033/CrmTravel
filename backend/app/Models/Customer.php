@@ -18,6 +18,8 @@ class Customer extends Model
         'name',
         'mobile',
         'email',
+        'dob',
+        'marriage_anniversary',
         'address',
         'city',
         'state',

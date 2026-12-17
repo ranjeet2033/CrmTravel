@@ -95,7 +95,10 @@ export function useCreateUserMutation() {
         body: JSON.stringify(payload),
         idempotencyKey: `user-create-${crypto.randomUUID()}`,
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['users'] });
+      qc.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
   });
 }
 
@@ -107,7 +110,10 @@ export function useUpdateUserMutation() {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['users'] });
+      qc.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
   });
 }
 
@@ -115,7 +121,10 @@ export function useDeactivateUserMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => apiRequest<{ data: UserRecord }>(`/users/${id}/deactivate`, { method: 'POST' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['users'] });
+      qc.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
   });
 }
 
@@ -164,6 +173,21 @@ export function useCreateRoleMutation() {
   });
 }
 
+export function useUpdateRoleMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name, description }: { id: string; name: string; description?: string | null }) =>
+      apiRequest<{ data: RoleRecord }>(`/roles/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name, description }),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['roles'] });
+      qc.invalidateQueries({ queryKey: ['roles', vars.id] });
+    },
+  });
+}
+
 export function useDeleteRoleMutation() {
   const qc = useQueryClient();
   return useMutation({
@@ -190,6 +214,7 @@ export function useSyncRolePermissionsMutation() {
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['roles'] });
       qc.invalidateQueries({ queryKey: ['roles', vars.roleId] });
+      qc.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
   });
 }
@@ -263,6 +288,18 @@ export function useCreateApprovalLimitMutation() {
         method: 'POST',
         body: JSON.stringify(payload),
         idempotencyKey: `limit-create-${crypto.randomUUID()}`,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['approval-limits'] }),
+  });
+}
+
+export function useUpdateApprovalLimitMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: any }) =>
+      apiRequest<{ data: ApprovalLimitRecord }>(`/approval-limits/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['approval-limits'] }),
   });

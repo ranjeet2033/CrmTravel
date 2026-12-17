@@ -179,7 +179,10 @@ export function usePostInvoiceMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['gst-register'] });
+      qc.invalidateQueries({ queryKey: ['gstr1-working'] });
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
+      qc.invalidateQueries({ queryKey: ['trial-balance'] });
+      qc.invalidateQueries({ queryKey: ['ledger'] });
     },
   });
 }
@@ -233,7 +236,10 @@ export function usePostPurchaseInvoiceMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['purchase-invoices'] });
       qc.invalidateQueries({ queryKey: ['gst-register'] });
+      qc.invalidateQueries({ queryKey: ['gstr1-working'] });
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
+      qc.invalidateQueries({ queryKey: ['trial-balance'] });
+      qc.invalidateQueries({ queryKey: ['ledger'] });
     },
   });
 }

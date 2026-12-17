@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -22,6 +23,7 @@ class User extends Authenticatable
         'mobile',
         'password_hash',
         'status',
+        'is_platform_admin',
         'mfa_enabled',
         'last_login_at',
     ];
@@ -34,6 +36,7 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
+            'is_platform_admin' => 'boolean',
             'mfa_enabled' => 'boolean',
             'last_login_at' => 'datetime',
         ];
@@ -59,6 +62,11 @@ class User extends Authenticatable
     public function employee(): HasOne
     {
         return $this->hasOne(Employee::class);
+    }
+
+    public function assignedLeads(): HasMany
+    {
+        return $this->hasMany(Lead::class, 'owner_user_id');
     }
 
     public function isActive(): bool

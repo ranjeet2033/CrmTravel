@@ -26,7 +26,7 @@ class PackageController extends Controller
     {
         $user = $request->user();
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = Package::query();
+        $query = $this->scopeCompany(Package::query(), $user);
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where(function ($q) use ($search) {
@@ -70,12 +70,13 @@ class PackageController extends Controller
             'commission' => ['sometimes', 'numeric', 'min:0'],
         ]);
 
-        if (Package::withTrashed()->where('package_code', $data['package_code'])->exists()) {
+        $company = Company::active();
+        if (Package::withTrashed()->where('company_id', $company->id)->where('package_code', $data['package_code'])->exists()) {
             throw ValidationException::withMessages(['package_code' => ['Package code already exists.']]);
         }
 
         $pkg = Package::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $company->id,
             ...$data,
             'status' => 'draft',
             'approval_status' => 'pending',
@@ -89,6 +90,7 @@ class PackageController extends Controller
 
     public function show(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $package->load(['days.destination:id,name', 'days.hotel:id,name', 'services.vendor:id,name', 'destinations:id,name']);
         $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
 
@@ -97,6 +99,7 @@ class PackageController extends Controller
 
     public function update(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:200'],
             'category' => ['sometimes', 'in:domestic,international'],
@@ -105,6 +108,7 @@ class PackageController extends Controller
             'hotel_category' => ['nullable', 'string', 'max:60'],
             'meal_plan' => ['nullable', 'in:EP,CP,MAP,AP'],
             'status' => ['sometimes', 'in:draft,active,inactive'],
+            'approval_status' => ['sometimes', 'in:pending,approved,rejected'],
             'markup' => ['sometimes', 'numeric', 'min:0'],
             'discount' => ['sometimes', 'numeric', 'min:0'],
             'commission' => ['sometimes', 'numeric', 'min:0'],
@@ -112,15 +116,28 @@ class PackageController extends Controller
 
         $before = $package->toArray();
         $package->update($data);
-        $this->pricingService->calculateTotals($package);
+        if ($package->services()->exists() || isset($data['markup']) || isset($data['discount']) || isset($data['commission'])) {
+            $this->pricingService->calculateTotals($package->fresh());
+        }
         $this->auditService->log('package.update', 'package', $package->id, $before, $package->fresh()->toArray());
 
         $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
-        return response()->json(['data' => $this->formatPackageDetail($package->fresh(['days', 'services', 'destinations']), $canSeeCosts)]);
+        return response()->json(['data' => $this->formatPackageDetail($package->fresh(['days.destination:id,name', 'days.hotel:id,name', 'services.vendor:id,name', 'destinations:id,name']), $canSeeCosts)]);
+    }
+
+    public function destroy(Request $request, Package $package): JsonResponse
+    {
+        $this->ensureSameTenant($package, $request->user());
+        $before = $package->toArray();
+        $package->delete();
+        $this->auditService->log('package.delete', 'package', $package->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
     }
 
     public function addDay(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $data = $request->validate([
             'day_no' => ['required', 'integer', 'min:1', 'max:90'],
             'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
@@ -147,11 +164,12 @@ class PackageController extends Controller
 
         $this->auditService->log('package.day_add', 'package_day', $day->id, null, $day->toArray());
 
-        return response()->json(['data' => $day], 201);
+        return response()->json(['data' => $day->fresh(['destination:id,name', 'hotel:id,name'])], 201);
     }
 
     public function updateDay(Request $request, PackageDay $day): JsonResponse
     {
+        $this->ensureSameTenant($day->package, $request->user());
         $data = $request->validate([
             'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
             'hotel_id' => ['nullable', 'uuid', 'exists:hotels,id'],
@@ -166,11 +184,29 @@ class PackageController extends Controller
         $day->update($data);
         $this->auditService->log('package.day_update', 'package_day', $day->id, null, $day->fresh()->toArray());
 
-        return response()->json(['data' => $day->fresh()]);
+        return response()->json(['data' => $day->fresh(['destination:id,name', 'hotel:id,name'])]);
+    }
+
+    public function destroyDay(Request $request, PackageDay $day): JsonResponse
+    {
+        $package = $day->package;
+        $this->ensureSameTenant($package, $request->user());
+        $day->delete();
+        // Renumber remaining days sequentially starting from 1
+        $remaining = $package->days()->orderBy('day_no')->get();
+        foreach ($remaining as $idx => $d) {
+            if ((int) $d->day_no !== $idx + 1) {
+                $d->update(['day_no' => $idx + 1]);
+            }
+        }
+        $this->auditService->log('package.day_delete', 'package_day', $day->id);
+
+        return response()->json(['data' => ['deleted' => true]]);
     }
 
     public function reorderDays(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $data = $request->validate([
             'day_ids' => ['required', 'array', 'min:1'],
             'day_ids.*' => ['uuid'],
@@ -197,9 +233,11 @@ class PackageController extends Controller
 
     public function addCost(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $data = $request->validate([
             'service_type' => ['required', 'in:hotel,transport,flight,activity,guide,visa,other'],
             'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'tax_code_id' => ['nullable', 'uuid', 'exists:tax_codes,id'],
             'description' => ['required', 'string', 'max:255'],
             'quantity' => ['required', 'numeric', 'min:0.01'],
             'unit' => ['required', 'string', 'max:30'],
@@ -220,19 +258,70 @@ class PackageController extends Controller
             'total_cost' => $totalCost,
         ]);
 
-        $totals = $this->pricingService->calculateTotals($package);
+        $totals = $this->pricingService->calculateTotals($package->fresh());
         $this->auditService->log('package.cost_add', 'package_service', $svc->id, null, $svc->toArray());
 
         return response()->json([
             'data' => [
-                'service' => $svc,
+                'service' => $svc->fresh('vendor:id,name'),
                 'totals' => $totals,
             ],
         ], 201);
     }
 
+    public function updateCost(Request $request, PackageService $service): JsonResponse
+    {
+        $this->ensureSameTenant($service->package, $request->user());
+        $data = $request->validate([
+            'service_type' => ['sometimes', 'in:hotel,transport,flight,activity,guide,visa,other'],
+            'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'tax_code_id' => ['nullable', 'uuid', 'exists:tax_codes,id'],
+            'description' => ['sometimes', 'string', 'max:255'],
+            'quantity' => ['sometimes', 'numeric', 'min:0.01'],
+            'unit' => ['sometimes', 'string', 'max:30'],
+            'nights_days' => ['sometimes', 'integer', 'min:1', 'max:90'],
+            'unit_cost' => ['sometimes', 'numeric', 'min:0'],
+            'taxable_treatment' => ['sometimes', 'in:standard,exempt,zero_rated'],
+        ]);
+
+        $svc = $service->fill($data);
+        $svc->total_cost = $this->pricingService->computeLineTotal(
+            (string) $svc->quantity,
+            (int) $svc->nights_days,
+            (string) $svc->unit_cost
+        );
+        $svc->save();
+
+        $totals = $svc->package ? $this->pricingService->calculateTotals($svc->package->fresh()) : null;
+        $this->auditService->log('package.cost_update', 'package_service', $svc->id, null, $svc->toArray());
+
+        return response()->json([
+            'data' => [
+                'service' => $svc->fresh('vendor:id,name'),
+                'totals' => $totals,
+            ],
+        ]);
+    }
+
+    public function destroyCost(Request $request, PackageService $service): JsonResponse
+    {
+        $package = $service->package;
+        $this->ensureSameTenant($package, $request->user());
+        $service->delete();
+        $totals = $package ? $this->pricingService->calculateTotals($package->fresh()) : null;
+        $this->auditService->log('package.cost_delete', 'package_service', $service->id);
+
+        return response()->json([
+            'data' => [
+                'deleted' => true,
+                'totals' => $totals,
+            ],
+        ]);
+    }
+
     public function calculate(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $data = $request->validate([
             'markup' => ['sometimes', 'numeric', 'min:0'],
             'discount' => ['sometimes', 'numeric', 'min:0'],
@@ -258,8 +347,9 @@ class PackageController extends Controller
         return response()->json(['data' => $totals]);
     }
 
-    public function preview(Package $package): JsonResponse
+    public function preview(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $package->load(['days.destination:id,name', 'days.hotel:id,name']);
 
         // Client-facing preview NEVER exposes internal costs or margins
@@ -281,12 +371,13 @@ class PackageController extends Controller
 
     public function clone(Request $request, Package $package): JsonResponse
     {
+        $this->ensureSameTenant($package, $request->user());
         $data = $request->validate([
             'package_code' => ['required', 'string', 'max:40'],
             'name' => ['sometimes', 'string', 'max:200'],
         ]);
 
-        if (Package::withTrashed()->where('package_code', $data['package_code'])->exists()) {
+        if (Package::withTrashed()->where('company_id', $package->company_id)->where('package_code', $data['package_code'])->exists()) {
             throw ValidationException::withMessages(['package_code' => ['Package code already exists.']]);
         }
 
@@ -353,7 +444,7 @@ class PackageController extends Controller
 
         if ($canSeeCosts) {
             $base['services'] = $p->services;
-            $totals = $this->pricingService->calculateTotals($p);
+            $totals = $this->pricingService->calculateTotals($p, false);
             $base['totals'] = $totals;
         }
 

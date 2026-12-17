@@ -103,6 +103,24 @@ export function useAssignEmployeeRoleMutation() {
   });
 }
 
+export function useUpdateEmployeeMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...payload
+    }: {
+      id: string;
+      name?: string;
+      department?: string | null;
+      designation?: string | null;
+      team?: string | null;
+      restricted_personal_notes?: string | null;
+    }) => apiRequest<{ data: EmployeeRecord }>(`/employees/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['employees'] }),
+  });
+}
+
 export function useDeactivateEmployeeMutation() {
   const qc = useQueryClient();
   return useMutation({
@@ -170,7 +188,10 @@ export function useCreateSalesTargetMutation() {
   return useMutation({
     mutationFn: (payload: { employee_id: string; period: string; target_type: string; target_value: string }) =>
       apiRequest('/sales-targets', { method: 'POST', body: JSON.stringify(payload) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-targets'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['sales-targets'] });
+      qc.invalidateQueries({ queryKey: ['employee-performance'] });
+    },
   });
 }
 

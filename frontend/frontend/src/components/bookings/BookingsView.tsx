@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Briefcase, Plus, Search, Download, FileText, Eye, CheckCircle2, ShieldCheck, Send, Edit3, Ban, X } from 'lucide-react';
+import { generateBookingVoucherPdf } from '../../utils/pdfDocuments';
+import { Briefcase, Plus, Search, Download, Printer, FileText, Eye, CheckCircle2, ShieldCheck, Send, Edit3, Ban, X, UserPlus, ExternalLink, XCircle } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
@@ -8,6 +9,7 @@ import FormField from '../common/FormField';
 import {
   BookingRecord,
   useAddBookingAmendmentMutation,
+  useAddBookingTravellerMutation,
   useAmendmentActionMutation,
   useBookingActionMutation,
   useBookingDetailQuery,
@@ -34,11 +36,17 @@ export default function BookingsView() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [quoteId, setQuoteId] = useState('');
-  const [advReq, setAdvReq] = useState('5000.00');
-  const [advRec, setAdvRec] = useState('5000.00');
+  const [advReq, setAdvReq] = useState('0.00');
+  const [advRec, setAdvRec] = useState('0.00');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<BookingTab>('overview');
+  const [generatedDocs, setGeneratedDocs] = useState<string[]>([]);
+
+  // Traveller form
+  const [travName, setTravName] = useState('');
+  const [travNat, setTravNat] = useState('Indian');
+  const [travDoc, setTravDoc] = useState('');
 
   // Amend modal
   const [amendOpen, setAmendOpen] = useState(false);
@@ -73,6 +81,8 @@ export default function BookingsView() {
   const invMut = useBookingActionMutation('generate-invoice');
   const addAmendMut = useAddBookingAmendmentMutation();
   const approveAmendMut = useAmendmentActionMutation('approve');
+  const rejectAmendMut = useAmendmentActionMutation('reject');
+  const addTravMut = useAddBookingTravellerMutation();
   const cancelMut = useCancelBookingMutation();
   const schedMut = useSavePaymentScheduleMutation();
 
@@ -97,19 +107,24 @@ export default function BookingsView() {
     }
   };
 
+  const downloadBookingVoucherPdf = () => {
+    if (!detail) return;
+    generateBookingVoucherPdf(detail);
+  };
+
   const columns: ColumnDef<BookingRecord>[] = [
-    { key: 'booking_no', label: 'Booking No', render: (b) => <span className="font-mono font-semibold text-blue-400">{b.booking_no}</span> },
+    { key: 'booking_no', label: 'Booking No', render: (b) => <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">{b.booking_no}</span> },
     {
       key: 'client',
       label: 'Client / Agency',
       render: (b) => (
         <div>
-          <div className="font-semibold">{b.customer?.name || b.agent?.trading_name || '—'}</div>
-          <div className="text-[11px] text-slate-400 font-mono">{b.booking_type} · {formatDate(b.booking_date)}</div>
+          <div className="font-semibold">{b.customer?.name || b.agent?.trading_name || b.lead?.contact_name || '—'}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">{b.booking_type.toUpperCase()} · {formatDate(b.booking_date)}</div>
         </div>
       ),
     },
-    { key: 'total', label: 'Total / Balance', render: (b) => <div><MoneyText value={b.total} className="font-bold" /><div className="text-[11px] text-slate-400">Bal: <MoneyText value={b.balance} /></div></div> },
+    { key: 'total', label: 'Total / Balance', render: (b) => <div><MoneyText value={b.total} className="font-bold" /><div className="text-[11px] text-slate-500 dark:text-slate-400">Bal: <MoneyText value={b.balance} /></div></div> },
     { key: 'financial_status', label: 'Financial', render: (b) => <StatusBadge status={b.financial_status} /> },
     { key: 'operations_status', label: 'Operations', render: (b) => <StatusBadge status={b.operations_status} /> },
     {
@@ -117,7 +132,7 @@ export default function BookingsView() {
       label: 'Actions',
       className: 'text-right',
       render: (b) => (
-        <button type="button" onClick={() => { setSelectedId(b.id); setActiveTab('overview'); }} title="View Booking" className="p-1.5 rounded-lg hover:bg-slate-800/60 text-slate-400 hover:text-blue-400 cursor-pointer">
+        <button type="button" onClick={() => { setSelectedId(b.id); setActiveTab('overview'); setGeneratedDocs([]); }} title="View Booking" className={`p-1.5 rounded-lg cursor-pointer ${isDark ? 'hover:bg-slate-800/60 text-slate-400 hover:text-blue-400' : 'hover:bg-slate-100 text-slate-500 hover:text-blue-600'}`}>
           <Eye className="h-3.5 w-3.5" />
         </button>
       ),
@@ -134,6 +149,8 @@ export default function BookingsView() {
 
   const isDark = theme === 'dark';
   const cardBg = isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+  const borderCls = isDark ? 'border-slate-800' : 'border-slate-200';
+  const secBtnCls = isDark ? 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50';
   const inputBg = isDark ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900';
 
   const previewRefund = detail
@@ -151,10 +168,10 @@ export default function BookingsView() {
           <p className="text-xs text-slate-400 mt-1">SCR-050..057 · Independent financial & operations statuses, amendments, and cancellations.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => exportToExcelCSV('just-tours-bookings', exportCols, bookings)} className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 text-xs flex items-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={() => exportToExcelCSV('just-tours-bookings', exportCols, bookings)} className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-slate-800 bg-slate-900 text-slate-200' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'}`}>
             <Download className="h-3.5 w-3.5" /> Excel
           </button>
-          <button type="button" onClick={() => exportToPDF('Bookings', 'just-tours-bookings', exportCols, bookings)} className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 text-xs flex items-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={() => exportToPDF('Bookings', 'just-tours-bookings', exportCols, bookings)} className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-slate-800 bg-slate-900 text-slate-200' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'}`}>
             <FileText className="h-3.5 w-3.5" /> PDF
           </button>
           {can('bookings', 'create') && (
@@ -197,18 +214,40 @@ export default function BookingsView() {
       {createOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl ${cardBg}`}>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div className={`flex items-center justify-between pb-3 border-b ${borderCls}`}>
               <h2 className="text-base font-bold font-display">Create Booking from Accepted Quote</h2>
-              <button type="button" onClick={() => setCreateOpen(false)}><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setCreateOpen(false)} className="cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
             <form onSubmit={handleCreate} className="mt-4 space-y-3">
               <FormField label="Accepted Quotation" required>
-                <select required value={quoteId} onChange={(e) => setQuoteId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                <select
+                  required
+                  value={quoteId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setQuoteId(id);
+                    const q = (quotesRes?.data || []).find((item) => item.id === id);
+                    if (q) {
+                      const adv = (parseFloat(String(q.grand_total || '0')) * 0.25).toFixed(2);
+                      setAdvReq(adv);
+                      setAdvRec('0.00');
+                    } else {
+                      setAdvReq('0.00');
+                      setAdvRec('0.00');
+                    }
+                  }}
+                  className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                >
                   <option value="">Select Accepted Quotation</option>
                   {(quotesRes?.data || []).map((q) => (
                     <option key={q.id} value={q.id}>{q.quotation_no} Rev {q.revision_no} ({formatINR(q.grand_total)})</option>
                   ))}
                 </select>
+                {(quotesRes?.data || []).length === 0 && (
+                  <p className="mt-1 text-[11px] text-amber-500">
+                    No accepted quotations available. Mark a sent quotation as Accepted in Quotations first.
+                  </p>
+                )}
               </FormField>
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Advance Required (INR)">
@@ -218,9 +257,9 @@ export default function BookingsView() {
                   <input type="number" step="0.01" value={advRec} onChange={(e) => setAdvRec(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
                 </FormField>
               </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                <button type="button" onClick={() => setCreateOpen(false)} className="px-3 py-1.5 text-xs text-slate-400">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold">Create Booking</button>
+              <div className={`flex justify-end gap-2 pt-3 border-t ${borderCls}`}>
+                <button type="button" onClick={() => setCreateOpen(false)} className="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400 cursor-pointer">Cancel</button>
+                <button type="submit" disabled={createMut.isPending} className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer">Create Booking</button>
               </div>
             </form>
           </div>
@@ -231,49 +270,110 @@ export default function BookingsView() {
       {selectedId && detail && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end">
           <div className={`w-full max-w-4xl h-full border-l p-6 flex flex-col overflow-y-auto space-y-4 ${cardBg}`}>
-            <div className="flex items-start justify-between pb-4 border-b border-slate-800">
+            <div className={`flex items-start justify-between pb-4 border-b ${borderCls}`}>
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-lg font-bold font-display">{detail.booking_no}</h2>
                   <StatusBadge status={detail.financial_status} />
                   <StatusBadge status={detail.operations_status} />
                 </div>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Total: <MoneyText value={detail.total} className="font-bold text-slate-200" /> · Balance: <MoneyText value={detail.balance} className="font-bold text-amber-400" />
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Total: <MoneyText value={detail.total} className="font-bold text-slate-900 dark:text-slate-100" /> · Balance: <MoneyText value={detail.balance} className="font-bold text-amber-700 dark:text-amber-400" />
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setSelectedId(null)} className="p-1 cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
 
             {/* Action Buttons (Read-only when cancelled X-13) */}
             {!isCancelled && (
-              <div className="flex flex-wrap gap-2 text-xs pb-2 border-b border-slate-800">
+              <div className={`flex flex-wrap gap-2 text-xs pb-2 border-b ${borderCls}`}>
                 {detail.operations_status === 'pending' && (
-                  <button type="button" onClick={() => confirmMut.mutate(detail.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <button
+                    type="button"
+                    disabled={confirmMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await confirmMut.mutateAsync(detail.id);
+                        addToast('Booking confirmed.', 'success');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Confirm failed', 'error');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Confirm
                   </button>
                 )}
                 {can('bookings', 'approve') && !detail.credit_approved_by && (
-                  <button type="button" onClick={() => creditMut.mutate(detail.id)} className="px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-400 font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <button
+                    type="button"
+                    disabled={creditMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await creditMut.mutateAsync(detail.id);
+                        addToast('Credit approved for booking.', 'success');
+                      } catch (err: unknown) {
+                        addToast(err instanceof Error ? err.message : 'Credit approval failed', 'error');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
                     <ShieldCheck className="h-3.5 w-3.5" /> Approve Credit
                   </button>
                 )}
                 <button
                   type="button"
+                  disabled={invMut.isPending}
                   onClick={async () => {
-                    await invMut.mutateAsync(detail.id);
-                    addToast('success', 'Draft GST Invoice generated from booking');
-                    navigate('/gst');
+                    try {
+                      await invMut.mutateAsync(detail.id);
+                      addToast('Draft GST Invoice generated from booking.', 'success');
+                      navigate('/gst');
+                    } catch (err: unknown) {
+                      addToast(err instanceof Error ? err.message : 'Invoice generation failed', 'error');
+                    }
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-slate-800 cursor-pointer"
+                  className={`px-3 py-1.5 rounded-lg border cursor-pointer disabled:opacity-50 ${secBtnCls}`}
                 >
                   Generate Invoice
                 </button>
-                <button type="button" onClick={() => sendMut.mutate(detail.id)} className="px-3 py-1.5 rounded-lg border border-slate-800 inline-flex items-center gap-1 cursor-pointer"><Send className="h-3.5 w-3.5" /> Send Confirmation</button>
-                <button type="button" onClick={() => setAmendOpen(true)} className="px-3 py-1.5 rounded-lg border border-slate-800 inline-flex items-center gap-1 cursor-pointer"><Edit3 className="h-3.5 w-3.5" /> Amend</button>
-                <button type="button" onClick={() => docsMut.mutate(detail.id)} className="px-3 py-1.5 rounded-lg border border-slate-800 cursor-pointer">Generate Documents</button>
+                <button
+                  type="button"
+                  disabled={sendMut.isPending}
+                  onClick={async () => {
+                    try {
+                      await sendMut.mutateAsync(detail.id);
+                      addToast('Booking confirmation queued.', 'success');
+                    } catch (err: unknown) {
+                      addToast(err instanceof Error ? err.message : 'Send failed', 'error');
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${secBtnCls}`}
+                >
+                  <Send className="h-3.5 w-3.5" /> Send Confirmation
+                </button>
+                <button type="button" onClick={() => setAmendOpen(true)} className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}>
+                  <Edit3 className="h-3.5 w-3.5" /> Amend
+                </button>
+                <button
+                  type="button"
+                  disabled={docsMut.isPending}
+                  onClick={async () => {
+                    try {
+                      const res = await docsMut.mutateAsync(detail.id);
+                      setGeneratedDocs(res?.data?.documents || ['confirmation_voucher', 'itinerary_summary']);
+                      setActiveTab('documents');
+                      addToast('Documents generated.', 'success');
+                    } catch (err: unknown) {
+                      addToast(err instanceof Error ? err.message : 'Generate documents failed', 'error');
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg border cursor-pointer disabled:opacity-50 ${secBtnCls}`}
+                >
+                  Generate Documents
+                </button>
                 {can('bookings', 'cancel') && (
-                  <button type="button" onClick={() => setCancelOpen(true)} className="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-400 font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <button type="button" onClick={() => setCancelOpen(true)} className="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-700 dark:text-rose-400 font-semibold inline-flex items-center gap-1 cursor-pointer">
                     <Ban className="h-3.5 w-3.5" /> Cancel
                   </button>
                 )}
@@ -281,14 +381,18 @@ export default function BookingsView() {
             )}
 
             {/* 8 Tabs */}
-            <div className="flex flex-wrap gap-1 border-b border-slate-800 pb-2">
+            <div className={`flex flex-wrap gap-1 border-b ${borderCls} pb-2`}>
               {(['overview', 'travellers', 'services', 'payments', 'amendments', 'operations', 'documents', 'timeline'] as BookingTab[]).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setActiveTab(t)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize cursor-pointer ${
-                    activeTab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800/50'
+                    activeTab === t
+                      ? 'bg-blue-600 text-white'
+                      : isDark
+                      ? 'text-slate-400 hover:bg-slate-800/50'
+                      : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   {t}
@@ -298,33 +402,92 @@ export default function BookingsView() {
 
             <div className="text-xs space-y-3">
               {activeTab === 'overview' && (
-                <div className="grid grid-cols-2 gap-3 p-3 rounded-xl border border-slate-800">
-                  <div><span className="text-slate-400">Booking Date:</span> <span className="font-mono">{formatDate(detail.booking_date)}</span></div>
-                  <div><span className="text-slate-400">Travel:</span> <span className="font-mono">{formatDate(detail.travel_start)} → {formatDate(detail.travel_end)}</span></div>
-                  <div><span className="text-slate-400">Advance Required:</span> <MoneyText value={detail.advance_required} /></div>
-                  <div><span className="text-slate-400">Advance Received:</span> <MoneyText value={detail.advance_received} /></div>
+                <div className={`grid grid-cols-2 gap-3 p-3 rounded-xl border ${borderCls}`}>
+                  <div><span className="text-slate-500 dark:text-slate-400">Booking Date:</span> <span className="font-mono">{formatDate(detail.booking_date)}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Travel:</span> <span className="font-mono">{formatDate(detail.travel_start)} → {formatDate(detail.travel_end)}</span></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Advance Required:</span> <MoneyText value={detail.advance_required} /></div>
+                  <div><span className="text-slate-500 dark:text-slate-400">Advance Received:</span> <MoneyText value={detail.advance_received} /></div>
                 </div>
               )}
 
               {activeTab === 'travellers' && (
-                <div className="space-y-2">
-                  {detail.travellers.length === 0 ? <p className="text-slate-400">No travellers snapshotted yet.</p> : detail.travellers.map((t) => (
-                    <div key={t.id} className="p-3 rounded-xl border border-slate-800 flex justify-between">
-                      <span>{t.full_name} ({t.nationality})</span>
-                      <span className="font-mono">{t.document_ref_masked || '—'}</span>
-                    </div>
-                  ))}
+                <div className="space-y-3">
+                  {!isCancelled && can('bookings', 'edit') && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        try {
+                          await addTravMut.mutateAsync({
+                            bookingId: detail.id,
+                            payload: {
+                              full_name: travName,
+                              nationality: travNat || 'Indian',
+                              document_ref_masked: travDoc || undefined,
+                            },
+                          });
+                          setTravName('');
+                          setTravDoc('');
+                          addToast('Traveller added to booking.', 'success');
+                        } catch (err: unknown) {
+                          addToast(err instanceof Error ? err.message : 'Failed to add traveller', 'error');
+                        }
+                      }}
+                      className={`grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 rounded-xl border ${borderCls}`}
+                    >
+                      <input
+                        required
+                        minLength={2}
+                        placeholder="Full Name *"
+                        value={travName}
+                        onChange={(e) => setTravName(e.target.value)}
+                        className={`px-3 py-1.5 rounded-lg border ${inputBg}`}
+                      />
+                      <input
+                        placeholder="Nationality"
+                        value={travNat}
+                        onChange={(e) => setTravNat(e.target.value)}
+                        className={`px-3 py-1.5 rounded-lg border ${inputBg}`}
+                      />
+                      <input
+                        placeholder="Passport / ID (Optional)"
+                        value={travDoc}
+                        onChange={(e) => setTravDoc(e.target.value)}
+                        className={`px-3 py-1.5 rounded-lg border ${inputBg}`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={addTravMut.isPending}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" /> Add Traveller
+                      </button>
+                    </form>
+                  )}
+                  {detail.travellers.length === 0 ? (
+                    <p className="text-slate-500 dark:text-slate-400">No travellers snapshotted yet.</p>
+                  ) : (
+                    detail.travellers.map((t) => (
+                      <div key={t.id} className={`p-3 rounded-xl border ${borderCls} flex justify-between`}>
+                        <span className="font-medium">{t.full_name} ({t.nationality})</span>
+                        <span className="font-mono">{t.document_ref_masked || '—'}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
 
               {activeTab === 'services' && (
                 <div className="space-y-2">
-                  {detail.services.map((s) => (
-                    <div key={s.id} className="p-3 rounded-xl border border-slate-800 flex justify-between">
-                      <span>{s.description} ({s.service_type})</span>
-                      <MoneyText value={s.selling_value} className="font-semibold" />
-                    </div>
-                  ))}
+                  {detail.services.length === 0 ? (
+                    <p className="text-slate-500 dark:text-slate-400">No services attached to this booking yet.</p>
+                  ) : (
+                    detail.services.map((s) => (
+                      <div key={s.id} className={`p-3 rounded-xl border ${borderCls} flex justify-between`}>
+                        <span>{s.description} ({s.service_type})</span>
+                        <MoneyText value={s.selling_value} className="font-semibold" />
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
 
@@ -334,48 +497,118 @@ export default function BookingsView() {
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        await schedMut.mutateAsync({ id: detail.id, items: [{ due_date: schedDate, amount: schedAmt }] });
-                        addToast('Payment schedule updated.', 'success');
+                        try {
+                          await schedMut.mutateAsync({ id: detail.id, items: [{ due_date: schedDate, amount: schedAmt }] });
+                          setSchedDate('');
+                          setSchedAmt('');
+                          addToast('Payment schedule updated.', 'success');
+                        } catch (err: unknown) {
+                          addToast(err instanceof Error ? err.message : 'Failed to schedule payment', 'error');
+                        }
                       }}
-                      className="flex gap-2"
+                      className="flex flex-wrap gap-2"
                     >
                       <input required type="date" value={schedDate} onChange={(e) => setSchedDate(e.target.value)} className={`px-3 py-1.5 rounded-lg border ${inputBg}`} />
                       <input required type="number" step="0.01" placeholder="Amount INR" value={schedAmt} onChange={(e) => setSchedAmt(e.target.value)} className={`px-3 py-1.5 rounded-lg border font-mono ${inputBg}`} />
-                      <button type="submit" className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">Schedule Payment</button>
+                      <button type="submit" disabled={schedMut.isPending} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer">Schedule Payment</button>
+                      <button type="button" onClick={() => navigate('/accounting')} className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}>
+                        <ExternalLink className="h-3.5 w-3.5" /> Record Receipt
+                      </button>
                     </form>
                   )}
-                  {detail.payment_schedules.map((ps) => (
-                    <div key={ps.id} className="p-3 rounded-xl border border-slate-800 flex justify-between">
-                      <span className="font-mono">{formatDate(ps.due_date)}</span>
-                      <MoneyText value={ps.amount} />
-                      <StatusBadge status={ps.status} />
-                    </div>
-                  ))}
+                  {detail.payment_schedules.length === 0 ? (
+                    <p className="text-slate-500 dark:text-slate-400">No payment schedule installments added yet.</p>
+                  ) : (
+                    detail.payment_schedules.map((ps) => (
+                      <div key={ps.id} className={`p-3 rounded-xl border ${borderCls} flex justify-between items-center`}>
+                        <span className="font-mono">{formatDate(ps.due_date)}</span>
+                        <MoneyText value={ps.amount} />
+                        <StatusBadge status={ps.status} />
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
 
               {activeTab === 'amendments' && (
                 <div className="space-y-2">
-                  {detail.amendments.map((a) => (
-                    <div key={a.id} className="p-3 rounded-xl border border-slate-800 space-y-1">
-                      <div className="flex justify-between">
-                        <span className="font-semibold">Amendment #{a.amendment_no}: {a.reason}</span>
-                        <StatusBadge status={a.approval_status} />
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-400">Delta: <MoneyText value={a.amount_delta} /></div>
-                      {a.approval_status === 'pending' && can('bookings', 'approve') && (
-                        <button type="button" onClick={() => approveAmendMut.mutate(a.id)} className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px]">Approve</button>
+                  {detail.amendments.length === 0 ? (
+                    <div className={`p-3 rounded-xl border ${borderCls} flex items-center justify-between`}>
+                      <span className="text-slate-500 dark:text-slate-400">No amendments requested for this booking.</span>
+                      {!isCancelled && (
+                        <button type="button" onClick={() => setAmendOpen(true)} className="px-3 py-1 rounded-lg bg-blue-600 text-white font-semibold cursor-pointer">
+                          Request Amendment
+                        </button>
                       )}
                     </div>
-                  ))}
+                  ) : (
+                    detail.amendments.map((a) => (
+                      <div key={a.id} className={`p-3 rounded-xl border ${borderCls} space-y-1.5`}>
+                        <div className="flex justify-between items-center">
+                          <span className="font-semibold">Amendment #{a.amendment_no}: {a.reason}</span>
+                          <StatusBadge status={a.approval_status} />
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">Delta: <MoneyText value={a.amount_delta} /></div>
+                        {a.approval_status === 'pending' && can('bookings', 'approve') && (
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={approveAmendMut.isPending}
+                              onClick={async () => {
+                                try {
+                                  await approveAmendMut.mutateAsync(a.id);
+                                  addToast('Amendment approved & booking updated.', 'success');
+                                } catch (err: unknown) {
+                                  addToast(err instanceof Error ? err.message : 'Approve failed', 'error');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={rejectAmendMut.isPending}
+                              onClick={async () => {
+                                try {
+                                  await rejectAmendMut.mutateAsync(a.id);
+                                  addToast('Amendment rejected.', 'info');
+                                } catch (err: unknown) {
+                                  addToast(err instanceof Error ? err.message : 'Reject failed', 'error');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded bg-rose-600/15 text-rose-700 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <XCircle className="h-3 w-3" /> Reject
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
 
               {activeTab === 'operations' && (
-                <div className="p-3 rounded-xl border border-slate-800">
-                  Operations status: <StatusBadge status={detail.operations_status} />
+                <div className={`p-3 rounded-xl border ${borderCls} space-y-2`}>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span>Operations status:</span>
+                      <StatusBadge status={detail.operations_status} />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/operations')}
+                      className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Open Operations & Reservations
+                    </button>
+                  </div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    Services: <strong>{detail.services.length}</strong> · Travellers: <strong>{detail.travellers.length}</strong>
+                  </div>
                   {detail.cancellation && (
-                    <div className="mt-2 text-rose-400">
+                    <div className="mt-2 text-rose-700 dark:text-rose-400">
                       Cancelled: {detail.cancellation.reason} · Charges: <MoneyText value={detail.cancellation.charges} /> · Refund Due: <MoneyText value={detail.cancellation.refund_due} />
                     </div>
                   )}
@@ -383,19 +616,52 @@ export default function BookingsView() {
               )}
 
               {activeTab === 'documents' && (
-                <div className="p-3 rounded-xl border border-slate-800 text-slate-400">
-                  Confirmation vouchers and itinerary summaries are generated via "Generate Documents".
+                <div className={`p-3 rounded-xl border ${borderCls} space-y-3`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-slate-600 dark:text-slate-400">
+                      Generate server-side confirmation documents or download a client Confirmation Voucher PDF.
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={downloadBookingVoucherPdf}
+                        className="no-print px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download Voucher PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className={`no-print px-3 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Print
+                      </button>
+                    </div>
+                  </div>
+                  {generatedDocs.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {generatedDocs.map((docName) => (
+                        <span key={docName} className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-semibold">
+                          ✓ {docName.replace(/_/g, ' ')}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
               {activeTab === 'timeline' && (
                 <div className="space-y-2">
-                  {detail.status_history.map((h) => (
-                    <div key={h.id} className="p-2.5 rounded-xl border border-slate-800/60 flex justify-between">
-                      <span>{h.status_type}: {h.from_status || 'init'} → {h.to_status} {h.remarks ? `(${h.remarks})` : ''}</span>
-                      <span className="font-mono text-[10px] text-slate-400">{formatDate(h.occurred_at, true)}</span>
-                    </div>
-                  ))}
+                  {detail.status_history.length === 0 ? (
+                    <p className="text-slate-500 dark:text-slate-400">No status history recorded yet.</p>
+                  ) : (
+                    detail.status_history.map((h) => (
+                      <div key={h.id} className={`p-2.5 rounded-xl border ${borderCls} flex justify-between`}>
+                        <span>{h.status_type}: {h.from_status || 'init'} → {h.to_status} {h.remarks ? `(${h.remarks})` : ''}</span>
+                        <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">{formatDate(h.occurred_at, true)}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
             </div>
@@ -411,12 +677,19 @@ export default function BookingsView() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await addAmendMut.mutateAsync({
-                  id: detail.id,
-                  payload: { reason: amendReason, amount_delta: amendDelta, new_values: { special_instructions: amendInstr } },
-                });
-                setAmendOpen(false);
-                addToast('Amendment submitted for approval.', 'info');
+                try {
+                  await addAmendMut.mutateAsync({
+                    id: detail.id,
+                    payload: { reason: amendReason, amount_delta: amendDelta, new_values: { special_instructions: amendInstr } },
+                  });
+                  setAmendOpen(false);
+                  setAmendReason('');
+                  setAmendDelta('0.00');
+                  setAmendInstr('');
+                  addToast('Amendment submitted for approval.', 'info');
+                } catch (err: unknown) {
+                  addToast(err instanceof Error ? err.message : 'Amendment failed', 'error');
+                }
               }}
               className="mt-4 space-y-3"
             >
@@ -440,16 +713,20 @@ export default function BookingsView() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await cancelMut.mutateAsync({ id: detail.id, reason: cancelReason, charges: cancelCharges });
-                setCancelOpen(false);
-                addToast('Booking cancelled (history preserved).', 'info');
+                try {
+                  await cancelMut.mutateAsync({ id: detail.id, reason: cancelReason, charges: cancelCharges });
+                  setCancelOpen(false);
+                  addToast('Booking cancelled (history preserved).', 'info');
+                } catch (err: unknown) {
+                  addToast(err instanceof Error ? err.message : 'Cancel failed', 'error');
+                }
               }}
               className="mt-4 space-y-3"
             >
               <FormField label="Cancellation Reason" required><textarea required value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} /></FormField>
               <FormField label="Cancellation Charges (INR)"><input type="number" step="0.01" min="0" value={cancelCharges} onChange={(e) => setCancelCharges(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} /></FormField>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                Refund Due Preview: <MoneyText value={previewRefund} className="font-bold text-emerald-400" />
+              <div className={`p-3 rounded-xl border text-xs ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                Refund Due Preview: <MoneyText value={previewRefund} className="font-bold text-emerald-500" />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setCancelOpen(false)} className="px-3 py-1.5 text-xs text-slate-400">Back</button>

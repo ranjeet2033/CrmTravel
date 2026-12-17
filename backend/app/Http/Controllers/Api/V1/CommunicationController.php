@@ -8,6 +8,8 @@ use App\Models\Consent;
 use App\Models\IntegrationEvent;
 use App\Models\Message;
 use App\Models\MessageTemplate;
+use App\Models\SystemSetting;
+use Illuminate\Support\Facades\Crypt;
 use App\Services\AuditService;
 use App\Services\CommunicationService;
 use Illuminate\Http\JsonResponse;
@@ -23,7 +25,8 @@ class CommunicationController extends Controller
 
     public function messages(Request $request): JsonResponse
     {
-        $query = Message::with('template:id,template_name,channel')->orderByDesc('created_at');
+        $query = $this->scopeCompany(Message::with('template:id,template_name,channel'), $request->user())
+            ->orderByDesc('created_at');
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
@@ -57,6 +60,7 @@ class CommunicationController extends Controller
             'recipient' => ['required', 'string', 'max:160'],
             'channel' => ['required', 'in:email,whatsapp,sms,push'],
             'template_id' => ['nullable', 'uuid', 'exists:message_templates,id'],
+            'subject' => ['nullable', 'string', 'max:200'],
             'body' => ['required_without:template_id', 'nullable', 'string', 'max:4000'],
             'variables' => ['sometimes', 'array'],
             'related_type' => ['nullable', 'string', 'max:60'],
@@ -70,29 +74,37 @@ class CommunicationController extends Controller
 
     public function retryMessage(Request $request, Message $message): JsonResponse
     {
+        $this->ensureSameTenant($message, $request->user());
         $retried = $this->commService->retryMessage($message, $request->user());
         return response()->json(['data' => $retried]);
     }
 
     // Templates (SCR-147)
-    public function templates(): JsonResponse
+    public function templates(Request $request): JsonResponse
     {
-        return response()->json(['data' => MessageTemplate::orderBy('template_name')->get()]);
+        return response()->json(['data' => $this->scopeCompany(MessageTemplate::query(), $request->user())->orderBy('template_name')->get()]);
     }
 
     public function storeTemplate(Request $request): JsonResponse
     {
+        $company = Company::active();
         $data = $request->validate([
             'channel' => ['required', 'in:email,whatsapp,sms,push'],
-            'template_name' => ['required', 'string', 'max:100', 'unique:message_templates,template_name'],
+            'template_name' => ['required', 'string', 'max:100'],
             'subject' => ['nullable', 'string', 'max:200'],
             'body' => ['required', 'string', 'max:4000'],
             'provider_template_id' => ['nullable', 'string', 'max:100'],
             'status' => ['sometimes', 'in:active,draft,archived'],
         ]);
 
+        if (MessageTemplate::where('company_id', $company->id)->where('template_name', $data['template_name'])->exists()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'template_name' => ['Template name already exists.'],
+            ]);
+        }
+
         $tpl = MessageTemplate::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $company->id,
             ...$data,
             'status' => $data['status'] ?? 'active',
         ]);
@@ -155,6 +167,12 @@ class CommunicationController extends Controller
         }
 
         $expectedSecret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $setting = SystemSetting::where('company_id', Company::active()->id)
+            ->where('key', 'integration_credentials')
+            ->first();
+        if (!empty($setting?->value['webhook']['secret_encrypted'])) {
+            $expectedSecret = Crypt::decryptString($setting->value['webhook']['secret_encrypted']);
+        }
         $provided = (string) $request->header('X-Webhook-Secret', '');
         if ($provided === '' || !hash_equals($expectedSecret, $provided)) {
             throw new HttpException(401, 'Unauthorized webhook signature.');

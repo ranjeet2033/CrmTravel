@@ -26,9 +26,9 @@ export default function B2cPortalLayout() {
     <div className={`min-h-screen flex ${isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
       <aside className={`w-60 shrink-0 border-r p-4 flex flex-col justify-between ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
         <div>
-          <div className="px-2 py-3 mb-4 border-b border-slate-800">
+          <div className={`px-2 py-3 mb-4 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
             <div className="font-bold text-base text-blue-500">JUST Tours · Guest</div>
-            <div className="text-xs text-slate-400 truncate">{user?.name}</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{user?.name}</div>
           </div>
           <nav className="space-y-1">
             {NAV.map((item) => {
@@ -39,7 +39,11 @@ export default function B2cPortalLayout() {
                   to={item.to}
                   className={({ isActive }) =>
                     `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition ${
-                      isActive ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                      isActive
+                        ? 'bg-blue-600 text-white'
+                        : isDark
+                        ? 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`
                   }
                 >

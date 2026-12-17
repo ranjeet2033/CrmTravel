@@ -19,7 +19,12 @@ use App\Http\Controllers\Api\V1\PushController;
 use App\Http\Controllers\Api\V1\SupportTicketController;
 use App\Http\Controllers\Api\V1\ReportsController;
 use App\Http\Controllers\Api\V1\SettlementController;
+use App\Http\Controllers\Api\V1\IntegrationSettingsController;
 use App\Http\Controllers\Api\V1\LeadController;
+use App\Http\Controllers\Api\V1\LeadWebhookController;
+use App\Http\Controllers\Api\V1\MarketingController;
+use App\Http\Controllers\Api\V1\SaasController;
+use App\Http\Controllers\Api\V1\WebsiteController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\NumberingController;
 use App\Http\Controllers\Api\V1\OperationsController;
@@ -49,6 +54,26 @@ Route::prefix('v1')->group(function () {
 
     // Public website enquiry form (Step 5)
     Route::post('public/enquiry', [PublicEnquiryController::class, 'store'])->middleware('throttle:10,1');
+
+    // Public Marketing Landing Pages
+    Route::get('public/landing-pages/{slug}', [MarketingController::class, 'publicLandingPage']);
+    Route::post('public/landing-pages/{slug}/enquire', [MarketingController::class, 'publicLandingPageEnquiry'])->middleware('throttle:15,1');
+
+    // Public Website Payload
+    Route::get('public/website', [WebsiteController::class, 'publicWebsitePayload']);
+
+    // Public SaaS Plans & Business Owner Registration + Gateway Webhooks
+    Route::get('saas/plans', [SaasController::class, 'publicPlans']);
+    Route::post('saas/register', [SaasController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('webhooks/saas/razorpay', [SaasController::class, 'razorpayWebhook']);
+    Route::post('webhooks/saas/cashfree', [SaasController::class, 'cashfreeWebhook']);
+
+    // Online Lead Capture Webhooks (Google Ads, Meta FB/IG, Justdial, Travel Portals, Generic)
+    Route::get('webhooks/leads/meta', [LeadWebhookController::class, 'verifyMeta']);
+    Route::post('webhooks/leads/meta', [LeadWebhookController::class, 'handleMeta']);
+    Route::post('webhooks/leads/google', [LeadWebhookController::class, 'handleGoogleAds']);
+    Route::match(['get', 'post'], 'webhooks/leads/justdial', [LeadWebhookController::class, 'handleJustdial']);
+    Route::post('webhooks/leads/inbound/{platform?}', [LeadWebhookController::class, 'handleGeneric']);
 
     // Authenticated provider webhooks (Step 14 & Step 17)
     Route::post('webhooks/payment/{provider}', [B2cPortalController::class, 'paymentWebhook']);
@@ -108,6 +133,7 @@ Route::prefix('v1')->group(function () {
 
         // Step 2: Notifications, Global Search, Dashboard Summary
         Route::get('notifications', [NotificationController::class, 'index']);
+        Route::post('notifications/mark-all-read', [NotificationController::class, 'markAllRead']);
         Route::patch('notifications/{notification}/read', [NotificationController::class, 'markRead']);
         Route::get('search', [SearchController::class, 'index']);
         Route::get('dashboard/summary', [DashboardController::class, 'summary'])->middleware('permission:dashboard,view');
@@ -181,33 +207,136 @@ Route::prefix('v1')->group(function () {
         // Step 5: Leads & Follow-ups (SCR-010..016)
         Route::get('leads/export', [LeadController::class, 'export'])->middleware('permission:leads,export');
         Route::get('leads/duplicates', [LeadController::class, 'duplicates'])->middleware('permission:leads,view');
+        Route::post('leads/bulk-assign', [LeadController::class, 'bulkAssign'])->middleware('permission:leads,assign');
+        Route::post('leads/bulk-delete', [LeadController::class, 'bulkDelete'])->middleware('permission:leads,edit');
         Route::get('leads', [LeadController::class, 'index'])->middleware('permission:leads,view');
         Route::post('leads', [LeadController::class, 'store'])->middleware(['permission:leads,create', 'idempotent']);
         Route::get('leads/{lead}', [LeadController::class, 'show'])->middleware('permission:leads,view');
         Route::patch('leads/{lead}', [LeadController::class, 'update'])->middleware('permission:leads,edit');
         Route::post('leads/{lead}/assign', [LeadController::class, 'assign'])->middleware('permission:leads,assign');
+        Route::post('leads/{lead}/notes', [LeadController::class, 'addNote'])->middleware('permission:leads,edit');
+        Route::post('leads/{lead}/status', [LeadController::class, 'updateStatus'])->middleware('permission:leads,edit');
+        Route::post('leads/{lead}/send-supplier-enquiry', [LeadController::class, 'sendSupplierEnquiry'])->middleware('permission:leads,edit');
         Route::post('leads/{lead}/followups', [LeadController::class, 'addFollowup'])->middleware('permission:leads,edit');
         Route::patch('followups/{followup}/complete', [LeadController::class, 'completeFollowup'])->middleware('permission:leads,edit');
         Route::post('leads/{lead}/convert', [LeadController::class, 'convert'])->middleware('permission:leads,edit');
         Route::post('leads/{lead}/mark-lost', [LeadController::class, 'markLost'])->middleware('permission:leads,edit');
+
+        // Online Lead Integrations (Google Ads, Meta FB/IG, Justdial, Travel Portals)
+        Route::get('lead-integrations/settings', [LeadWebhookController::class, 'getSettings'])->middleware('permission:company,view');
+        Route::put('lead-integrations/settings', [LeadWebhookController::class, 'updateSettings'])->middleware('permission:company,edit');
+        Route::get('lead-integrations/logs', [LeadWebhookController::class, 'logs'])->middleware('permission:company,view');
+        Route::post('lead-integrations/test', [LeadWebhookController::class, 'testCapture'])->middleware('permission:company,edit');
+
+        // Marketing Module (Dashboard, Campaigns, Client Groups, Templates, Landing Pages)
+        Route::get('marketing/dashboard', [MarketingController::class, 'dashboard'])->middleware('permission:leads,view');
+
+        Route::get('marketing/client-groups', [MarketingController::class, 'clientGroups'])->middleware('permission:leads,view');
+        Route::post('marketing/client-groups', [MarketingController::class, 'storeClientGroup'])->middleware('permission:leads,edit');
+        Route::patch('marketing/client-groups/{group}', [MarketingController::class, 'updateClientGroup'])->middleware('permission:leads,edit');
+        Route::delete('marketing/client-groups/{group}', [MarketingController::class, 'destroyClientGroup'])->middleware('permission:leads,edit');
+        Route::get('marketing/client-groups/{group}/contacts', [MarketingController::class, 'groupContacts'])->middleware('permission:leads,view');
+        Route::post('marketing/client-groups/{group}/contacts', [MarketingController::class, 'addGroupContact'])->middleware('permission:leads,edit');
+        Route::post('marketing/client-groups/{group}/sync-customers', [MarketingController::class, 'syncCustomersToGroup'])->middleware('permission:leads,edit');
+        Route::delete('marketing/client-groups/{group}/contacts/{contact}', [MarketingController::class, 'removeGroupContact'])->middleware('permission:leads,edit');
+
+        Route::get('marketing/templates', [MarketingController::class, 'templates'])->middleware('permission:leads,view');
+        Route::post('marketing/templates', [MarketingController::class, 'storeTemplate'])->middleware('permission:leads,edit');
+        Route::patch('marketing/templates/{template}', [MarketingController::class, 'updateTemplate'])->middleware('permission:leads,edit');
+        Route::delete('marketing/templates/{template}', [MarketingController::class, 'destroyTemplate'])->middleware('permission:leads,edit');
+
+        Route::get('marketing/campaigns', [MarketingController::class, 'campaigns'])->middleware('permission:leads,view');
+        Route::post('marketing/campaigns', [MarketingController::class, 'storeCampaign'])->middleware('permission:leads,edit');
+        Route::get('marketing/campaigns/{campaign}', [MarketingController::class, 'showCampaign'])->middleware('permission:leads,view');
+        Route::post('marketing/campaigns/{campaign}/test', [MarketingController::class, 'testCampaign'])->middleware('permission:leads,edit');
+        Route::post('marketing/campaigns/{campaign}/launch', [MarketingController::class, 'launchCampaign'])->middleware('permission:leads,edit');
+        Route::delete('marketing/campaigns/{campaign}', [MarketingController::class, 'destroyCampaign'])->middleware('permission:leads,edit');
+
+        Route::get('marketing/landing-pages', [MarketingController::class, 'landingPages'])->middleware('permission:leads,view');
+        Route::post('marketing/landing-pages', [MarketingController::class, 'storeLandingPage'])->middleware('permission:leads,edit');
+        Route::patch('marketing/landing-pages/{landingPage}', [MarketingController::class, 'updateLandingPage'])->middleware('permission:leads,edit');
+        Route::delete('marketing/landing-pages/{landingPage}', [MarketingController::class, 'destroyLandingPage'])->middleware('permission:leads,edit');
+
+        // Website Module (Settings, CMS Pages, Banners, Destinations, Blogs, Gallery, Testimonials, Package Themes)
+        Route::get('website/settings', [WebsiteController::class, 'getSettings'])->middleware('permission:company,view');
+        Route::put('website/settings', [WebsiteController::class, 'updateSettings'])->middleware('permission:company,edit');
+
+        Route::get('website/cms-pages', [WebsiteController::class, 'cmsPages'])->middleware('permission:company,view');
+        Route::post('website/cms-pages', [WebsiteController::class, 'storeCmsPage'])->middleware('permission:company,edit');
+        Route::patch('website/cms-pages/{page}', [WebsiteController::class, 'updateCmsPage'])->middleware('permission:company,edit');
+        Route::delete('website/cms-pages/{page}', [WebsiteController::class, 'destroyCmsPage'])->middleware('permission:company,edit');
+
+        Route::get('website/banners', [WebsiteController::class, 'banners'])->middleware('permission:company,view');
+        Route::post('website/banners', [WebsiteController::class, 'storeBanner'])->middleware('permission:company,edit');
+        Route::patch('website/banners/{banner}', [WebsiteController::class, 'updateBanner'])->middleware('permission:company,edit');
+        Route::delete('website/banners/{banner}', [WebsiteController::class, 'destroyBanner'])->middleware('permission:company,edit');
+
+        Route::get('website/destinations', [WebsiteController::class, 'destinations'])->middleware('permission:company,view');
+        Route::post('website/destinations', [WebsiteController::class, 'storeDestination'])->middleware('permission:company,edit');
+        Route::patch('website/destinations/{destination}', [WebsiteController::class, 'updateDestination'])->middleware('permission:company,edit');
+        Route::delete('website/destinations/{destination}', [WebsiteController::class, 'destroyDestination'])->middleware('permission:company,edit');
+
+        Route::get('website/blogs', [WebsiteController::class, 'blogs'])->middleware('permission:company,view');
+        Route::post('website/blogs', [WebsiteController::class, 'storeBlog'])->middleware('permission:company,edit');
+        Route::patch('website/blogs/{blog}', [WebsiteController::class, 'updateBlog'])->middleware('permission:company,edit');
+        Route::delete('website/blogs/{blog}', [WebsiteController::class, 'destroyBlog'])->middleware('permission:company,edit');
+
+        Route::get('website/gallery', [WebsiteController::class, 'gallery'])->middleware('permission:company,view');
+        Route::post('website/gallery', [WebsiteController::class, 'storeGalleryPhoto'])->middleware('permission:company,edit');
+        Route::delete('website/gallery/{photo}', [WebsiteController::class, 'destroyGalleryPhoto'])->middleware('permission:company,edit');
+
+        Route::get('website/testimonials', [WebsiteController::class, 'testimonials'])->middleware('permission:company,view');
+        Route::post('website/testimonials', [WebsiteController::class, 'storeTestimonial'])->middleware('permission:company,edit');
+        Route::delete('website/testimonials/{testimonial}', [WebsiteController::class, 'destroyTestimonial'])->middleware('permission:company,edit');
+
+        Route::get('website/themes', [WebsiteController::class, 'themes'])->middleware('permission:company,view');
+        Route::post('website/themes', [WebsiteController::class, 'storeTheme'])->middleware('permission:company,edit');
+        Route::delete('website/themes/{theme}', [WebsiteController::class, 'destroyTheme'])->middleware('permission:company,edit');
+
+        // SaaS Tenant Billing (Razorpay & Cashfree)
+        Route::get('billing/overview', [SaasController::class, 'billingOverview']);
+        Route::post('billing/checkout', [SaasController::class, 'createCheckout']);
+        Route::post('billing/verify-razorpay', [SaasController::class, 'verifyRazorpay']);
+        Route::post('billing/verify-cashfree', [SaasController::class, 'verifyCashfree']);
+
+        // Platform Super Admin SaaS Console (checked via is_platform_admin)
+        Route::get('saas-admin/plans', [SaasController::class, 'adminPlans']);
+        Route::post('saas-admin/plans', [SaasController::class, 'storePlan']);
+        Route::patch('saas-admin/plans/{plan}', [SaasController::class, 'updatePlan']);
+        Route::delete('saas-admin/plans/{plan}', [SaasController::class, 'destroyPlan']);
+        Route::get('saas-admin/tenants', [SaasController::class, 'adminTenants']);
+        Route::patch('saas-admin/tenants/{company}', [SaasController::class, 'updateTenant']);
+        Route::get('saas-admin/gateways', [SaasController::class, 'getGateways']);
+        Route::put('saas-admin/gateways', [SaasController::class, 'updateGateways']);
+        Route::get('saas-admin/payments', [SaasController::class, 'adminPayments']);
 
         // Step 6: Packages & Itinerary Builder (SCR-040..042)
         Route::get('packages', [PackageController::class, 'index'])->middleware('permission:packages,view');
         Route::post('packages', [PackageController::class, 'store'])->middleware(['permission:packages,create', 'idempotent']);
         Route::get('packages/{package}', [PackageController::class, 'show'])->middleware('permission:packages,view');
         Route::patch('packages/{package}', [PackageController::class, 'update'])->middleware('permission:packages,edit');
+        Route::delete('packages/{package}', [PackageController::class, 'destroy'])->middleware('permission:packages,edit');
         Route::post('packages/{package}/days', [PackageController::class, 'addDay'])->middleware('permission:packages,edit');
         Route::patch('package-days/{day}', [PackageController::class, 'updateDay'])->middleware('permission:packages,edit');
+        Route::delete('package-days/{day}', [PackageController::class, 'destroyDay'])->middleware('permission:packages,edit');
         Route::post('packages/{package}/days/reorder', [PackageController::class, 'reorderDays'])->middleware('permission:packages,edit');
         Route::post('packages/{package}/costs', [PackageController::class, 'addCost'])->middleware('permission:packages,reveal');
+        Route::patch('package-costs/{service}', [PackageController::class, 'updateCost'])->middleware('permission:packages,reveal');
+        Route::delete('package-costs/{service}', [PackageController::class, 'destroyCost'])->middleware('permission:packages,reveal');
         Route::post('packages/{package}/calculate', [PackageController::class, 'calculate'])->middleware('permission:packages,view');
         Route::get('packages/{package}/preview', [PackageController::class, 'preview'])->middleware('permission:packages,view');
         Route::post('packages/{package}/clone', [PackageController::class, 'clone'])->middleware('permission:packages,create');
 
         // Step 7: Quotations (SCR-043..047)
+        Route::get('itinerary-library', [QuotationController::class, 'library'])->middleware('permission:quotations,view');
         Route::get('quotations', [QuotationController::class, 'index'])->middleware('permission:quotations,view');
         Route::post('quotations', [QuotationController::class, 'store'])->middleware(['permission:quotations,create', 'idempotent']);
         Route::get('quotations/{quotation}', [QuotationController::class, 'show'])->middleware('permission:quotations,view');
+        Route::patch('quotations/{quotation}/builder', [QuotationController::class, 'updateBuilder'])->middleware('permission:quotations,edit');
+        Route::patch('quotations/{quotation}/pricing', [QuotationController::class, 'updatePricing'])->middleware('permission:quotations,edit');
+        Route::post('quotations/{quotation}/items', [QuotationController::class, 'storeItem'])->middleware('permission:quotations,edit');
+        Route::patch('quotation-items/{item}', [QuotationController::class, 'updateItem'])->middleware('permission:quotations,edit');
+        Route::delete('quotation-items/{item}', [QuotationController::class, 'destroyItem'])->middleware('permission:quotations,edit');
         Route::post('quotations/{quotation}/calculate', [QuotationController::class, 'calculate'])->middleware('permission:quotations,edit');
         Route::post('quotations/{quotation}/submit-approval', [QuotationController::class, 'submitApproval'])->middleware('permission:quotations,edit');
         Route::post('quotations/{quotation}/approve', [QuotationController::class, 'approve'])->middleware('permission:quotations,approve');
@@ -234,6 +363,7 @@ Route::prefix('v1')->group(function () {
         Route::post('bookings/{booking}/send-confirmation', [BookingController::class, 'sendConfirmation'])->middleware('permission:bookings,edit');
         Route::post('bookings/{booking}/generate-documents', [BookingController::class, 'generateDocuments'])->middleware('permission:bookings,view');
         Route::post('bookings/{booking}/generate-invoice', [BookingController::class, 'generateInvoice'])->middleware('permission:bookings,edit');
+        Route::post('bookings/{booking}/travellers', [BookingController::class, 'addTraveller'])->middleware('permission:bookings,edit');
 
         // Step 9: Reservations & Operations (SCR-060..068)
         Route::get('reservations', [OperationsController::class, 'indexReservations'])->middleware('permission:bookings,view');
@@ -344,18 +474,21 @@ Route::prefix('v1')->group(function () {
 
         Route::get('message-templates', [CommunicationController::class, 'templates'])->middleware('permission:leads,view');
         Route::post('message-templates', [CommunicationController::class, 'storeTemplate'])->middleware('permission:company,edit');
-        Route::patch('message-templates/{template}', [CommunicationController::class, 'updateTemplate'])->middleware('permission:company,edit');
+        Route::match(['put', 'patch'], 'message-templates/{template}', [CommunicationController::class, 'updateTemplate'])->middleware('permission:company,edit');
 
         Route::get('consents', [CommunicationController::class, 'consents'])->middleware('permission:customers,view');
         Route::post('consents', [CommunicationController::class, 'storeConsent'])->middleware('permission:customers,edit');
 
         Route::get('integrations/health', [CommunicationController::class, 'integrationHealth'])->middleware('permission:system_health,view');
+        Route::get('integrations/settings', [IntegrationSettingsController::class, 'show'])->middleware('permission:company,view');
+        Route::put('integrations/settings', [IntegrationSettingsController::class, 'update'])->middleware('permission:company,edit');
+        Route::post('integrations/settings/test-email', [IntegrationSettingsController::class, 'testEmail'])->middleware('permission:company,edit');
 
         // Step 15: HR (SCR-110..115)
         Route::get('employees', [HrController::class, 'employees'])->middleware('permission:users,view');
         Route::post('employees', [HrController::class, 'storeEmployee'])->middleware('permission:users,create');
         Route::get('employees/{employee}', [HrController::class, 'showEmployee'])->middleware('permission:users,view');
-        Route::patch('employees/{employee}', [HrController::class, 'updateEmployee'])->middleware('permission:users,edit');
+        Route::match(['put', 'patch'], 'employees/{employee}', [HrController::class, 'updateEmployee'])->middleware('permission:users,edit');
         Route::post('employees/{employee}/assign-role', [HrController::class, 'assignRole'])->middleware('permission:users,edit');
         Route::post('employees/{employee}/deactivate', [HrController::class, 'deactivate'])->middleware('permission:users,edit');
 

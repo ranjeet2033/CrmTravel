@@ -12,8 +12,10 @@ import EmptyState from './components/common/EmptyState';
 
 const DashboardView = lazy(() => import('./components/foundation/DashboardView'));
 const LeadsView = lazy(() => import('./components/leads/LeadsView'));
+const LeadWorkspaceView = lazy(() => import('./components/leads/LeadWorkspaceView'));
 const PackagesView = lazy(() => import('./components/packages/PackagesView'));
 const QuotationsView = lazy(() => import('./components/quotations/QuotationsView'));
+const QuotationBuilderView = lazy(() => import('./components/quotations/QuotationBuilderView'));
 const BookingsView = lazy(() => import('./components/bookings/BookingsView'));
 const OperationsView = lazy(() => import('./components/operations/OperationsView'));
 const AccountingView = lazy(() => import('./components/accounting/AccountingView'));
@@ -58,6 +60,14 @@ const NumberingView = lazy(() => import('./components/foundation/NumberingView')
 const ApprovalLimitsView = lazy(() => import('./components/foundation/ApprovalLimitsView'));
 const AuditLogsView = lazy(() => import('./components/foundation/AuditLogsView'));
 const SystemHealthView = lazy(() => import('./components/foundation/SystemHealthView'));
+const IntegrationSettingsView = lazy(() => import('./components/foundation/IntegrationSettingsView'));
+const LeadIntegrationsView = lazy(() => import('./components/foundation/LeadIntegrationsView'));
+const WebsiteManagementView = lazy(() => import('./components/foundation/WebsiteManagementView'));
+const MarketingView = lazy(() => import('./components/marketing/MarketingView'));
+const PublicLandingPageView = lazy(() => import('./components/marketing/PublicLandingPageView'));
+const SaasAdminView = lazy(() => import('./components/saas/SaasAdminView'));
+const BillingView = lazy(() => import('./components/saas/BillingView'));
+const SaasSignupView = lazy(() => import('./components/saas/SaasSignupView'));
 const SettingsHubView = lazy(() => import('./components/foundation/SettingsHubView'));
 
 function ModuleStageStub({ title, step }: { title: string; step: string }) {
@@ -96,20 +106,26 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 max-w-md w-full px-4 pointer-events-none">
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`pointer-events-auto p-3.5 rounded-xl shadow-2xl border flex items-center justify-between gap-3 text-xs ${
+            className={`pointer-events-auto p-3.5 rounded-xl shadow-2xl border flex items-center justify-between gap-3 text-xs font-medium ${
               toast.type === 'success'
-                ? 'bg-emerald-950/95 border-emerald-800 text-emerald-300'
+                ? theme === 'dark'
+                  ? 'bg-emerald-950/95 border-emerald-800 text-emerald-200'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-900'
                 : toast.type === 'error'
-                ? 'bg-rose-950/95 border-rose-800 text-rose-300'
-                : 'bg-slate-900/95 border-slate-800 text-slate-300'
+                ? theme === 'dark'
+                  ? 'bg-rose-950/95 border-rose-800 text-rose-200'
+                  : 'bg-rose-50 border-rose-300 text-rose-900'
+                : theme === 'dark'
+                ? 'bg-slate-900/95 border-slate-700 text-slate-100'
+                : 'bg-white border-slate-300 text-slate-900'
             }`}
           >
             <span>{toast.message}</span>
-            <button onClick={() => removeToast(toast.id)} className="text-xs font-bold hover:text-white">✕</button>
+            <button onClick={() => removeToast(toast.id)} className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer">✕</button>
           </div>
         ))}
       </div>
@@ -119,6 +135,8 @@ export default function App() {
           <Suspense fallback={<PageLoader />}>
             <Routes>
               <Route path="/login" element={<LoginScreen />} />
+              <Route path="/signup" element={<SaasSignupView />} />
+              <Route path="/lp/:slug" element={<PublicLandingPageView />} />
               <Route path="/agent/login" element={<B2bLoginPage />} />
               <Route path="/agent/*" element={<Navigate to="/agent/login" replace />} />
               <Route path="/customer/login" element={<B2cAuthPage />} />
@@ -130,6 +148,7 @@ export default function App() {
           <Suspense fallback={<PageLoader />}>
             <Routes>
               <Route path="/agent/login" element={can('b2b_portal', 'view') ? <Navigate to="/agent/dashboard" replace /> : <B2bLoginPage />} />
+              <Route path="/lp/:slug" element={<PublicLandingPageView />} />
               <Route path="/customer/login" element={can('b2c_portal', 'view') ? <Navigate to="/customer/dashboard" replace /> : <B2cAuthPage />} />
               <Route path="/agent" element={<RequirePermission module="b2b_portal" action="view"><B2bPortalLayout /></RequirePermission>}>
                 <Route path="dashboard" element={<B2bDashboardPage />} />
@@ -168,8 +187,10 @@ export default function App() {
                 />
                 {/* TODO(step 3-13): module route placeholders */}
                 <Route path="/leads" element={<RequirePermission module="leads" action="view"><LeadsView /></RequirePermission>} />
+                <Route path="/leads/:id" element={<RequirePermission module="leads" action="view"><LeadWorkspaceView /></RequirePermission>} />
                 <Route path="/packages" element={<RequirePermission module="packages" action="view"><PackagesView /></RequirePermission>} />
                 <Route path="/quotations" element={<RequirePermission module="quotations" action="view"><QuotationsView /></RequirePermission>} />
+                <Route path="/quotations/:id" element={<RequirePermission module="quotations" action="view"><QuotationBuilderView /></RequirePermission>} />
                 <Route path="/bookings" element={<RequirePermission module="bookings" action="view"><BookingsView /></RequirePermission>} />
                 <Route path="/operations" element={<RequirePermission module="bookings" action="view"><OperationsView /></RequirePermission>} />
                 <Route path="/agents" element={<RequirePermission module="agents" action="view"><AgentsView /></RequirePermission>} />
@@ -180,6 +201,7 @@ export default function App() {
             <Route path="/gst" element={<RequirePermission module="invoices" action="view"><GstInvoicingView /></RequirePermission>} />
             <Route path="/settlement" element={<RequirePermission module="invoices" action="view"><SettlementView /></RequirePermission>} />
                 <Route path="/communication" element={<RequirePermission module="leads" action="view"><CommunicationsView /></RequirePermission>} />
+                <Route path="/marketing" element={<RequirePermission module="leads" action="view"><MarketingView /></RequirePermission>} />
                 <Route path="/hr" element={<RequirePermission module="users" action="view"><HrView /></RequirePermission>} />
                 <Route path="/support-tickets" element={<RequirePermission module="leads" action="view"><SupportTicketsView /></RequirePermission>} />
                 <Route path="/reports" element={<RequirePermission module="reports" action="view"><ReportsView /></RequirePermission>} />
@@ -193,6 +215,11 @@ export default function App() {
                 <Route path="/approval-limits" element={<RequirePermission module="approval_limits" action="view"><ApprovalLimitsView /></RequirePermission>} />
                 <Route path="/audit-logs" element={<RequirePermission module="audit_logs" action="view"><AuditLogsView /></RequirePermission>} />
                 <Route path="/system-health" element={<RequirePermission module="system_health" action="view"><SystemHealthView /></RequirePermission>} />
+                <Route path="/integrations" element={<RequirePermission module="company" action="view"><IntegrationSettingsView /></RequirePermission>} />
+                <Route path="/lead-integrations" element={<RequirePermission module="company" action="view"><LeadIntegrationsView /></RequirePermission>} />
+                <Route path="/website" element={<RequirePermission module="company" action="view"><WebsiteManagementView /></RequirePermission>} />
+                <Route path="/billing" element={<RequirePermission module="company" action="view"><BillingView /></RequirePermission>} />
+                <Route path="/saas-admin" element={<RequirePermission module="company" action="edit" platformAdminOnly><SaasAdminView /></RequirePermission>} />
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Route>
             </Routes>

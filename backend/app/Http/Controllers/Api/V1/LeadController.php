@@ -9,10 +9,14 @@ use App\Models\Followup;
 use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\LeadAssignment;
+use App\Models\LeadNote;
+use App\Models\Message;
 use App\Models\NotificationRecord;
 use App\Models\User;
+use App\Models\Vendor;
 use App\Services\AuditService;
 use App\Services\AuthService;
+use App\Services\CommunicationService;
 use App\Services\NumberingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,29 +30,39 @@ class LeadController extends Controller
     public function __construct(
         private readonly AuditService $auditService,
         private readonly AuthService $authService,
-        private readonly NumberingService $numberingService
+        private readonly NumberingService $numberingService,
+        private readonly CommunicationService $commService
     ) {}
 
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = $this->scopedQuery($user)->with(['owner:id,name,email', 'source:id,name', 'agent:id,trading_name', 'customer:id,name']);
+        $query = $this->scopedQuery($user)->with([
+            'owner:id,name,email',
+            'source:id,name',
+            'agent:id,agent_code,trading_name,legal_name,gstin',
+            'customer:id,name',
+            'destinations:id,name',
+            'quotations:id,lead_id,quotation_no,revision_no,status,grand_total,valid_until,package_id',
+            'quotations.package:id,name',
+            'notes' => fn ($q) => $q->latest()->limit(1),
+            'followups' => fn ($q) => $q->whereNull('completed_at')->orderBy('due_at'),
+        ]);
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where(function ($q) use ($search) {
                 $q->where('lead_no', 'like', "%{$search}%")
                     ->orWhere('contact_name', 'like', "%{$search}%")
                     ->orWhere('mobile', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('destination_name', 'like', "%{$search}%")
+                    ->orWhereHas('agent', fn ($aq) => $aq->where('trading_name', 'like', "%{$search}%")->orWhere('legal_name', 'like', "%{$search}%"));
             });
         }
 
         if ($type = $request->string('lead_type')->trim()->toString()) {
             $query->where('lead_type', $type);
-        }
-        if ($status = $request->string('status')->trim()->toString()) {
-            $query->where('status', $status);
         }
         if ($ownerId = $request->string('owner_user_id')->trim()->toString()) {
             $query->where('owner_user_id', $ownerId);
@@ -61,6 +75,20 @@ class LeadController extends Controller
         }
         if ($to = $request->string('to')->trim()->toString()) {
             $query->whereDate('created_at', '<=', $to);
+        }
+
+        // Compute status counts before applying status filter so summary bar stays populated
+        $countsQuery = clone $query;
+        $statusCounts = $countsQuery
+            ->selectRaw('status, COUNT(*) as cnt')
+            ->groupBy('status')
+            ->pluck('cnt', 'status')
+            ->map(fn ($v) => (int) $v)
+            ->toArray();
+        $totalAll = array_sum($statusCounts);
+
+        if ($status = $request->string('status')->trim()->toString()) {
+            $query->where('status', $status);
         }
 
         $sortBy = in_array($request->input('sort_by'), ['lead_no', 'contact_name', 'status', 'priority', 'travel_start', 'created_at'], true)
@@ -77,6 +105,8 @@ class LeadController extends Controller
                 'last_page' => $paginated->lastPage(),
                 'per_page' => $paginated->perPage(),
                 'total' => $paginated->total(),
+                'total_all' => $totalAll,
+                'status_counts' => $statusCounts,
             ],
         ]);
     }
@@ -90,9 +120,12 @@ class LeadController extends Controller
             'customer_id' => ['nullable', 'uuid', 'exists:customers,id'],
             'source_id' => ['nullable', 'uuid', 'exists:lead_sources,id'],
             'campaign' => ['nullable', 'string', 'max:120'],
+            'salutation' => ['nullable', 'string', 'max:20'],
             'contact_name' => ['required', 'string', 'max:180'],
             'mobile' => ['required', 'string', 'regex:/^(\+91)?[6-9]\d{9}$/', 'max:20'],
             'email' => ['nullable', 'email', 'max:191'],
+            'destination_name' => ['nullable', 'string', 'max:180'],
+            'travel_month' => ['nullable', 'string', 'max:20'],
             'travel_start' => ['nullable', 'date'],
             'travel_end' => ['nullable', 'date', 'after_or_equal:travel_start'],
             'adults' => ['required', 'integer', 'min:1', 'max:100'],
@@ -101,6 +134,7 @@ class LeadController extends Controller
             'rooms' => ['nullable', 'integer', 'min:1', 'max:100'],
             'hotel_category' => ['nullable', 'string', 'max:60'],
             'transport' => ['nullable', 'string', 'max:80'],
+            'service_type' => ['nullable', 'string', 'max:60'],
             'budget' => ['nullable', 'numeric', 'min:0', 'max:999999999.99'],
             'special_requirements' => ['nullable', 'string', 'max:2000'],
             'priority' => ['sometimes', 'in:low,medium,high,urgent'],
@@ -128,9 +162,12 @@ class LeadController extends Controller
                 'customer_id' => $data['customer_id'] ?? null,
                 'source_id' => $data['source_id'] ?? null,
                 'campaign' => $data['campaign'] ?? null,
+                'salutation' => $data['salutation'] ?? null,
                 'contact_name' => $data['contact_name'],
                 'mobile' => $mobile,
                 'email' => $email,
+                'destination_name' => $data['destination_name'] ?? null,
+                'travel_month' => $data['travel_month'] ?? null,
                 'travel_start' => $data['travel_start'] ?? null,
                 'travel_end' => $data['travel_end'] ?? null,
                 'adults' => $data['adults'],
@@ -139,6 +176,7 @@ class LeadController extends Controller
                 'rooms' => $data['rooms'] ?? null,
                 'hotel_category' => $data['hotel_category'] ?? null,
                 'transport' => $data['transport'] ?? null,
+                'service_type' => $data['service_type'] ?? null,
                 'budget' => $data['budget'] ?? null,
                 'special_requirements' => $data['special_requirements'] ?? null,
                 'priority' => $data['priority'] ?? 'medium',
@@ -188,15 +226,38 @@ class LeadController extends Controller
         $lead->load([
             'owner:id,name,email',
             'source:id,name',
-            'agent:id,agent_code,trading_name',
-            'customer:id,customer_code,name',
+            'agent:id,agent_code,legal_name,trading_name,contact_name,mobile,email,gstin,credit_limit,credit_days,status',
+            'customer:id,customer_code,name,mobile,email',
             'destinations',
             'assignments.assignee:id,name',
             'followups.owner:id,name',
             'activities.actor:id,name',
+            'notes.author:id,name',
+            'quotations.package:id,package_code,name,duration_nights,duration_days',
+            'quotations.items',
+            'bookings.services',
+            'bookings.travellers',
+            'bookings.vouchers',
+            'bookings.invoices',
+            'bookings.receipts',
+            'bookings.reservations.supplier:id,name',
+            'bookings.reservations.hotel:id,name',
+            'bookings.expenses',
         ]);
 
-        return response()->json(['data' => $lead]);
+        $messages = Message::with('template:id,template_name,channel')
+            ->where('related_type', 'lead')
+            ->where('related_id', $lead->id)
+            ->orderByDesc('created_at')
+            ->limit(100)
+            ->get();
+
+        return response()->json([
+            'data' => $lead,
+            'meta' => [
+                'messages' => $messages,
+            ],
+        ]);
     }
 
     public function update(Request $request, Lead $lead): JsonResponse
@@ -205,9 +266,15 @@ class LeadController extends Controller
 
         $data = $request->validate([
             'version' => ['required', 'integer', 'min:1'],
+            'lead_type' => ['sometimes', 'in:B2B,B2C'],
+            'agent_id' => ['nullable', 'uuid', 'exists:agents,id'],
+            'source_id' => ['nullable', 'uuid', 'exists:lead_sources,id'],
+            'salutation' => ['nullable', 'string', 'max:20'],
             'contact_name' => ['sometimes', 'string', 'max:180'],
             'mobile' => ['sometimes', 'string', 'regex:/^(\+91)?[6-9]\d{9}$/', 'max:20'],
             'email' => ['nullable', 'email', 'max:191'],
+            'destination_name' => ['nullable', 'string', 'max:180'],
+            'travel_month' => ['nullable', 'string', 'max:20'],
             'travel_start' => ['nullable', 'date'],
             'travel_end' => ['nullable', 'date', 'after_or_equal:travel_start'],
             'adults' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -216,10 +283,14 @@ class LeadController extends Controller
             'rooms' => ['nullable', 'integer', 'min:1', 'max:100'],
             'hotel_category' => ['nullable', 'string', 'max:60'],
             'transport' => ['nullable', 'string', 'max:80'],
+            'service_type' => ['nullable', 'string', 'max:60'],
             'budget' => ['nullable', 'numeric', 'min:0', 'max:999999999.99'],
             'special_requirements' => ['nullable', 'string', 'max:2000'],
             'priority' => ['sometimes', 'in:low,medium,high,urgent'],
-            'status' => ['sometimes', 'in:new,assigned,contacted,requirement_captured,quotation_in_progress,quoted,follow_up,converted,lost,closed'],
+            'owner_user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'status' => ['sometimes', 'in:new,assigned,contacted,requirement_captured,quotation_in_progress,quoted,follow_up,converted,lost,closed,no_response,pipelined,invalid,postponed'],
+            'destination_ids' => ['nullable', 'array'],
+            'destination_ids.*' => ['uuid', 'exists:destinations,id'],
         ]);
 
         // X-07: Optimistic concurrency version check
@@ -232,7 +303,9 @@ class LeadController extends Controller
         }
 
         $before = $lead->toArray();
-        unset($data['version']);
+        $destinationIds = $data['destination_ids'] ?? null;
+        $hasDestinationIds = array_key_exists('destination_ids', $data);
+        unset($data['version'], $data['destination_ids']);
 
         if (isset($data['mobile'])) {
             $data['mobile'] = $this->authService->normalizeMobile($data['mobile']);
@@ -245,6 +318,10 @@ class LeadController extends Controller
             ...$data,
             'version' => $lead->version + 1,
         ]);
+
+        if ($hasDestinationIds) {
+            $lead->destinations()->sync($destinationIds ?? []);
+        }
 
         LeadActivity::create([
             'lead_id' => $lead->id,
@@ -483,13 +560,207 @@ class LeadController extends Controller
         return response()->json(['data' => $leads]);
     }
 
+    public function addNote(Request $request, Lead $lead): JsonResponse
+    {
+        $this->authorizeLeadAccess($request->user(), $lead);
+
+        $data = $request->validate([
+            'body' => ['required', 'string', 'min:1', 'max:2000'],
+        ]);
+
+        $note = DB::transaction(function () use ($request, $lead, $data) {
+            $note = LeadNote::create([
+                'lead_id' => $lead->id,
+                'author_id' => $request->user()->id,
+                'body' => trim($data['body']),
+            ]);
+
+            LeadActivity::create([
+                'lead_id' => $lead->id,
+                'actor_id' => $request->user()->id,
+                'type' => 'lead.note_added',
+                'description' => 'Note added: ' . Str::limit(trim($data['body']), 120),
+                'occurred_at' => now(),
+            ]);
+
+            return $note;
+        });
+
+        $this->auditService->log('lead.note_create', 'lead_note', $note->id, null, $note->toArray());
+
+        return response()->json(['data' => $note->load('author:id,name')], 201);
+    }
+
+    public function updateStatus(Request $request, Lead $lead): JsonResponse
+    {
+        $this->authorizeLeadAccess($request->user(), $lead);
+
+        $data = $request->validate([
+            'status' => ['required', 'in:new,assigned,contacted,requirement_captured,quotation_in_progress,quoted,follow_up,converted,lost,closed,no_response,pipelined,invalid,postponed'],
+            'note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        if (in_array($data['status'], ['lost', 'invalid'], true) && empty(trim((string) ($data['note'] ?? ''))) && empty($lead->lost_reason)) {
+            throw ValidationException::withMessages(['note' => ['Please enter a note/reason for marking this query ' . $data['status'] . '.']]);
+        }
+
+        $before = ['status' => $lead->status];
+        $noteText = trim((string) ($data['note'] ?? ''));
+
+        DB::transaction(function () use ($request, $lead, $data, $noteText) {
+            $updates = [
+                'status' => $data['status'],
+                'version' => $lead->version + 1,
+            ];
+            if (in_array($data['status'], ['lost', 'invalid'], true) && $noteText !== '') {
+                $updates['lost_reason'] = $noteText;
+            }
+            $lead->update($updates);
+
+            if ($noteText !== '') {
+                LeadNote::create([
+                    'lead_id' => $lead->id,
+                    'author_id' => $request->user()->id,
+                    'body' => "[Status → {$data['status']}] {$noteText}",
+                ]);
+            }
+
+            LeadActivity::create([
+                'lead_id' => $lead->id,
+                'actor_id' => $request->user()->id,
+                'type' => 'lead.status_changed',
+                'description' => "Query status changed to {$data['status']}" . ($noteText !== '' ? ": {$noteText}" : ''),
+                'occurred_at' => now(),
+            ]);
+        });
+
+        $this->auditService->log('lead.status_change', 'lead', $lead->id, $before, ['status' => $data['status']]);
+
+        return response()->json(['data' => $lead->fresh()]);
+    }
+
+    public function bulkAssign(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'lead_ids.*' => ['uuid', 'exists:leads,id'],
+            'assigned_user_id' => ['required', 'uuid', 'exists:users,id'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $user = $request->user();
+        $leads = $this->scopedQuery($user)->whereIn('id', $data['lead_ids'])->get();
+
+        DB::transaction(function () use ($leads, $data, $user) {
+            foreach ($leads as $lead) {
+                $nextStatus = $lead->status === 'new' ? 'assigned' : $lead->status;
+                $lead->update([
+                    'owner_user_id' => $data['assigned_user_id'],
+                    'status' => $nextStatus,
+                    'version' => $lead->version + 1,
+                ]);
+                LeadAssignment::create([
+                    'lead_id' => $lead->id,
+                    'assigned_to' => $data['assigned_user_id'],
+                    'assigned_by' => $user->id,
+                    'assigned_at' => now(),
+                    'reason' => $data['reason'] ?? 'Bulk assignment',
+                ]);
+                LeadActivity::create([
+                    'lead_id' => $lead->id,
+                    'actor_id' => $user->id,
+                    'type' => 'lead.assigned',
+                    'description' => 'Lead bulk-assigned to new owner',
+                    'occurred_at' => now(),
+                ]);
+                NotificationRecord::create([
+                    'company_id' => $lead->company_id,
+                    'recipient_user_id' => $data['assigned_user_id'],
+                    'channel' => 'in_app',
+                    'title' => "Lead Assigned: {$lead->lead_no}",
+                    'message' => "You have been assigned enquiry {$lead->lead_no} ({$lead->contact_name}).",
+                    'related_type' => 'lead',
+                    'related_id' => $lead->id,
+                    'status' => 'unread',
+                ]);
+            }
+        });
+
+        return response()->json(['data' => ['updated' => $leads->count()]]);
+    }
+
+    public function bulkDelete(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'lead_ids.*' => ['uuid', 'exists:leads,id'],
+        ]);
+
+        $leads = $this->scopedQuery($request->user())->whereIn('id', $data['lead_ids'])->get();
+        $deleted = 0;
+        DB::transaction(function () use ($leads, &$deleted) {
+            foreach ($leads as $lead) {
+                if ($lead->quotations()->exists() || $lead->bookings()->exists()) {
+                    continue;
+                }
+                $lead->delete();
+                $deleted++;
+            }
+        });
+
+        return response()->json(['data' => ['deleted' => $deleted]]);
+    }
+
+    public function sendSupplierEnquiry(Request $request, Lead $lead): JsonResponse
+    {
+        $this->authorizeLeadAccess($request->user(), $lead);
+
+        $data = $request->validate([
+            'vendor_ids' => ['required', 'array', 'min:1', 'max:30'],
+            'vendor_ids.*' => ['uuid', 'exists:vendors,id'],
+            'subject' => ['required', 'string', 'max:200'],
+            'body' => ['required', 'string', 'max:4000'],
+        ]);
+
+        $vendors = Vendor::where('company_id', $lead->company_id)->whereIn('id', $data['vendor_ids'])->get();
+        $sent = [];
+
+        foreach ($vendors as $vendor) {
+            $channel = $vendor->email ? 'email' : ($vendor->mobile ? 'whatsapp' : null);
+            $recipient = $vendor->email ?: $vendor->mobile;
+            if (!$recipient || !$channel) {
+                continue;
+            }
+            $msg = $this->commService->dispatchMessage([
+                'recipient' => $recipient,
+                'channel' => $channel,
+                'body' => "[SUPPLIER ENQUIRY · {$vendor->name} · Subject: {$data['subject']}]\n\n{$data['body']}",
+                'related_type' => 'lead',
+                'related_id' => $lead->id,
+            ], $request->user());
+            $sent[] = $msg->id;
+        }
+
+        if (count($sent) > 0) {
+            LeadActivity::create([
+                'lead_id' => $lead->id,
+                'actor_id' => $request->user()->id,
+                'type' => 'lead.supplier_enquiry',
+                'description' => 'Sent rate enquiry to ' . count($sent) . ' supplier(s): ' . $vendors->pluck('name')->implode(', '),
+                'occurred_at' => now(),
+            ]);
+        }
+
+        return response()->json(['data' => ['sent_count' => count($sent), 'message_ids' => $sent]], 201);
+    }
+
     private function findDuplicates(?string $mobile, ?string $email)
     {
         if (!$mobile && !$email) {
             return collect();
         }
 
-        return Lead::query()
+        return $this->scopeCompany(Lead::query())
             ->where(function ($q) use ($mobile, $email) {
                 if ($mobile) {
                     $q->orWhere('mobile', $mobile);
@@ -505,10 +776,12 @@ class LeadController extends Controller
 
     private function scopedQuery(User $user)
     {
-        $query = Lead::query();
+        $query = $this->scopeCompany(Lead::query(), $user);
+        $scope = $user->permissionScope('leads', 'view');
 
-        // X-08 / BR-011: Sales Executive sees only own or team leads
-        if ($user->hasRole('sales_executive')) {
+        if ($scope === 'own') {
+            $query->where('owner_user_id', $user->id);
+        } elseif ($scope === 'team') {
             $team = $user->employee?->department;
             $query->where(function ($q) use ($user, $team) {
                 $q->where('owner_user_id', $user->id);
@@ -523,7 +796,14 @@ class LeadController extends Controller
 
     private function authorizeLeadAccess(User $user, Lead $lead): void
     {
-        if ($user->hasRole('sales_executive')) {
+        $this->ensureSameTenant($lead, $user);
+        $scope = $user->permissionScope('leads', 'view');
+
+        if ($scope === 'own') {
+            if ($lead->owner_user_id !== $user->id) {
+                throw new HttpException(403, 'Forbidden: cannot access another executive\'s lead.');
+            }
+        } elseif ($scope === 'team') {
             $team = $user->employee?->department;
             $isOwn = $lead->owner_user_id === $user->id;
             $isTeam = $team && $lead->team === $team;

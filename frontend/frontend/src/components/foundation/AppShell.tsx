@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Layers,
@@ -14,6 +14,7 @@ import {
   Landmark,
   LifeBuoy,
   MessageSquare,
+  Megaphone,
   UserCheck2,
   BarChart3,
   Settings,
@@ -24,6 +25,10 @@ import {
   Sliders,
   Activity,
   Server,
+  KeyRound,
+  Globe,
+  Crown,
+  CreditCard,
   LogOut,
   Sun,
   Moon,
@@ -40,6 +45,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useLogoutMutation } from '../../api/useFoundationApi';
 import {
   useGlobalSearchQuery,
+  useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
   useNotificationsQuery,
 } from '../../api/useStep2Api';
@@ -57,7 +63,7 @@ interface NavLeaf {
 
 const MAIN_NAV: NavLeaf[] = [
   { to: '/dashboard', label: 'Dashboard', module: 'dashboard', action: 'view', icon: LayoutDashboard },
-  { to: '/leads', label: 'Leads', module: 'leads', action: 'view', icon: Layers },
+  { to: '/leads', label: 'Queries & Leads', module: 'leads', action: 'view', icon: Layers },
   { to: '/packages', label: 'Packages', module: 'packages', action: 'view', icon: FileCheck },
   { to: '/quotations', label: 'Quotations', module: 'quotations', action: 'view', icon: FileCheck },
   { to: '/bookings', label: 'Bookings', module: 'bookings', action: 'view', icon: Briefcase },
@@ -69,6 +75,7 @@ const MAIN_NAV: NavLeaf[] = [
   { to: '/gst', label: 'GST & Invoicing', module: 'invoices', action: 'view', icon: Percent },
   { to: '/settlement', label: 'Settlement & Recon', module: 'invoices', action: 'view', icon: Landmark },
   { to: '/communication', label: 'Communication', module: 'leads', action: 'view', icon: MessageSquare },
+  { to: '/marketing', label: 'Marketing', module: 'leads', action: 'view', icon: Megaphone },
   { to: '/support-tickets', label: 'Support Queue', module: 'leads', action: 'view', icon: LifeBuoy },
   { to: '/hr', label: 'HR', module: 'users', action: 'view', icon: UserCheck2 },
   { to: '/reports', label: 'Reports', module: 'reports', action: 'view', icon: BarChart3 },
@@ -83,10 +90,16 @@ const SETTINGS_NAV: NavLeaf[] = [
   { to: '/approval-limits', label: 'Approval Limits', module: 'approval_limits', action: 'view', icon: Sliders },
   { to: '/audit-logs', label: 'Audit Logs', module: 'audit_logs', action: 'view', icon: Activity },
   { to: '/system-health', label: 'System Health', module: 'system_health', action: 'view', icon: Server },
+  { to: '/integrations', label: 'Integrations & Keys', module: 'company', action: 'view', icon: KeyRound },
+  { to: '/lead-integrations', label: 'Online Lead Capture', module: 'company', action: 'view', icon: Globe },
+  { to: '/website', label: 'Website & CMS', module: 'company', action: 'view', icon: Globe },
+  { to: '/billing', label: 'Plan & Billing', module: 'company', action: 'view', icon: CreditCard },
+  { to: '/saas-admin', label: 'SaaS Super Admin', module: 'company', action: 'edit', icon: Crown },
 ];
 
 export default function AppShell() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, theme, setTheme, can, clearSession, addToast } = useAuthStore();
   const logoutMut = useLogoutMutation();
 
@@ -96,14 +109,54 @@ export default function AppShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
-  const visibleMain = MAIN_NAV.filter((item) => can(item.module, item.action));
-  const visibleSettings = SETTINGS_NAV.filter((item) => can(item.module, item.action));
+  const planModules = user?.subscription?.modules;
+  const routeToPlanModule: Record<string, string> = {
+    '/dashboard': 'dashboard',
+    '/leads': 'leads',
+    '/packages': 'packages',
+    '/quotations': 'quotations',
+    '/bookings': 'bookings',
+    '/operations': 'operations',
+    '/agents': 'agents',
+    '/customers': 'customers',
+    '/vendors': 'vendors',
+    '/accounting': 'accounting',
+    '/gst': 'gst',
+    '/settlement': 'settlement',
+    '/communication': 'communication',
+    '/marketing': 'marketing',
+    '/support-tickets': 'support_tickets',
+    '/hr': 'hr',
+    '/reports': 'reports',
+  };
 
-  const { data: notifRes } = useNotificationsQuery(false);
+  const visibleMain = MAIN_NAV.filter((item) => {
+    if (!can(item.module, item.action)) return false;
+    if (!user?.is_platform_admin && planModules && planModules.length > 0) {
+      const planKey = routeToPlanModule[item.to];
+      if (planKey && planKey !== 'dashboard' && !planModules.includes(planKey)) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const visibleSettings = SETTINGS_NAV.filter((item) => {
+    if (item.to === '/saas-admin' && !user?.is_platform_admin) return false;
+    if (!can(item.module, item.action)) return false;
+    if (!user?.is_platform_admin && planModules && planModules.length > 0) {
+      if (item.to === '/website' && !planModules.includes('website')) return false;
+      if (item.to === '/lead-integrations' && !planModules.includes('online_leads')) return false;
+    }
+    return true;
+  });
+
+  const { data: notifRes, refetch: refetchNotifs, isFetching: fetchingNotifs } = useNotificationsQuery(notifUnreadOnly);
   const markReadMut = useMarkNotificationReadMutation();
+  const markAllReadMut = useMarkAllNotificationsReadMutation();
   const { data: searchRes, isFetching: searching } = useGlobalSearchQuery(searchTerm);
 
   const notifications = notifRes?.data || [];
@@ -117,6 +170,7 @@ export default function AppShell() {
       }
       if (e.key === 'Escape') {
         setSearchOpen(false);
+        setNotifOpen(false);
         setQuickAddOpen(false);
         setProfileOpen(false);
       }
@@ -168,8 +222,8 @@ export default function AppShell() {
             </div>
             {sidebarExpanded && (
               <div className="min-w-0">
-                <div className="text-sm font-bold font-display truncate">JUST Tours CRM</div>
-                <div className="text-[10px] text-slate-400 font-mono truncate">INR · Enterprise</div>
+                <div className="text-[15px] font-extrabold font-display tracking-tight truncate">JUST Tours CRM</div>
+                <div className="text-[11px] text-slate-400 font-medium truncate">B2B & B2C · INR Enterprise</div>
               </div>
             )}
           </div>
@@ -375,8 +429,60 @@ export default function AppShell() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
-          <Outlet />
+        <main className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4">
+          {!user?.is_platform_admin && user?.subscription && !user.subscription.is_expired && (user.subscription.is_trial || user.subscription.is_expiring_soon) && (
+            <div
+              className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                user.subscription.is_expiring_soon
+                  ? isDark
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                    : 'bg-amber-50 border-amber-300 text-amber-900'
+                  : isDark
+                  ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
+                  : 'bg-blue-50 border-blue-300 text-blue-900'
+              }`}
+            >
+              <span>
+                {user.subscription.is_trial
+                  ? `Free Trial Active (${user.subscription.plan_name}): ${user.subscription.days_remaining} day(s) remaining.`
+                  : `Your ${user.subscription.plan_name} plan expires in ${user.subscription.days_remaining} day(s).`}
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate('/billing')}
+                className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] cursor-pointer"
+              >
+                {user.subscription.is_trial ? 'Upgrade Plan' : 'Renew Now'}
+              </button>
+            </div>
+          )}
+
+          {!user?.is_platform_admin && user?.subscription?.is_expired && location.pathname !== '/billing' ? (
+            <div
+              className={`max-w-xl mx-auto mt-12 rounded-2xl border p-8 text-center space-y-4 ${
+                isDark ? 'bg-slate-900 border-rose-500/30 text-slate-100' : 'bg-white border-rose-300 text-slate-900 shadow-sm'
+              }`}
+            >
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-500 mx-auto">
+                <CreditCard className="h-6 w-6" />
+              </div>
+              <h2 className="text-lg font-bold">
+                {user.subscription.status === 'suspended' ? 'Account Suspended' : 'Subscription / Trial Expired'}
+              </h2>
+              <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                Your {user.subscription.plan_name} plan has expired. Please renew or upgrade via Razorpay or Cashfree to continue using your CRM.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/billing')}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                Renew / Upgrade Plan
+              </button>
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
 
@@ -436,26 +542,94 @@ export default function AppShell() {
 
       {/* Notifications Drawer */}
       {notifOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end">
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end"
+          onClick={() => setNotifOpen(false)}
+        >
           <div
+            onClick={(e) => e.stopPropagation()}
             className={`w-full max-w-md h-full border-l p-5 flex flex-col ${
-              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between pb-4 border-b border-inherit">
+            <div className={`flex items-center justify-between pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
               <div>
                 <h2 className="text-base font-bold font-display">Notifications</h2>
-                <p className="text-xs text-slate-400">{unreadCount} unread</p>
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>{unreadCount} unread</p>
               </div>
-              <button type="button" onClick={() => setNotifOpen(false)} className="p-1 text-slate-400">
-                <X className="h-4 w-4" />
+              <div className="flex items-center gap-2">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={markAllReadMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await markAllReadMut.mutateAsync();
+                        addToast('All notifications marked as read.', 'success');
+                      } catch (err: any) {
+                        addToast(err.message || 'Failed to mark all read', 'error');
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium disabled:opacity-50 ${
+                      isDark ? 'bg-blue-500/15 text-blue-400 hover:bg-blue-500/25' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                    }`}
+                  >
+                    Mark all read
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => refetchNotifs()}
+                  className={`p-1.5 rounded-lg text-xs ${isDark ? 'text-slate-400 hover:bg-slate-800' : 'text-slate-500 hover:bg-slate-100'}`}
+                  title="Refresh notifications"
+                >
+                  <Check className={`h-3.5 w-3.5 hidden`} />
+                  <span className={`text-[11px] ${fetchingNotifs ? 'opacity-50' : ''}`}>Refresh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen(false)}
+                  className={`p-1 rounded-lg ${isDark ? 'text-slate-400 hover:bg-slate-800' : 'text-slate-500 hover:bg-slate-100'}`}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-3">
+              <button
+                type="button"
+                onClick={() => setNotifUnreadOnly(false)}
+                className={`px-3 py-1 rounded-lg text-xs font-medium ${
+                  !notifUnreadOnly
+                    ? 'bg-blue-600 text-white'
+                    : isDark
+                    ? 'bg-slate-800 text-slate-300'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotifUnreadOnly(true)}
+                className={`px-3 py-1 rounded-lg text-xs font-medium ${
+                  notifUnreadOnly
+                    ? 'bg-blue-600 text-white'
+                    : isDark
+                    ? 'bg-slate-800 text-slate-300'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                Unread ({unreadCount})
               </button>
             </div>
+
             <div className="flex-1 overflow-y-auto py-4 space-y-2.5">
               {notifications.length === 0 ? (
                 <EmptyState
                   title="No notifications"
-                  description="You are all caught up."
+                  description={notifUnreadOnly ? 'No unread notifications.' : 'You are all caught up.'}
                   theme={theme}
                 />
               ) : (
@@ -464,7 +638,9 @@ export default function AppShell() {
                     key={n.id}
                     className={`p-3 rounded-xl border text-xs space-y-1.5 ${
                       n.read_at
-                        ? 'border-slate-800/50 opacity-70'
+                        ? isDark
+                          ? 'border-slate-800/50 opacity-70'
+                          : 'border-slate-200 opacity-75'
                         : 'border-blue-500/30 bg-blue-500/5'
                     }`}
                   >
@@ -472,7 +648,7 @@ export default function AppShell() {
                       <span className="font-semibold">{n.title}</span>
                       <StatusBadge status={n.read_at ? 'read' : 'unread'} />
                     </div>
-                    {n.message && <p className="text-slate-400">{n.message}</p>}
+                    {n.message && <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>{n.message}</p>}
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-[10px] font-mono text-slate-500">
                         {formatDate(n.created_at, true)}
@@ -480,8 +656,17 @@ export default function AppShell() {
                       {!n.read_at && (
                         <button
                           type="button"
-                          onClick={() => markReadMut.mutate(n.id)}
-                          className="text-blue-400 hover:text-blue-300 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                          disabled={markReadMut.isPending}
+                          onClick={async () => {
+                            try {
+                              await markReadMut.mutateAsync(n.id);
+                            } catch (err: any) {
+                              addToast(err.message || 'Failed to mark notification read', 'error');
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50 ${
+                            isDark ? 'text-blue-400 hover:text-blue-300' : 'text-blue-600 hover:text-blue-700'
+                          }`}
                         >
                           <Check className="h-3 w-3" /> Mark read
                         </button>

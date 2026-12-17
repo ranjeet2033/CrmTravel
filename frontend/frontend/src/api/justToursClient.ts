@@ -15,7 +15,10 @@ export class ApiClientError extends Error implements ApiErrorShape {
   status: number;
 
   constructor(payload: Partial<ApiErrorShape>, status: number) {
-    super(payload.message || 'Request failed');
+    const firstFieldMsg = payload.field_errors
+      ? Object.values(payload.field_errors).flat().find(Boolean)
+      : undefined;
+    super(firstFieldMsg || payload.message || 'Request failed');
     this.code = payload.code || 'HTTP_ERROR';
     this.field_errors = payload.field_errors || {};
     this.request_id = payload.request_id || null;
@@ -23,7 +26,13 @@ export class ApiClientError extends Error implements ApiErrorShape {
   }
 }
 
-const API_BASE = '/api/v1';
+const configuredApiOrigin = (
+  ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL ?? '')
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+export const API_BASE = configuredApiOrigin ? `${configuredApiOrigin}/api/v1` : '/api/v1';
 let refreshPromise: Promise<boolean> | null = null;
 
 async function tryRefreshToken(): Promise<boolean> {

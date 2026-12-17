@@ -6,9 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\CustomerStoreRequest;
 use App\Http\Requests\CustomerUpdateRequest;
 use App\Http\Requests\TravellerRequest;
+use App\Models\Booking;
 use App\Models\Company;
 use App\Models\CreditDebitNote;
 use App\Models\Invoice;
+use App\Models\Lead;
+use App\Models\Quotation;
 use App\Models\Receipt;
 use App\Models\Refund;
 use App\Models\Consent;
@@ -36,7 +39,7 @@ class CustomerController extends Controller
     {
         $user = $request->user();
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = Customer::query();
+        $query = $this->scopeCompany(Customer::query(), $user);
 
         // BR-011: B2C Customer can only access own record
         if ($user->hasRole('b2c_customer')) {
@@ -79,7 +82,7 @@ class CustomerController extends Controller
         $company = Company::active();
         $data = $request->validated();
 
-        if (Customer::withTrashed()->where('customer_code', $data['customer_code'])->exists()) {
+        if (Customer::withTrashed()->where('company_id', $company->id)->where('customer_code', $data['customer_code'])->exists()) {
             throw ValidationException::withMessages(['customer_code' => ['Customer code already exists.']]);
         }
 
@@ -255,6 +258,7 @@ class CustomerController extends Controller
             'subject_id' => $customer->id,
             'channel' => $validated['channel'],
             'purpose' => $validated['purpose'],
+            'opt_in' => $validated['status'] === 'granted',
             'status' => $validated['status'],
             'source' => $validated['source'],
             'captured_at' => $validated['captured_at'] ?? now(),
@@ -268,13 +272,39 @@ class CustomerController extends Controller
     public function history(Request $request, Customer $customer): JsonResponse
     {
         $this->authorizeCustomerAccess($request->user(), $customer);
+
+        $enquiries = Lead::where('company_id', $customer->company_id)
+            ->where(function ($q) use ($customer) {
+                $q->where('customer_id', $customer->id);
+                if ($customer->mobile) {
+                    $q->orWhere('mobile', $customer->mobile);
+                }
+            })
+            ->orderByDesc('created_at')
+            ->get(['id', 'lead_no', 'status', 'destination_name', 'travel_start', 'created_at']);
+
+        $quotations = Quotation::where('company_id', $customer->company_id)
+            ->where('customer_id', $customer->id)
+            ->orderByDesc('created_at')
+            ->get(['id', 'quotation_no', 'revision_no', 'status', 'grand_total', 'valid_until', 'created_at']);
+
+        $bookings = Booking::where('company_id', $customer->company_id)
+            ->where('customer_id', $customer->id)
+            ->orderByDesc('created_at')
+            ->get(['id', 'booking_no', 'booking_date', 'travel_start', 'total', 'financial_status', 'operations_status', 'created_at']);
+
+        $invoices = Invoice::where('company_id', $customer->company_id)
+            ->where('customer_id', $customer->id)
+            ->orderByDesc('invoice_date')
+            ->get(['id', 'invoice_no', 'invoice_type', 'invoice_date', 'grand_total', 'status']);
+
         return response()->json([
             'data' => [
                 'customer_id' => $customer->id,
-                'enquiries' => [],
-                'quotations' => [],
-                'bookings' => [],
-                'invoices' => [],
+                'enquiries' => $enquiries,
+                'quotations' => $quotations,
+                'bookings' => $bookings,
+                'invoices' => $invoices,
             ],
         ]);
     }
@@ -338,6 +368,7 @@ class CustomerController extends Controller
 
     private function authorizeCustomerAccess(User $user, Customer $customer): void
     {
+        $this->ensureSameTenant($customer, $user);
         if ($user->hasRole('b2c_customer') && $customer->user_id !== $user->id) {
             throw new HttpException(403, 'Forbidden: customers can only access their own records.');
         }
