@@ -17,6 +17,10 @@ export interface ApiErrorResponse {
   errors?: Record<string, string[]>;
 }
 
+export interface PaginatedResponse<T> extends PaginationMeta {
+  data: T[];
+}
+
 export interface PaginationMeta {
   current_page: number;
   last_page: number;
@@ -1148,6 +1152,13 @@ export interface InvoiceRecord {
   id: number;
   tenant_id: number;
   invoice_number: string;
+  supply_type?: string | null;
+  einvoice_status?: string | null;
+  irn?: string | null;
+  signed_qr_code?: string | null;
+  eway_bill_status?: string | null;
+  eway_bill_number?: string | null;
+  document_type?: string | null;
   quotation_id?: number | null;
   deal_id?: number | null;
   customer_id?: number | null;
@@ -1939,40 +1950,6 @@ export interface VoiceAiAgentItem {
   telephony_phone_number_id?: number | null;
   name: string;
   description?: string | null;
-  status: 'active' | 'paused' | 'draft';
-  language: 'en' | 'hi' | 'hinglish' | 'multi' | string;
-  voice_engine: 'elevenlabs' | 'openai' | 'google' | 'cartesia' | string;
-  voice_id: string;
-  tone: 'consultative' | 'professional' | 'friendly' | 'persuasive';
-  system_instructions: string;
-  call_opening: string;
-  qualification_script?: Array<{
-    question: string;
-    target_field?: string;
-  }> | null;
-  max_call_duration_seconds: number;
-  human_transfer_number?: string | null;
-  allowed_crm_actions?: string[];
-  monthly_call_minutes_budget: number;
-  used_call_minutes_this_month: number;
-  version: number;
-  created_at: string;
-  updated_at: string;
-  phone_number?: {
-    id: number;
-    phone_number: string;
-    display_name?: string | null;
-  } | null;
-  calls_count?: number;
-  campaigns_count?: number;
-}
-
-export interface VoiceAiAgentItem {
-  id: number;
-  tenant_id: number;
-  telephony_phone_number_id?: number | null;
-  name: string;
-  description?: string | null;
   business_purpose?: 'lead_qualification' | 'customer_follow_up' | 'appointment_confirmation' | 'renewal_reminder' | 'service_enquiry' | 'payment_reminder' | 'feedback_collection' | 'incoming_enquiry' | string | null;
   status: 'active' | 'paused' | 'draft';
   language: string;
@@ -1987,6 +1964,7 @@ export interface VoiceAiAgentItem {
   qualification_script?: Array<{
     id: string;
     question: string;
+    target_field?: string;
     expected_entity: string;
     required: boolean;
   }> | null;
@@ -2808,7 +2786,7 @@ export interface WorkflowNodeData {
 
 export interface WorkflowNode {
   id: string;
-  type: 'trigger' | 'condition' | 'action' | 'delay' | 'wait' | 'stop';
+  type: 'trigger' | 'condition' | 'action' | 'delay' | 'wait' | 'approval' | 'stop';
   position: { x: number; y: number };
   data: WorkflowNodeData;
 }
@@ -3730,13 +3708,13 @@ export interface EmployeeProductivityGoalItem {
   id: number;
   tenant_id: number;
   employee_id: number;
-  title: string;
+  title: string | null;
   metric_name: string;
   target_value: number;
   current_value: number;
   start_date: string;
   target_date: string;
-  status: 'in_progress' | 'achieved' | 'missed';
+  status: 'on_track' | 'achieved' | 'missed';
   created_at: string;
   updated_at: string;
 }
@@ -4172,7 +4150,7 @@ export interface SupportTicketItem {
   subject: string;
   description?: string | null;
   priority: 'low' | 'medium' | 'high' | 'urgent';
-  status: 'new' | 'open' | 'in_progress' | 'waiting_customer' | 'waiting_internal' | 'resolved' | 'closed';
+  status: 'reopened' | 'new' | 'open' | 'in_progress' | 'waiting_customer' | 'waiting_internal' | 'resolved' | 'closed';
   assigned_user_id?: number | null;
   assigned_team_id?: number | null;
   lead_id?: number | null;
@@ -6655,7 +6633,7 @@ export interface PlatformConsoleOverview {
   }>;
 }
 
-export interface PlatformTenantItem {
+export interface PlatformConsoleTenantItem {
   id: number;
   name: string;
   slug: string;

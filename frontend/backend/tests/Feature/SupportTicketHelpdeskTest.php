@@ -300,7 +300,7 @@ class SupportTicketHelpdeskTest extends TestCase
             'reopen_reason' => 'French accent characters are still displaying improperly in Excel 2016.',
         ]);
         $reopenRes->assertStatus(200);
-        $reopenRes->assertJsonPath('data.status', 'open');
+        $reopenRes->assertJsonPath('data.status', 'reopened');
         $this->assertEquals(1, $ticket->fresh()->reopen_count);
         $this->assertNotNull($ticket->fresh()->reopened_at);
 

@@ -2,6 +2,14 @@ import { jsPDF } from 'jspdf';
 import { formatDate, formatINR } from './formatters';
 import { pdfSafeText } from './tableExport';
 
+export interface PdfBankDetails {
+  bank_name?: string;
+  account_name?: string;
+  account_number?: string;
+  ifsc?: string;
+  branch?: string;
+}
+
 export interface PdfCompanyMeta {
   name?: string;
   gstin?: string | null;
@@ -9,6 +17,7 @@ export interface PdfCompanyMeta {
   address?: string | null;
   phone?: string | null;
   email?: string | null;
+  bank_details?: PdfBankDetails | null;
 }
 
 const DEFAULT_COMPANY: PdfCompanyMeta = {
@@ -18,7 +27,37 @@ const DEFAULT_COMPANY: PdfCompanyMeta = {
   address: 'Mumbai, Maharashtra, India',
   phone: '+91 22 4000 1234',
   email: 'accounts@justtours.in',
+  bank_details: {
+    bank_name: 'HDFC Bank Ltd',
+    branch: 'Nariman Point, Mumbai',
+    account_name: 'JUST Tours & Travels Pvt Ltd',
+    ifsc: 'HDFC0000001',
+  },
 };
+
+export function toPdfCompanyMeta(
+  profile?: {
+    trade_name?: string | null;
+    legal_name?: string | null;
+    gstin?: string | null;
+    state_code?: string | null;
+    address?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    bank_details?: PdfBankDetails | null;
+  } | null
+): PdfCompanyMeta {
+  if (!profile) return DEFAULT_COMPANY;
+  return {
+    name: profile.trade_name || profile.legal_name || DEFAULT_COMPANY.name,
+    gstin: profile.gstin || DEFAULT_COMPANY.gstin,
+    state_code: profile.state_code || DEFAULT_COMPANY.state_code,
+    address: profile.address || DEFAULT_COMPANY.address,
+    phone: profile.phone || DEFAULT_COMPANY.phone,
+    email: profile.email || DEFAULT_COMPANY.email,
+    bank_details: profile.bank_details || DEFAULT_COMPANY.bank_details,
+  };
+}
 
 function moneyPdf(val: number | string | null | undefined): string {
   return pdfSafeText(formatINR(val));
@@ -357,6 +396,14 @@ export function generateInvoicePdf(
   const leftW = usableW - boxW - 6;
 
   // Left: Bank + Terms
+  const bank = company?.bank_details || DEFAULT_COMPANY.bank_details;
+  const bankName = bank?.bank_name || 'HDFC Bank Ltd';
+  const branch = bank?.branch ? ` · Branch: ${bank.branch}` : '';
+  const acctName = bank?.account_name || company?.name || DEFAULT_COMPANY.name || 'JUST Tours & Travels Pvt Ltd';
+  const acctNo = bank?.account_number ? ` · A/C: ${bank.account_number}` : '';
+  const ifsc = bank?.ifsc ? ` · IFSC: ${bank.ifsc}` : '';
+  const cityLabel = company?.address ? company.address.split(',')[0].trim() : 'Mumbai';
+
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
   doc.roundedRect(margin, y, leftW, 42, 2, 2, 'FD');
@@ -365,10 +412,10 @@ export function generateInvoicePdf(
   doc.setTextColor(30, 58, 138);
   doc.text('BANK / REMITTANCE DETAILS', margin + 4, y + 6);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.6);
   doc.setTextColor(51, 65, 85);
-  doc.text('Bank: HDFC Bank Ltd · Branch: Nariman Point, Mumbai', margin + 4, y + 11.5);
-  doc.text('A/C Name: JUST Tours & Travels Pvt Ltd · IFSC: HDFC0000001', margin + 4, y + 16);
+  doc.text(pdfSafeText(`Bank: ${bankName}${branch}`).slice(0, 62), margin + 4, y + 11.5);
+  doc.text(pdfSafeText(`${acctName}${acctNo}${ifsc}`).slice(0, 62), margin + 4, y + 16);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(30, 58, 138);
   doc.text('TERMS & DECLARATION', margin + 4, y + 23);
@@ -376,7 +423,7 @@ export function generateInvoicePdf(
   doc.setTextColor(71, 85, 105);
   doc.text('1. Please quote Invoice No. on all NEFT/RTGS/UPI transfers.', margin + 4, y + 28);
   doc.text('2. Interest @ 18% p.a. applicable on overdue balances.', margin + 4, y + 32.5);
-  doc.text('3. Subject to Mumbai jurisdiction only.', margin + 4, y + 37);
+  doc.text(pdfSafeText(`3. Subject to ${cityLabel} jurisdiction only.`), margin + 4, y + 37);
 
   // Right: Tax & Grand Total Breakup
   doc.setFillColor(248, 250, 252);
@@ -567,62 +614,197 @@ export function generateServiceVoucherPdf(
     voucher_no: string;
     voucher_type: string;
     issued_at?: string | null;
+    status?: string;
     booking_id: string;
-    booking?: { booking_no?: string; customer?: { name?: string }; agent?: { trading_name?: string } } | null;
+    booking?: {
+      booking_no?: string;
+      travel_start?: string | null;
+      travel_end?: string | null;
+      customer?: { name?: string; mobile?: string | null } | null;
+      agent?: { trading_name?: string } | null;
+      travellers?: Array<{ full_name: string; nationality?: string; document_ref_masked?: string | null }>;
+      services?: Array<{ service_type?: string; description: string }>;
+    } | null;
+    reservation?: {
+      confirmation_no?: string | null;
+      check_in?: string | null;
+      check_out?: string | null;
+      rooms?: number;
+      room_type?: string | null;
+      hotel?: { name?: string; address?: string | null } | null;
+      supplier?: { name?: string; mobile?: string | null } | null;
+    } | null;
   },
   company?: PdfCompanyMeta
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const margin = 14;
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const usableW = pageWidth - margin * 2;
+  const co = { ...DEFAULT_COMPANY, ...company };
 
   let y = drawDocumentHeader(
     doc,
-    'SERVICE VOUCHER',
+    `${v.voucher_type.toUpperCase()} SERVICE VOUCHER`,
     v.voucher_no,
-    company,
-    `Type: ${v.voucher_type.toUpperCase()}`
+    co,
+    `STATUS: ${(v.status || 'ISSUED').toUpperCase()}  |  PREPAID`
   );
 
-  y = drawKeyValueGrid(
-    doc,
-    y,
-    'VOUCHER DETAILS',
-    [
-      `Voucher No: ${v.voucher_no}`,
-      `Service Type: ${v.voucher_type.toUpperCase()}`,
-      `Issued On: ${v.issued_at ? formatDate(v.issued_at, true) : '—'}`,
-    ],
-    'BOOKING REFERENCE',
-    [
-      `Booking No: ${v.booking?.booking_no || v.booking_id}`,
-      `Guest / Agency: ${v.booking?.customer?.name || v.booking?.agent?.trading_name || 'Confirmed Guest'}`,
-      `Status: CONFIRMED / PREPAID`,
-    ]
+  // Top confirmation banner strip
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(167, 243, 208);
+  doc.roundedRect(margin, y, usableW, 11, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(6, 95, 70);
+  doc.text('CONFIRMED & PREPAID TRAVEL VOUCHER', margin + 4, y + 6.8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.text(
+    `Issued: ${v.issued_at ? formatDate(v.issued_at, true) : formatDate(new Date())}`,
+    pageWidth - margin - 4,
+    y + 6.8,
+    { align: 'right' }
   );
+  y += 16;
 
+  const guestName = v.booking?.customer?.name || v.booking?.agent?.trading_name || 'Confirmed Guest';
+  const travelWindow =
+    v.booking?.travel_start || v.booking?.travel_end
+      ? `${formatDate(v.booking?.travel_start)} to ${formatDate(v.booking?.travel_end)}`
+      : 'As per booked itinerary';
+
+  const leftInfo = [
+    `Guest / Agency: ${guestName}`,
+    ...(v.booking?.customer?.mobile ? [`Guest Contact: ${v.booking.customer.mobile}`] : []),
+    `Booking Ref: ${v.booking?.booking_no || v.booking_id}`,
+    `Travel Dates: ${travelWindow}`,
+  ];
+
+  const rightInfo = v.reservation
+    ? [
+        `Property / Supplier: ${v.reservation.hotel?.name || v.reservation.supplier?.name || 'Confirmed Partner'}`,
+        `Confirmation #: ${v.reservation.confirmation_no || 'Confirmed'}`,
+        `Check-in / Out: ${formatDate(v.reservation.check_in)} to ${formatDate(v.reservation.check_out)}`,
+        ...(v.reservation.room_type ? [`Room: ${v.reservation.rooms || 1} x ${v.reservation.room_type}`] : []),
+      ]
+    : [
+        `Voucher Type: ${v.voucher_type.toUpperCase()}`,
+        `Payment Status: PREPAID BY ${(co.name || 'JUST TOURS').toUpperCase()}`,
+        `Validity: Strictly for confirmed travel dates`,
+      ];
+
+  y = drawKeyValueGrid(doc, y, 'GUEST & BOOKING REFERENCE', leftInfo, 'RESERVATION / SERVICE INFO', rightInfo);
+
+  const travellers = v.booking?.travellers || [];
+  if (travellers.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(30, 58, 138);
+    doc.text(`GUEST MANIFEST (${travellers.length} TRAVELLERS)`, margin, y);
+    y += 4;
+
+    doc.setFillColor(30, 58, 138);
+    doc.rect(margin, y, usableW, 6.8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(7.8);
+    doc.text('#', margin + 2, y + 4.7);
+    doc.text('Passenger Name', margin + 12, y + 4.7);
+    doc.text('Nationality', margin + 108, y + 4.7);
+    doc.text('ID / Passport Ref', margin + 145, y + 4.7);
+    y += 6.8;
+
+    travellers.forEach((t, idx) => {
+      if (y > pageHeight - 36) { doc.addPage(); y = 20; }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, usableW, 6.2, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin, y + 6.2, margin + usableW, y + 6.2);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(idx + 1), margin + 2, y + 4.3);
+      doc.text(pdfSafeText(t.full_name), margin + 12, y + 4.3);
+      doc.text(pdfSafeText(t.nationality || 'Indian'), margin + 108, y + 4.3);
+      doc.text(pdfSafeText(t.document_ref_masked || 'Carry Govt ID'), margin + 145, y + 4.3);
+      y += 6.2;
+    });
+    y += 7;
+  }
+
+  const services = v.booking?.services || [];
+  if (services.length > 0) {
+    if (y > pageHeight - 40) { doc.addPage(); y = 20; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(30, 58, 138);
+    doc.text('INCLUDED CONFIRMED SERVICES', margin, y);
+    y += 4;
+
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+    doc.rect(margin, y, usableW, 6.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(30, 41, 59);
+    doc.text('Category', margin + 3, y + 4.5);
+    doc.text('Service Details', margin + 40, y + 4.5);
+    y += 6.5;
+
+    services.forEach((s, idx) => {
+      const descLines = doc.splitTextToSize(pdfSafeText(s.description), usableW - 44) as string[];
+      const rowH = Math.max(6.2, descLines.length * 4 + 2.4);
+      if (y + rowH > pageHeight - 36) { doc.addPage(); y = 20; }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, usableW, rowH, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin, y + rowH, margin + usableW, y + rowH);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(30, 58, 138);
+      doc.text(pdfSafeText(s.service_type || 'Service'), margin + 3, y + 4.3);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(15, 23, 42);
+      doc.text(descLines, margin + 40, y + 4.3);
+      y += rowH;
+    });
+    y += 7;
+  }
+
+  if (y > pageHeight - 36) { doc.addPage(); y = 20; }
   doc.setFillColor(239, 246, 255);
   doc.setDrawColor(191, 219, 254);
-  doc.roundedRect(margin, y, pageWidth - margin * 2, 26, 2, 2, 'FD');
+  doc.roundedRect(margin, y, usableW, 27, 2, 2, 'FD');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(8.8);
   doc.setTextColor(30, 58, 138);
-  doc.text('SUPPLIER PRESENTATION INSTRUCTIONS', margin + 4, y + 7);
+  doc.text('IMPORTANT CHECK-IN & SUPPLIER INSTRUCTIONS', margin + 4, y + 6.5);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.1);
   doc.setTextColor(30, 41, 59);
   doc.text(
-    'Please provide the confirmed services as per booking schedule. Any extra incidentals, minibar, or personal',
+    '1. Please present this voucher along with valid photo ID / passport for all travellers at check-in or pickup.',
     margin + 4,
-    y + 13.5
+    y + 12.5
   );
   doc.text(
-    'expenses must be settled directly by the guest at check-out / drop-off.',
+    '2. Package inclusions are prepaid. Extras (room service, minibar, laundry, toll/tips) settle directly on departure.',
     margin + 4,
-    y + 18.5
+    y + 17.5
+  );
+  doc.text(
+    pdfSafeText(`3. 24x7 Travel Desk Support: ${co.phone || '+91 22 4000 1234'}  |  ${co.email || 'accounts@justtours.in'}`),
+    margin + 4,
+    y + 22.5
   );
 
-  addDocumentFooters(doc);
+  addDocumentFooters(doc, `Issued by ${co.name || 'JUST Tours & Travels'} · Non-transferable service confirmation.`);
   doc.save(`${v.voucher_no.replace(/\//g, '-')}.pdf`);
 }
 
@@ -633,18 +815,40 @@ export function generateQuotationPdf(
     title?: string | null;
     issue_date?: string | null;
     valid_until?: string | null;
+    travel_start?: string | null;
+    travel_end?: string | null;
     status?: string;
     destinations_route?: string | null;
     pax_adults?: number;
     pax_children?: number;
     pax_infants?: number;
     grand_total: string | number;
+    early_bird_offer?: string | null;
+    inclusions?: string | null;
+    exclusions?: string | null;
+    terms?: string | null;
+    cancellation_policy?: string | null;
     isB2B?: boolean;
     agent?: { trading_name?: string } | null;
     customer?: { name?: string } | null;
-    lead?: { contact_name?: string } | null;
-    days?: Array<{ day_no: number; destination_name?: string | null; title?: string | null }>;
-    items: Array<{ day_no?: number | null; service_type?: string; description: string; hotel_option?: string | number | null; qty?: number | string; unit_rate?: string | number; total?: string | number }>;
+    lead?: { contact_name?: string; mobile?: string | null } | null;
+    days?: Array<{ day_no: number; day_date?: string | null; destination_name?: string | null; title?: string | null; description?: string | null }>;
+    items: Array<{
+      day_no?: number | null;
+      service_type?: string;
+      description: string;
+      hotel_option?: string | number | null;
+      room_type?: string | null;
+      meal_plan?: string | null;
+      vehicle_category?: string | null;
+      season_name?: string | null;
+      check_in?: string | null;
+      check_out?: string | null;
+      notes?: string | null;
+      qty?: number | string;
+      unit_rate?: string | number;
+      total?: string | number;
+    }>;
   },
   company?: PdfCompanyMeta,
   customTotalLabel?: string
@@ -654,73 +858,130 @@ export function generateQuotationPdf(
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
   const usableW = pageWidth - margin * 2;
+  const co = { ...DEFAULT_COMPANY, ...company };
 
   let y = drawDocumentHeader(
     doc,
-    'TRAVEL PROPOSAL',
+    q.isB2B ? 'PARTNER TRAVEL PROPOSAL' : 'CUSTOM HOLIDAY ITINERARY',
     `${q.quotation_no} (Rev ${q.revision_no})`,
-    company,
+    co,
     q.status ? `Status: ${q.status.toUpperCase()}` : undefined
   );
 
   if (q.title) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
+    doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
     doc.text(pdfSafeText(q.title), margin, y);
-    y += 7;
+    y += 6.5;
   }
 
   const party = q.agent?.trading_name || q.lead?.contact_name || q.customer?.name || 'Valued Guest';
-  const paxLine = `Pax: ${q.pax_adults ?? 2} Adults, ${q.pax_children ?? 0} Children, ${q.pax_infants ?? 0} Infants`;
+  const paxLine = `Travellers: ${q.pax_adults ?? 2} Adults${(q.pax_children ?? 0) > 0 ? `, ${q.pax_children} Children` : ''}${(q.pax_infants ?? 0) > 0 ? `, ${q.pax_infants} Infants` : ''}`;
+  const dateRange =
+    q.travel_start || q.travel_end
+      ? `${formatDate(q.travel_start)} to ${formatDate(q.travel_end)}`
+      : 'Flexible Travel Dates';
 
   y = drawKeyValueGrid(
     doc,
     y,
-    'PREPARED FOR',
+    q.isB2B ? 'PREPARED FOR PARTNER' : 'PREPARED FOR GUEST',
     [
-      `${q.isB2B ? 'B2B Partner' : 'Client'}: ${party}`,
-      `Route: ${q.destinations_route || 'Custom Itinerary'}`,
-      paxLine,
+      `${party}${q.lead?.mobile ? ` (${q.lead.mobile})` : ''}`,
+      `Route: ${q.destinations_route || 'Custom Curated Route'}`,
+      `Dates: ${dateRange}  |  ${paxLine}`,
     ],
-    'PROPOSAL SUMMARY',
+    'PACKAGE INVESTMENT',
     [
+      `${customTotalLabel || 'Total Package Price'}: ${moneyPdf(q.grand_total)}`,
       `Issue Date: ${q.issue_date ? formatDate(q.issue_date) : '—'}`,
       `Valid Until: ${q.valid_until ? formatDate(q.valid_until) : '—'}`,
-      `${customTotalLabel || 'Total Quote'}: ${moneyPdf(q.grand_total)}`,
     ]
   );
+
+  if (q.early_bird_offer) {
+    doc.setFillColor(254, 243, 199);
+    doc.setDrawColor(252, 211, 77);
+    doc.roundedRect(margin, y, usableW, 9, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(146, 64, 14);
+    doc.text(pdfSafeText(`SPECIAL OFFER: ${q.early_bird_offer}`), margin + 4, y + 5.8);
+    y += 13;
+  }
 
   if (q.days && q.days.length > 0) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
     doc.setTextColor(30, 58, 138);
-    doc.text('DAY-WISE ITINERARY', margin, y);
+    doc.text('DAY-BY-DAY CURATED ITINERARY', margin, y);
     y += 5;
 
     q.days.forEach((day) => {
-      if (y > pageHeight - 30) { doc.addPage(); y = 20; }
-      doc.setFillColor(241, 245, 249);
-      doc.rect(margin, y, usableW, 7, 'F');
+      if (y > pageHeight - 36) { doc.addPage(); y = 20; }
+      doc.setFillColor(30, 58, 138);
+      doc.roundedRect(margin, y, usableW, 7.5, 1.5, 1.5, 'F');
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
-      doc.setTextColor(15, 23, 42);
-      doc.text(pdfSafeText(`Day ${day.day_no}: ${day.destination_name || ''} - ${day.title || 'Itinerary'}`), margin + 3, y + 4.8);
-      y += 9;
+      doc.setTextColor(255, 255, 255);
+      const dayTitle = `DAY ${day.day_no}${day.destination_name ? ` : ${day.destination_name}` : ''}${day.title ? ` — ${day.title}` : ''}`;
+      doc.text(pdfSafeText(dayTitle).slice(0, 72), margin + 3.5, y + 5.1);
+      if (day.day_date) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(191, 219, 254);
+        doc.text(formatDate(day.day_date), pageWidth - margin - 3.5, y + 5.1, { align: 'right' });
+      }
+      y += 10;
+
+      if (day.description) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.2);
+        doc.setTextColor(51, 65, 85);
+        const dayWrapped = doc.splitTextToSize(pdfSafeText(day.description), usableW - 6) as string[];
+        doc.text(dayWrapped, margin + 3, y);
+        y += dayWrapped.length * 4.2 + 2;
+      }
 
       const dItems = q.items.filter((it) => Number(it.day_no || 1) === day.day_no);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.2);
-      doc.setTextColor(51, 65, 85);
       dItems.forEach((it) => {
-        if (y > pageHeight - 18) { doc.addPage(); y = 20; }
+        if (y > pageHeight - 24) { doc.addPage(); y = 20; }
+        const sLower = (it.service_type || '').toLowerCase();
+        const tag = sLower.includes('accom') || sLower.includes('hotel')
+          ? 'STAY'
+          : sLower.includes('trans') || sLower.includes('cab')
+          ? 'CAB'
+          : sLower.includes('act') || sLower.includes('sight')
+          ? 'EXCURSION'
+          : sLower.includes('flight')
+          ? 'FLIGHT'
+          : (it.service_type || 'SERVICE').toUpperCase();
         const opt = it.hotel_option ? ` [Option ${it.hotel_option}]` : '';
-        const text = `• ${it.service_type || 'Service'}: ${it.description}${opt}`;
-        const wrapped = doc.splitTextToSize(pdfSafeText(text), usableW - 8) as string[];
+        const metaParts = [
+          it.room_type ? `Room: ${it.room_type}` : '',
+          it.meal_plan ? `Meal: ${it.meal_plan}` : '',
+          it.vehicle_category ? `Vehicle: ${it.vehicle_category}` : '',
+          it.season_name ? it.season_name : '',
+          it.check_in && it.check_out ? `${formatDate(it.check_in)} to ${formatDate(it.check_out)}` : '',
+        ].filter(Boolean);
+        const line = `[${tag}] ${it.description}${opt}${metaParts.length ? `  (${metaParts.join(' · ')})` : ''}`;
+        const wrapped = doc.splitTextToSize(pdfSafeText(line), usableW - 8) as string[];
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.1);
+        doc.setTextColor(15, 23, 42);
         doc.text(wrapped, margin + 4, y);
-        y += wrapped.length * 4.3 + 1;
+        y += wrapped.length * 4.2 + 0.8;
+        if (it.notes) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.6);
+          doc.setTextColor(100, 116, 139);
+          const noteWrap = doc.splitTextToSize(pdfSafeText(it.notes), usableW - 12) as string[];
+          doc.text(noteWrap, margin + 7, y);
+          y += noteWrap.length * 3.8 + 1;
+        }
       });
-      y += 2;
+      y += 3;
     });
   } else if (q.items.length > 0) {
     doc.setFont('helvetica', 'bold');
@@ -760,9 +1021,64 @@ export function generateQuotationPdf(
       doc.text(moneyPdf(it.total ?? 0), pageWidth - margin - 2, y + 4.5, { align: 'right' });
       y += rowH;
     });
+    y += 6;
   }
 
-  addDocumentFooters(doc, 'Rates are subject to availability at the time of booking confirmation.');
+  // Inclusions / Exclusions / Terms blocks
+  if (q.inclusions || q.exclusions || q.terms || q.cancellation_policy) {
+    if (y > pageHeight - 50) { doc.addPage(); y = 20; }
+    if (q.inclusions || q.exclusions) {
+      const incLines = doc.splitTextToSize(pdfSafeText(q.inclusions || 'As per itinerary above.'), (usableW - 6) / 2 - 6) as string[];
+      const excLines = doc.splitTextToSize(pdfSafeText(q.exclusions || 'Personal expenses, airfare unless listed.'), (usableW - 6) / 2 - 6) as string[];
+      const blockH = Math.min(72, 12 + Math.max(incLines.length, excLines.length) * 4);
+      const halfW = (usableW - 6) / 2;
+
+      doc.setFillColor(236, 253, 245);
+      doc.setDrawColor(167, 243, 208);
+      doc.roundedRect(margin, y, halfW, blockH, 2, 2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.3);
+      doc.setTextColor(6, 95, 70);
+      doc.text('PACKAGE INCLUSIONS', margin + 3.5, y + 6);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.6);
+      doc.setTextColor(30, 41, 59);
+      doc.text(incLines.slice(0, 14), margin + 3.5, y + 11);
+
+      doc.setFillColor(255, 241, 242);
+      doc.setDrawColor(254, 205, 211);
+      doc.roundedRect(margin + halfW + 6, y, halfW, blockH, 2, 2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.3);
+      doc.setTextColor(159, 18, 57);
+      doc.text('PACKAGE EXCLUSIONS', margin + halfW + 9.5, y + 6);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.6);
+      doc.setTextColor(30, 41, 59);
+      doc.text(excLines.slice(0, 14), margin + halfW + 9.5, y + 11);
+      y += blockH + 5;
+    }
+
+    if (q.terms || q.cancellation_policy) {
+      if (y > pageHeight - 36) { doc.addPage(); y = 20; }
+      const policyText = [q.terms, q.cancellation_policy].filter(Boolean).join('\n');
+      const polLines = doc.splitTextToSize(pdfSafeText(policyText), usableW - 8) as string[];
+      const polH = Math.min(48, 11 + polLines.length * 3.8);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(margin, y, usableW, polH, 2, 2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(30, 58, 138);
+      doc.text('BOOKING TERMS & CANCELLATION POLICY', margin + 4, y + 5.8);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(polLines.slice(0, 10), margin + 4, y + 10.5);
+    }
+  }
+
+  addDocumentFooters(doc, `Prepared by ${co.name || 'JUST Tours & Travels'} · Rates subject to availability at confirmation.`);
   doc.save(`${q.quotation_no.replace(/\//g, '-')}-Rev${q.revision_no}.pdf`);
 }
 
@@ -792,73 +1108,124 @@ export function generatePackageItineraryPdf(
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
   const usableW = pageWidth - margin * 2;
+  const co = { ...DEFAULT_COMPANY, ...company };
 
   let y = drawDocumentHeader(
     doc,
     'TOUR PACKAGE ITINERARY',
     pkg.package_code,
     company,
-    `${pkg.duration_days}D / ${pkg.duration_nights}N  |  ${pkg.category.toUpperCase()}`
+    `${pkg.duration_days}D / ${pkg.duration_nights}N  |  ${pkg.category.replace(/_/g, ' ').toUpperCase()}`
   );
+
+  // Luxury Package Hero Box
+  const routeNames = Array.from(
+    new Set(pkg.days.map((d) => d.destination?.name).filter((n): n is string => Boolean(n && n.trim())))
+  );
+  const routeSummary = routeNames.length > 0 ? routeNames.join(' -> ') : `${pkg.duration_days} Days Curated Holiday`;
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(margin, y, usableW, 22, 2.5, 2.5, 'FD');
+  doc.setFillColor(30, 58, 138);
+  doc.rect(margin, y, 2.8, 22, 'F');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(15, 23, 42);
-  doc.text(pdfSafeText(pkg.name), margin, y);
-  y += 6;
+  doc.text(pdfSafeText(pkg.name).slice(0, 52), margin + 6, y + 7.5);
 
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(margin, y, usableW, 11, 2, 2, 'FD');
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(51, 65, 85);
+  doc.setFontSize(8.2);
+  doc.setTextColor(71, 85, 105);
+  doc.text(pdfSafeText(`Route: ${routeSummary}`).slice(0, 68), margin + 6, y + 13);
   doc.text(
     pdfSafeText(`Duration: ${pkg.duration_days} Days / ${pkg.duration_nights} Nights   |   Meal Plan: ${pkg.meal_plan || 'Custom'}`),
-    margin + 4,
-    y + 7
+    margin + 6,
+    y + 18.2
   );
+
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('PACKAGE INVESTMENT', pageWidth - margin - 4, y + 7, { align: 'right' });
+  doc.setFontSize(12);
   doc.setTextColor(30, 58, 138);
-  doc.text(`Selling Price: ${moneyPdf(pkg.selling_price)}`, pageWidth - margin - 4, y + 7, { align: 'right' });
-  y += 17;
+  doc.text(moneyPdf(pkg.selling_price), pageWidth - margin - 4, y + 14.5, { align: 'right' });
+  y += 28;
+
+  // Section Title
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(30, 58, 138);
+  doc.text('DAY-BY-DAY HOLIDAY HIGHLIGHTS', margin, y);
+  y += 4;
 
   pkg.days.forEach((d) => {
-    if (y > pageHeight - 35) { doc.addPage(); y = 20; }
-    doc.setFillColor(30, 58, 138);
-    doc.rect(margin, y, usableW, 7, 'F');
+    const metaParts = [
+      d.hotel?.name ? `[STAY] ${d.hotel.name}` : '',
+      d.meals ? `[MEALS] ${d.meals}` : '',
+      d.transport ? `[CAB] ${d.transport}` : '',
+    ].filter(Boolean);
+    const metaLine = metaParts.join('   |   ');
+    const wrappedDesc = d.description
+      ? (doc.splitTextToSize(pdfSafeText(d.description), usableW - 10) as string[])
+      : [];
+    const cardHeight = 11 + (metaLine ? 6 : 0) + (wrappedDesc.length > 0 ? wrappedDesc.length * 4.2 + 3 : 2);
+
+    if (y + cardHeight > pageHeight - 20) {
+      doc.addPage();
+      y = 18;
+    }
+
+    // Card shell
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(margin, y, usableW, cardHeight, 2, 2, 'FD');
+
+    // Navy Day Pill Header
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(margin, y, usableW, 8, 2, 2, 'F');
+    doc.rect(margin, y + 5, usableW, 3, 'F');
+
+    doc.setFillColor(56, 189, 248);
+    doc.roundedRect(margin + 3, y + 1.5, 16, 5, 1, 1, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`DAY ${d.day_no}`, margin + 11, y + 5, { align: 'center' });
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(255, 255, 255);
-    const destLabel = d.destination?.name ? ` [${d.destination.name}]` : '';
-    doc.text(pdfSafeText(`Day ${d.day_no}: ${d.title || 'Itinerary'}${destLabel}`), margin + 3, y + 4.8);
-    y += 9;
+    doc.text(pdfSafeText(d.title || 'Day Itinerary').slice(0, 56), margin + 22, y + 5.2);
 
-    const metaLine = [
-      d.hotel?.name ? `Hotel: ${d.hotel.name}` : '',
-      d.meals ? `Meals: ${d.meals}` : '',
-      d.transport ? `Transport: ${d.transport}` : '',
-    ].filter(Boolean).join('  |  ');
+    if (d.destination?.name) {
+      doc.setFontSize(7.8);
+      doc.setTextColor(186, 230, 253);
+      doc.text(pdfSafeText(d.destination.name), pageWidth - margin - 3.5, y + 5.1, { align: 'right' });
+    }
+
+    let innerY = y + 12;
 
     if (metaLine) {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(30, 58, 138);
-      doc.text(pdfSafeText(metaLine), margin + 2, y);
-      y += 5;
+      doc.text(pdfSafeText(metaLine).slice(0, 100), margin + 4, innerY);
+      innerY += 5.5;
     }
 
-    if (d.description) {
+    if (wrappedDesc.length > 0) {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.2);
+      doc.setFontSize(8.1);
       doc.setTextColor(51, 65, 85);
-      const wrapped = doc.splitTextToSize(pdfSafeText(d.description), usableW - 4) as string[];
-      doc.text(wrapped, margin + 2, y);
-      y += wrapped.length * 4.3 + 2;
+      doc.text(wrappedDesc, margin + 4, innerY);
     }
-    y += 3;
+
+    y += cardHeight + 4;
   });
 
-  addDocumentFooters(doc);
+  addDocumentFooters(doc, `Prepared by ${co.name}  |  Subject to availability at the time of booking.`);
   doc.save(`${pkg.package_code.replace(/\//g, '-')}-itinerary.pdf`);
 }

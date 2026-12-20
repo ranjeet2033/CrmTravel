@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { generateBookingVoucherPdf } from '../../utils/pdfDocuments';
+import { generateBookingVoucherPdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
+import { useCompanyQuery } from '../../api/useFoundationApi';
 import { Briefcase, Plus, Search, Download, Printer, FileText, Eye, CheckCircle2, ShieldCheck, Send, Edit3, Ban, X, UserPlus, ExternalLink, XCircle } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
@@ -71,6 +72,7 @@ export default function BookingsView() {
     page_size: 20,
   });
   const { data: detailRes } = useBookingDetailQuery(selectedId);
+  const { data: companyRes } = useCompanyQuery();
   const { data: quotesRes } = useQuotationsQuery({ status: 'accepted', page_size: 100 });
 
   const createMut = useCreateBookingMutation();
@@ -109,7 +111,7 @@ export default function BookingsView() {
 
   const downloadBookingVoucherPdf = () => {
     if (!detail) return;
-    generateBookingVoucherPdf(detail);
+    generateBookingVoucherPdf(detail, toPdfCompanyMeta(companyRes?.data));
   };
 
   const columns: ColumnDef<BookingRecord>[] = [

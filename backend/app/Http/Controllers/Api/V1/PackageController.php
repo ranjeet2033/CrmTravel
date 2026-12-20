@@ -70,13 +70,13 @@ class PackageController extends Controller
             'commission' => ['sometimes', 'numeric', 'min:0'],
         ]);
 
-        $company = Company::active();
-        if (Package::withTrashed()->where('company_id', $company->id)->where('package_code', $data['package_code'])->exists()) {
+        $companyId = $this->tenantCompanyId($request->user()) ?? Company::active()->id;
+        if (Package::withTrashed()->where('company_id', $companyId)->where('package_code', $data['package_code'])->exists()) {
             throw ValidationException::withMessages(['package_code' => ['Package code already exists.']]);
         }
 
         $pkg = Package::create([
-            'company_id' => $company->id,
+            'company_id' => $companyId,
             ...$data,
             'status' => 'draft',
             'approval_status' => 'pending',
@@ -91,7 +91,14 @@ class PackageController extends Controller
     public function show(Request $request, Package $package): JsonResponse
     {
         $this->ensureSameTenant($package, $request->user());
-        $package->load(['days.destination:id,name', 'days.hotel:id,name', 'services.vendor:id,name', 'destinations:id,name']);
+        $package->load([
+            'days.destination:id,name',
+            'days.hotel:id,name',
+            'services.vendor:id,name',
+            'services.hotel:id,name',
+            'services.vendorRate:id,service,room_category,meal_plan,rate,extra_person_rate,child_without_bed_rate',
+            'destinations:id,name',
+        ]);
         $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
 
         return response()->json(['data' => $this->formatPackageDetail($package, $canSeeCosts)]);
@@ -122,7 +129,14 @@ class PackageController extends Controller
         $this->auditService->log('package.update', 'package', $package->id, $before, $package->fresh()->toArray());
 
         $canSeeCosts = $request->user()->hasPermission('packages', 'reveal');
-        return response()->json(['data' => $this->formatPackageDetail($package->fresh(['days.destination:id,name', 'days.hotel:id,name', 'services.vendor:id,name', 'destinations:id,name']), $canSeeCosts)]);
+        return response()->json(['data' => $this->formatPackageDetail($package->fresh([
+            'days.destination:id,name',
+            'days.hotel:id,name',
+            'services.vendor:id,name',
+            'services.hotel:id,name',
+            'services.vendorRate:id,service,room_category,meal_plan,rate,extra_person_rate,child_without_bed_rate',
+            'destinations:id,name',
+        ]), $canSeeCosts)]);
     }
 
     public function destroy(Request $request, Package $package): JsonResponse
@@ -237,24 +251,48 @@ class PackageController extends Controller
         $data = $request->validate([
             'service_type' => ['required', 'in:hotel,transport,flight,activity,guide,visa,other'],
             'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'hotel_id' => ['nullable', 'uuid', 'exists:hotels,id'],
+            'vendor_rate_id' => ['nullable', 'uuid', 'exists:vendor_rates,id'],
             'tax_code_id' => ['nullable', 'uuid', 'exists:tax_codes,id'],
             'description' => ['required', 'string', 'max:255'],
+            'room_category' => ['nullable', 'string', 'max:100'],
+            'meal_plan' => ['nullable', 'in:EP,CP,MAP,AP'],
+            'vehicle_category' => ['nullable', 'string', 'max:100'],
+            'season_name' => ['nullable', 'string', 'max:60'],
             'quantity' => ['required', 'numeric', 'min:0.01'],
             'unit' => ['required', 'string', 'max:30'],
             'nights_days' => ['required', 'integer', 'min:1', 'max:90'],
+            'extra_persons' => ['sometimes', 'integer', 'min:0', 'max:50'],
             'unit_cost' => ['required', 'numeric', 'min:0'],
+            'extra_person_rate' => ['sometimes', 'numeric', 'min:0'],
+            'children_no_bed' => ['sometimes', 'integer', 'min:0', 'max:50'],
+            'child_count' => ['sometimes', 'integer', 'min:0', 'max:500'],
+            'child_without_bed_rate' => ['sometimes', 'numeric', 'min:0'],
+            'child_rate' => ['sometimes', 'numeric', 'min:0'],
             'taxable_treatment' => ['sometimes', 'in:standard,exempt,zero_rated'],
         ]);
 
         $totalCost = $this->pricingService->computeLineTotal(
             (string) $data['quantity'],
             (int) $data['nights_days'],
-            (string) $data['unit_cost']
+            (string) $data['unit_cost'],
+            (int) ($data['extra_persons'] ?? 0),
+            (string) ($data['extra_person_rate'] ?? '0.00'),
+            (int) ($data['children_no_bed'] ?? 0),
+            (string) ($data['child_without_bed_rate'] ?? '0.00'),
+            (int) ($data['child_count'] ?? 0),
+            (string) ($data['child_rate'] ?? '0.00')
         );
 
         $svc = PackageService::create([
             'package_id' => $package->id,
             ...$data,
+            'extra_persons' => (int) ($data['extra_persons'] ?? 0),
+            'extra_person_rate' => $data['extra_person_rate'] ?? '0.00',
+            'children_no_bed' => (int) ($data['children_no_bed'] ?? 0),
+            'child_count' => (int) ($data['child_count'] ?? 0),
+            'child_without_bed_rate' => $data['child_without_bed_rate'] ?? '0.00',
+            'child_rate' => $data['child_rate'] ?? '0.00',
             'total_cost' => $totalCost,
         ]);
 
@@ -263,7 +301,7 @@ class PackageController extends Controller
 
         return response()->json([
             'data' => [
-                'service' => $svc->fresh('vendor:id,name'),
+                'service' => $svc->fresh(['vendor:id,name', 'hotel:id,name']),
                 'totals' => $totals,
             ],
         ], 201);
@@ -275,12 +313,24 @@ class PackageController extends Controller
         $data = $request->validate([
             'service_type' => ['sometimes', 'in:hotel,transport,flight,activity,guide,visa,other'],
             'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'hotel_id' => ['nullable', 'uuid', 'exists:hotels,id'],
+            'vendor_rate_id' => ['nullable', 'uuid', 'exists:vendor_rates,id'],
             'tax_code_id' => ['nullable', 'uuid', 'exists:tax_codes,id'],
             'description' => ['sometimes', 'string', 'max:255'],
+            'room_category' => ['nullable', 'string', 'max:100'],
+            'meal_plan' => ['nullable', 'in:EP,CP,MAP,AP'],
+            'vehicle_category' => ['nullable', 'string', 'max:100'],
+            'season_name' => ['nullable', 'string', 'max:60'],
             'quantity' => ['sometimes', 'numeric', 'min:0.01'],
             'unit' => ['sometimes', 'string', 'max:30'],
             'nights_days' => ['sometimes', 'integer', 'min:1', 'max:90'],
+            'extra_persons' => ['sometimes', 'integer', 'min:0', 'max:50'],
             'unit_cost' => ['sometimes', 'numeric', 'min:0'],
+            'extra_person_rate' => ['sometimes', 'numeric', 'min:0'],
+            'children_no_bed' => ['sometimes', 'integer', 'min:0', 'max:50'],
+            'child_count' => ['sometimes', 'integer', 'min:0', 'max:500'],
+            'child_without_bed_rate' => ['sometimes', 'numeric', 'min:0'],
+            'child_rate' => ['sometimes', 'numeric', 'min:0'],
             'taxable_treatment' => ['sometimes', 'in:standard,exempt,zero_rated'],
         ]);
 
@@ -288,7 +338,13 @@ class PackageController extends Controller
         $svc->total_cost = $this->pricingService->computeLineTotal(
             (string) $svc->quantity,
             (int) $svc->nights_days,
-            (string) $svc->unit_cost
+            (string) $svc->unit_cost,
+            (int) ($svc->extra_persons ?? 0),
+            (string) ($svc->extra_person_rate ?? '0.00'),
+            (int) ($svc->children_no_bed ?? 0),
+            (string) ($svc->child_without_bed_rate ?? '0.00'),
+            (int) ($svc->child_count ?? 0),
+            (string) ($svc->child_rate ?? '0.00')
         );
         $svc->save();
 
@@ -297,7 +353,7 @@ class PackageController extends Controller
 
         return response()->json([
             'data' => [
-                'service' => $svc->fresh('vendor:id,name'),
+                'service' => $svc->fresh(['vendor:id,name', 'hotel:id,name']),
                 'totals' => $totals,
             ],
         ]);

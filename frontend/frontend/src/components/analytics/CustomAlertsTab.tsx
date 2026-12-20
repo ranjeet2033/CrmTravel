@@ -179,28 +179,9 @@ export const CustomAlertsTab: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="mt-3 space-y-1 text-xs text-gray-400">
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>
-                      Last Evaluated:{' '}
-                      <span className="text-gray-300">
-                        {alert.last_evaluated_at ? new Date(alert.last_evaluated_at).toLocaleString('en-IN') : 'Never'}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                    <span>
-                      Trigger Count:{' '}
-                      <span className="text-amber-400 font-bold">{alert.trigger_count ?? 0}</span>
-                    </span>
-                  </div>
-                </div>
-
-                {alert.channels && alert.channels.length > 0 && (
+                {alert.notification_channels && alert.notification_channels.length > 0 && (
                   <div className="mt-3 flex items-center gap-1.5 flex-wrap">
-                    {alert.channels.map((ch: string) => (
+                    {alert.notification_channels.map((ch: string) => (
                       <span
                         key={ch}
                         className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-blue-900/30 text-blue-300 border border-blue-500/20"

@@ -28,7 +28,8 @@ app.use(['/api/v1', '/api/workspaces'], async (req: Request, res: Response) => {
   try {
     const forwardHeaders: Record<string, string> = {};
     for (const [key, val] of Object.entries(req.headers)) {
-      if (val && typeof val === 'string' && !['host', 'content-length', 'connection'].includes(key.toLowerCase())) {
+      if (val && typeof val === 'string' &&
+          !['host', 'content-length', 'connection', 'transfer-encoding', 'keep-alive', 'upgrade', 'trailer', 'expect'].includes(key.toLowerCase())) {
         forwardHeaders[key] = val;
       }
     }
@@ -51,7 +52,6 @@ app.use(['/api/v1', '/api/workspaces'], async (req: Request, res: Response) => {
     }
 
     const laravelRes = await fetch(laravelUrl, { ...fetchOptions, redirect: 'manual' });
-    const contentType = laravelRes.headers.get('content-type') || '';
     res.status(laravelRes.status);
     laravelRes.headers.forEach((val, key) => {
       if (!['content-encoding', 'content-length', 'transfer-encoding'].includes(key.toLowerCase())) {

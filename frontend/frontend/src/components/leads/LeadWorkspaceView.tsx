@@ -5,13 +5,17 @@ import {
   Building2,
   Calendar,
   Clock,
+  Download,
+  Eye,
   Layers,
   Mail,
   MessageSquare,
   Phone,
   Plus,
+  Printer,
   Receipt,
   Send,
+  Sparkles,
   StickyNote,
   Truck,
   User,
@@ -47,13 +51,30 @@ import {
   useCreateReservationMutation,
   useGenerateVoucherMutation,
 } from '../../api/useStep9Api';
-import { usePostInvoiceMutation } from '../../api/useStep11Api';
+import { SalesInvoiceRecord, usePostInvoiceMutation } from '../../api/useStep11Api';
 import { useCreateReceiptMutation } from '../../api/useStep12Api';
 import { useVendorsQuery } from '../../api/useStep4Api';
 import { useMessageTemplatesQuery, useSendMessageMutation } from '../../api/useStep14Api';
-import { useUsersQuery } from '../../api/useFoundationApi';
+import { useCompanyQuery, useUsersQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, normalizeLeadType, toLocalDateInputValue } from '../../utils/formatters';
+import {
+  BrandedEmailPreviewCard,
+  GuestInvoicePreviewModal,
+  GuestVoucherPreviewData,
+  GuestVoucherPreviewModal,
+} from '../common/GuestDocumentPreviewModal';
+import {
+  buildGuestMailTemplate,
+  GUEST_MAIL_PRESETS,
+  GuestMailPresetKey,
+} from '../../utils/guestMailTemplates';
+import {
+  generateInvoicePdf,
+  generateQuotationPdf,
+  generateServiceVoucherPdf,
+  toPdfCompanyMeta,
+} from '../../utils/pdfDocuments';
 
 type WorkspaceTab =
   | 'proposals'
@@ -102,7 +123,8 @@ export default function LeadWorkspaceView() {
   const [proposalOpen, setProposalOpen] = useState(false);
   const [proposalForm, setProposalForm] = useState({
     package_id: '',
-    valid_until: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+    issue_date: toLocalDateInputValue(0),
+    valid_until: toLocalDateInputValue(7),
     service_type: 'Full Package',
     description: '',
     unit_rate: '',
@@ -114,6 +136,8 @@ export default function LeadWorkspaceView() {
   // Mail & WhatsApp compose
   const [mailSubject, setMailSubject] = useState('');
   const [mailBody, setMailBody] = useState('');
+  const [mailPreset, setMailPreset] = useState<GuestMailPresetKey | null>(null);
+  const [showMailPreview, setShowMailPreview] = useState(false);
   const [waTemplateId, setWaTemplateId] = useState('');
   const [waBody, setWaBody] = useState('');
 
@@ -144,10 +168,16 @@ export default function LeadWorkspaceView() {
   const [travNationality, setTravNationality] = useState('Indian');
   const [travDocRef, setTravDocRef] = useState('');
   const [voucherTypeByBooking, setVoucherTypeByBooking] = useState<Record<string, 'hotel' | 'transport' | 'activity' | 'package'>>({});
+  const [previewVoucher, setPreviewVoucher] = useState<GuestVoucherPreviewData | null>(null);
+  const [previewInvoice, setPreviewInvoice] = useState<SalesInvoiceRecord | null>(null);
 
   const { data: detailRes, isLoading, isError, refetch } = useLeadDetailQuery(id || null);
   const lead = detailRes?.data;
   const messages = detailRes?.meta?.messages || [];
+
+  const { data: companyRes } = useCompanyQuery();
+  const company = companyRes?.data;
+  const companyMeta = useMemo(() => toPdfCompanyMeta(company), [company]);
 
   const { data: usersRes } = useUsersQuery({ page_size: 100 });
   const { data: packagesRes } = usePackagesQuery({ page_size: 50 });
@@ -239,7 +269,8 @@ export default function LeadWorkspaceView() {
   const handleOpenProposalModal = () => {
     setProposalForm({
       package_id: packages[0]?.id || '',
-      valid_until: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+      issue_date: toLocalDateInputValue(0),
+      valid_until: toLocalDateInputValue(7),
       service_type: lead.service_type || 'Full Package',
       description: `${destinationLabel} (${lead.adults}A/${lead.children}C)`,
       unit_rate: lead.budget || '25000',
@@ -252,15 +283,24 @@ export default function LeadWorkspaceView() {
 
   const handleCreateProposal = async (e: React.FormEvent) => {
     e.preventDefault();
+    const issueDate = proposalForm.issue_date || toLocalDateInputValue(0);
+    if (proposalForm.valid_until && proposalForm.valid_until < issueDate) {
+      addToast('Valid Until date must be on or after Issue Date.', 'error');
+      return;
+    }
+    const travelStart = lead.travel_start ? lead.travel_start.slice(0, 10) : undefined;
+    const rawTravelEnd = lead.travel_end ? lead.travel_end.slice(0, 10) : undefined;
+    const travelEnd = rawTravelEnd && (!travelStart || rawTravelEnd >= travelStart) ? rawTravelEnd : undefined;
     try {
       await createQuoteMut.mutateAsync({
         lead_id: lead.id,
         customer_id: lead.customer_id || undefined,
-        agent_id: lead.lead_type === 'B2B' ? lead.agent_id || undefined : undefined,
+        agent_id: normalizeLeadType(lead.lead_type) === 'B2B' ? lead.agent_id || undefined : undefined,
         package_id: proposalForm.package_id || undefined,
+        issue_date: issueDate,
         valid_until: proposalForm.valid_until,
-        travel_start: lead.travel_start ? lead.travel_start.slice(0, 10) : undefined,
-        travel_end: lead.travel_end ? lead.travel_end.slice(0, 10) : undefined,
+        travel_start: travelStart,
+        travel_end: travelEnd,
         terms: proposalForm.terms,
         items: [
           {
@@ -288,7 +328,7 @@ export default function LeadWorkspaceView() {
       }
       await createBookingMut.mutateAsync({
         quotation_id: quotationId,
-        booking_type: lead.lead_type,
+        booking_type: normalizeLeadType(lead.lead_type),
       });
       addToast('Booking created and Query marked Confirmed!', 'success');
       refetch();
@@ -307,7 +347,8 @@ export default function LeadWorkspaceView() {
       await sendMsgMut.mutateAsync({
         recipient: lead.email,
         channel: 'email',
-        body: mailSubject ? `Subject: ${mailSubject}\n\n${mailBody}` : mailBody,
+        subject: mailSubject.trim() || undefined,
+        body: mailBody,
         related_type: 'lead',
         related_id: lead.id,
       });
@@ -401,8 +442,8 @@ export default function LeadWorkspaceView() {
                 <ArrowLeft className="h-4 w-4" />
               </Link>
               <h1 className="text-xl font-extrabold font-display tracking-tight">Query ID: {lead.lead_no}</h1>
-              <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${lead.lead_type === 'B2B' ? 'bg-violet-100 text-violet-900 border border-violet-300 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30' : 'bg-sky-100 text-sky-900 border border-sky-300 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'}`}>
-                {lead.lead_type === 'B2B' ? 'B2B Agent' : 'B2C Client'}
+              <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${normalizeLeadType(lead.lead_type) === 'B2B' ? 'bg-violet-100 text-violet-900 border border-violet-300 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30' : 'bg-sky-100 text-sky-900 border border-sky-300 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'}`}>
+                {normalizeLeadType(lead.lead_type) === 'B2B' ? 'B2B Agent' : 'B2C Client'}
               </span>
               <StatusBadge status={lead.status} />
               {lead.priority === 'urgent' || lead.priority === 'high' ? (
@@ -569,7 +610,7 @@ export default function LeadWorkspaceView() {
               </div>
             </div>
 
-            {lead.lead_type === 'B2B' && lead.agent && (
+            {normalizeLeadType(lead.lead_type) === 'B2B' && lead.agent && (
               <div className="pt-2 border-t border-slate-800/70 space-y-1.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                   <Building2 className="h-3.5 w-3.5 text-violet-400" /> Related B2B Agency
@@ -692,7 +733,7 @@ export default function LeadWorkspaceView() {
                   <div>
                     <h3 className="text-sm font-bold">Proposals & Quotations</h3>
                     <p className="text-xs text-slate-400">
-                      {lead.lead_type === 'B2B'
+                      {normalizeLeadType(lead.lead_type) === 'B2B'
                         ? 'Build & send B2B quotations; Agent can accept on /agent/quotations or staff can record acceptance.'
                         : 'Create multi-option proposals, send to client, accept, and convert directly into a booking.'}
                     </p>
@@ -741,17 +782,23 @@ export default function LeadWorkspaceView() {
                           <StatusBadge status={q.status} />
                         </div>
 
-                        <div className="text-xs text-slate-400 space-y-1">
-                          <div>Valid Until: <span className="font-mono">{formatDate(q.valid_until)}</span></div>
-                          <div>Dates: <span className="font-mono">{formatDate(q.travel_start)} → {formatDate(q.travel_end)}</span></div>
+                        <div className="text-xs text-slate-400 space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                            <div>Valid Until: <span className="font-mono font-semibold">{formatDate(q.valid_until)}</span></div>
+                            <div>Pax: <span className="font-mono font-semibold">{lead.adults}A / {lead.children}C / {lead.infants}I</span></div>
+                          </div>
+                          <div>Dates: <span className="font-mono">{formatDate(q.travel_start || lead.travel_start)} → {formatDate(q.travel_end || lead.travel_end)}</span></div>
                           {q.items && q.items.length > 0 && (
-                            <div className="pt-1 space-y-0.5">
+                            <div className="pt-1.5 border-t border-slate-500/20 space-y-1">
                               {q.items.slice(0, 3).map((it) => (
                                 <div key={it.id} className="flex justify-between text-[11px]">
                                   <span className="truncate pr-2">{it.description}</span>
                                   <MoneyText value={it.total} />
                                 </div>
                               ))}
+                              {q.items.length > 3 && (
+                                <div className="text-[10px] text-slate-400">+{q.items.length - 3} more itinerary line(s)</div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -768,6 +815,39 @@ export default function LeadWorkspaceView() {
                           >
                             <Layers className="h-3 w-3" /> Open Builder
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              generateQuotationPdf(
+                                {
+                                  quotation_no: q.quotation_no,
+                                  revision_no: q.revision_no,
+                                  title: q.package?.name || `${destinationLabel} Custom Proposal`,
+                                  valid_until: q.valid_until,
+                                  travel_start: q.travel_start || lead.travel_start,
+                                  travel_end: q.travel_end || lead.travel_end,
+                                  status: q.status,
+                                  destinations_route: destinationLabel,
+                                  pax_adults: lead.adults,
+                                  pax_children: lead.children,
+                                  pax_infants: lead.infants,
+                                  grand_total: q.grand_total,
+                                  isB2B: normalizeLeadType(lead.lead_type) === 'B2B',
+                                  agent: lead.agent ? { trading_name: lead.agent.trading_name } : null,
+                                  customer: lead.customer ? { name: lead.customer.name } : { name: lead.contact_name },
+                                  lead: { contact_name: lead.contact_name, mobile: lead.mobile },
+                                  items: (q.items || []).map((it) => ({
+                                    description: it.description,
+                                    total: it.total,
+                                  })),
+                                },
+                                companyMeta
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg border border-sky-500/40 text-sky-500 hover:bg-sky-500/10 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Download className="h-3 w-3" /> PDF
+                          </button>
                           {q.status === 'draft' && can('quotations', 'edit') && (
                             <button
                               type="button"
@@ -857,10 +937,63 @@ export default function LeadWorkspaceView() {
             {activeTab === 'mails' && (
               <div className="space-y-4">
                 <form onSubmit={handleSendMail} className={`p-4 rounded-xl border space-y-3 ${subCardBg}`}>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Compose Mail</h3>
-                    <span className="text-xs font-mono text-slate-400">To: {lead.email || 'No email on query'}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Compose Guest Mail</h3>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Pick a 1-click travel template or craft a branded client email.</p>
+                    </div>
+                    <span className="text-xs font-mono px-2.5 py-1 rounded-lg border border-slate-500/30 text-slate-400">
+                      To: {lead.email || 'No email on query'}
+                    </span>
                   </div>
+
+                  {/* 1-Click Guest Email Presets */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1 mr-1">
+                      <Sparkles className="h-3 w-3 text-sky-400" /> Quick Presets:
+                    </span>
+                    {GUEST_MAIL_PRESETS.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => {
+                          const latestQuote = lead.quotations?.[0];
+                          const latestBooking = lead.bookings?.[0];
+                          const latestVoucher = latestBooking?.vouchers?.[0];
+                          const latestInvoice = latestBooking?.invoices?.[0];
+                          const tpl = buildGuestMailTemplate(preset.key, {
+                            guestName: lead.agent?.trading_name || lead.customer?.name || lead.contact_name,
+                            companyName: companyMeta.name,
+                            leadNo: lead.lead_no,
+                            destination: destinationLabel,
+                            travelStart: latestQuote?.travel_start || lead.travel_start,
+                            travelEnd: latestQuote?.travel_end || lead.travel_end,
+                            paxSummary: `${lead.adults} Adult(s), ${lead.children} Child(ren), ${lead.infants} Infant(s)`,
+                            quotationNo: latestQuote?.quotation_no,
+                            quotationTotal: latestQuote?.grand_total,
+                            validUntil: latestQuote?.valid_until,
+                            bookingNo: latestBooking?.booking_no,
+                            voucherNo: latestVoucher?.voucher_no,
+                            hotelName: latestVoucher?.reservation?.hotel?.name || latestBooking?.reservations?.[0]?.hotel?.name,
+                            invoiceNo: latestInvoice?.invoice_no,
+                            invoiceTotal: latestInvoice?.grand_total,
+                            supportPhone: companyMeta.phone,
+                          });
+                          setMailPreset(preset.key);
+                          setMailSubject(tpl.subject);
+                          setMailBody(tpl.body);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          mailPreset === preset.key
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'border-slate-500/30 hover:border-blue-500/50 text-slate-300'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <input
                     placeholder="Subject"
                     value={mailSubject}
@@ -869,18 +1002,36 @@ export default function LeadWorkspaceView() {
                   />
                   <textarea
                     required
-                    rows={4}
+                    rows={6}
                     placeholder="Write email message..."
                     value={mailBody}
                     onChange={(e) => setMailBody(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs leading-relaxed ${inputBg}`}
                   />
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowMailPreview((prev) => !prev)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-500/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-sky-400" />
+                      {showMailPreview ? 'Hide Guest Preview' : 'Preview Guest Inbox'}
+                    </button>
                     <button type="submit" disabled={!lead.email || sendMsgMut.isPending} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer">
                       <Send className="h-3.5 w-3.5" /> Send Email
                     </button>
                   </div>
                 </form>
+
+                {showMailPreview && (
+                  <BrandedEmailPreviewCard
+                    companyName={companyMeta.name}
+                    toEmail={lead.email}
+                    subject={mailSubject}
+                    body={mailBody}
+                    highlightPill={mailPreset ? GUEST_MAIL_PRESETS.find((x) => x.key === mailPreset)?.tag : 'Guest Desk'}
+                  />
+                )}
 
                 <div className="space-y-2">
                   {emailMessages.length === 0 ? (
@@ -1161,7 +1312,7 @@ export default function LeadWorkspaceView() {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge status={b.financial_status} />
                             <StatusBadge status={b.operations_status} />
-                            {can('invoices', 'create') && (b.booking_type === 'B2B' ? lead.agent_id : lead.customer_id) && (
+                            {can('invoices', 'create') && (normalizeLeadType(b.booking_type) === 'B2B' ? lead.agent_id : lead.customer_id) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1184,15 +1335,15 @@ export default function LeadWorkspaceView() {
                           <form
                             onSubmit={async (e) => {
                               e.preventDefault();
-                              const partyType = b.booking_type === 'B2B' ? 'agent' : 'customer';
-                              const partyId = b.booking_type === 'B2B' ? lead.agent_id : lead.customer_id;
+                              const partyType = normalizeLeadType(b.booking_type) === 'B2B' ? 'agent' : 'customer';
+                              const partyId = normalizeLeadType(b.booking_type) === 'B2B' ? lead.agent_id : lead.customer_id;
                               if (!partyId) {
                                 addToast('Missing Customer/Agent profile for receipt.', 'error');
                                 return;
                               }
                               try {
                                 await createReceiptMut.mutateAsync({
-                                  receipt_date: new Date().toISOString().slice(0, 10),
+                                  receipt_date: toLocalDateInputValue(0),
                                   party_type: partyType,
                                   party_id: partyId,
                                   booking_id: b.id,
@@ -1317,8 +1468,8 @@ export default function LeadWorkspaceView() {
                                 type="button"
                                 onClick={() => {
                                   setResBookingId(resBookingId === b.id ? null : b.id);
-                                  setResCheckIn(lead.travel_start ? lead.travel_start.slice(0, 10) : new Date().toISOString().slice(0, 10));
-                                  setResCheckOut(lead.travel_end ? lead.travel_end.slice(0, 10) : new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+                                  setResCheckIn(lead.travel_start ? lead.travel_start.slice(0, 10) : toLocalDateInputValue(0));
+                                  setResCheckOut(lead.travel_end ? lead.travel_end.slice(0, 10) : toLocalDateInputValue(1));
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-semibold cursor-pointer"
                               >
@@ -1581,16 +1732,71 @@ export default function LeadWorkspaceView() {
                           )}
                         </div>
                         <div>
-                          <div className="font-semibold text-[11px] text-slate-400 mb-1">Vouchers ({b.vouchers?.length || 0})</div>
+                          <div className="font-semibold text-[11px] text-slate-400 mb-2">Vouchers ({b.vouchers?.length || 0})</div>
                           {(b.vouchers || []).length === 0 ? (
                             <p className="text-slate-400">No vouchers generated yet.</p>
                           ) : (
-                            b.vouchers!.map((v) => (
-                              <div key={v.id} className="flex justify-between py-1">
-                                <span className="font-mono">{v.voucher_no} ({v.voucher_type})</span>
-                                <StatusBadge status={v.status} />
-                              </div>
-                            ))
+                            <div className="space-y-2">
+                              {b.vouchers!.map((v) => {
+                                const voucherPayload: GuestVoucherPreviewData = {
+                                  id: v.id,
+                                  voucher_no: v.voucher_no,
+                                  voucher_type: v.voucher_type,
+                                  issued_at: v.issued_at,
+                                  status: v.status,
+                                  booking_id: b.id,
+                                  booking: {
+                                    booking_no: b.booking_no,
+                                    booking_type: b.booking_type,
+                                    travel_start: lead.travel_start,
+                                    travel_end: lead.travel_end,
+                                    customer: lead.customer
+                                      ? { name: lead.customer.name, mobile: lead.customer.mobile }
+                                      : { name: lead.contact_name, mobile: lead.mobile },
+                                    agent: lead.agent ? { trading_name: lead.agent.trading_name } : null,
+                                    travellers: b.travellers,
+                                    services: b.services,
+                                  },
+                                  reservation: v.reservation || null,
+                                };
+                                return (
+                                  <div
+                                    key={v.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-700/40"
+                                  >
+                                    <div className="space-y-0.5 min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-mono font-bold text-xs">{v.voucher_no}</span>
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-sky-500/15 text-sky-400">
+                                          {v.voucher_type}
+                                        </span>
+                                        <StatusBadge status={v.status} />
+                                      </div>
+                                      <div className="text-[11px] text-slate-400 truncate">
+                                        {v.reservation?.hotel?.name || v.reservation?.supplier?.name || destinationLabel}
+                                        {v.reservation?.confirmation_no ? ` · Conf# ${v.reservation.confirmation_no}` : ''}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewVoucher(voucherPayload)}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-500/40 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Printer className="h-3 w-3" /> Preview
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => generateServiceVoucherPdf(voucherPayload, companyMeta)}
+                                        className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Download className="h-3 w-3" /> PDF
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -1631,35 +1837,94 @@ export default function LeadWorkspaceView() {
                       {(b.invoices || []).length === 0 ? (
                         <p className="text-slate-400">No invoices generated yet.</p>
                       ) : (
-                        b.invoices!.map((inv) => (
-                          <div key={inv.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-lg border border-slate-700/40">
-                            <div>
-                              <div className="font-mono font-semibold">{inv.invoice_no || 'Draft Invoice'}</div>
-                              <div className="text-[11px] text-slate-400">{formatDate(inv.invoice_date)}</div>
-                            </div>
-                            <div className="flex items-center gap-2.5">
-                              <MoneyText value={inv.grand_total} />
-                              <StatusBadge status={inv.status} />
-                              {inv.status === 'draft' && can('invoices', 'post') && (
+                        b.invoices!.map((inv) => {
+                          const invoicePayload: SalesInvoiceRecord = {
+                            id: inv.id,
+                            booking_id: b.id,
+                            customer_id: lead.customer_id || null,
+                            agent_id: lead.agent_id || null,
+                            invoice_no: inv.invoice_no,
+                            invoice_type: (inv.invoice_type as 'B2C' | 'B2B') || normalizeLeadType(b.booking_type),
+                            invoice_date: inv.invoice_date,
+                            due_date: inv.due_date || null,
+                            place_of_supply: inv.place_of_supply || company?.state_code || '27',
+                            taxable_total: String(inv.taxable_total ?? inv.grand_total),
+                            tax_total: String(inv.tax_total ?? '0.00'),
+                            grand_total: String(inv.grand_total),
+                            status: (inv.status as 'draft' | 'posted' | 'cancelled'),
+                            journal_entry_id: null,
+                            posted_at: null,
+                            booking: { id: b.id, booking_no: b.booking_no },
+                            customer: lead.customer
+                              ? { id: lead.customer.id, name: lead.customer.name }
+                              : { id: lead.customer_id || '', name: lead.contact_name },
+                            agent: lead.agent
+                              ? { id: lead.agent.id, trading_name: lead.agent.trading_name }
+                              : null,
+                            items: (inv.items || []).map((it) => ({
+                              ...it,
+                              rate: it.rate ?? it.taxable_value,
+                              tax_code_id: '',
+                              cess: '0.00',
+                            })),
+                          };
+                          return (
+                            <div key={inv.id} className="flex flex-wrap justify-between items-center gap-2 p-3 rounded-xl border border-slate-700/40">
+                              <div className="space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono font-bold text-xs">{inv.invoice_no || 'Draft Invoice'}</span>
+                                  {inv.invoice_type && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/15 text-indigo-400">
+                                      {inv.invoice_type}
+                                    </span>
+                                  )}
+                                  <StatusBadge status={inv.status} />
+                                </div>
+                                <div className="text-[11px] text-slate-400 flex flex-wrap gap-3">
+                                  <span>Date: {formatDate(inv.invoice_date)}</span>
+                                  {inv.due_date && <span>Due: {formatDate(inv.due_date)}</span>}
+                                  {inv.tax_total !== undefined && <span>GST: <MoneyText value={inv.tax_total} /></span>}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="font-bold text-sm mr-1">
+                                  <MoneyText value={inv.grand_total} />
+                                </div>
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await postInvoiceMut.mutateAsync(inv.id);
-                                      addToast('Invoice posted to ledger.', 'success');
-                                      refetch();
-                                    } catch (err: unknown) {
-                                      addToast(err instanceof Error ? err.message : 'Failed to post invoice', 'error');
-                                    }
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  onClick={() => setPreviewInvoice(invoicePayload)}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-500/40 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                                 >
-                                  Post Invoice
+                                  <Printer className="h-3 w-3" /> Preview
                                 </button>
-                              )}
+                                <button
+                                  type="button"
+                                  onClick={() => generateInvoicePdf(invoicePayload, companyMeta)}
+                                  className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Download className="h-3 w-3" /> PDF
+                                </button>
+                                {inv.status === 'draft' && can('invoices', 'post') && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await postInvoiceMut.mutateAsync(inv.id);
+                                        addToast('Invoice posted to ledger.', 'success');
+                                        refetch();
+                                      } catch (err: unknown) {
+                                        addToast(err instanceof Error ? err.message : 'Failed to post invoice', 'error');
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Post Invoice
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   ))
@@ -1669,6 +1934,21 @@ export default function LeadWorkspaceView() {
           </div>
         </div>
       </div>
+
+      {previewVoucher && (
+        <GuestVoucherPreviewModal
+          voucher={previewVoucher}
+          company={company}
+          onClose={() => setPreviewVoucher(null)}
+        />
+      )}
+      {previewInvoice && (
+        <GuestInvoicePreviewModal
+          invoice={previewInvoice}
+          company={company}
+          onClose={() => setPreviewInvoice(null)}
+        />
+      )}
 
       {/* Status Note Modal */}
       {statusPrompt && (
@@ -1734,12 +2014,35 @@ export default function LeadWorkspaceView() {
                   ))}
                 </select>
               </FormField>
+              <FormField label="Service Type" required>
+                <input required value={proposalForm.service_type} onChange={(e) => setProposalForm({ ...proposalForm, service_type: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+              </FormField>
               <div className="grid grid-cols-2 gap-3">
-                <FormField label="Service Type" required>
-                  <input required value={proposalForm.service_type} onChange={(e) => setProposalForm({ ...proposalForm, service_type: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                <FormField label="Issue Date" required>
+                  <input
+                    required
+                    type="date"
+                    value={proposalForm.issue_date}
+                    onChange={(e) => {
+                      const nextIssue = e.target.value;
+                      setProposalForm((prev) => ({
+                        ...prev,
+                        issue_date: nextIssue,
+                        valid_until: prev.valid_until && nextIssue && prev.valid_until < nextIssue ? nextIssue : prev.valid_until,
+                      }));
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                  />
                 </FormField>
                 <FormField label="Valid Until" required>
-                  <input required type="date" value={proposalForm.valid_until} onChange={(e) => setProposalForm({ ...proposalForm, valid_until: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                  <input
+                    required
+                    type="date"
+                    min={proposalForm.issue_date || undefined}
+                    value={proposalForm.valid_until}
+                    onChange={(e) => setProposalForm({ ...proposalForm, valid_until: e.target.value })}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                  />
                 </FormField>
               </div>
               <FormField label="Proposal Line Description" required>

@@ -36,7 +36,7 @@ import {
   useSuggestAiKnowledgeAnswer,
   useBulkUpdateTickets,
 } from '../../hooks/useCustomerSuccess';
-import { useTickets, useCreateTicket, useResolveTicket, useSendTicketMessage } from '../../hooks/useSupport';
+import { useTickets, useCreateTicket, useResolveTicket, useSendTicketMessage } from '../../hooks/useSupportTickets';
 
 export const CustomerSupportSuccessHubView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'tickets' | 'health_scores' | 'contracts' | 'feedback' | 'kb'>('tickets');
@@ -86,7 +86,7 @@ export const CustomerSupportSuccessHubView: React.FC = () => {
   const [kbQuery, setKbQuery] = useState('');
   const [aiSuggestion, setAiSuggestion] = useState<any>(null);
 
-  const tickets = (ticketsData as any)?.data || [];
+  const tickets = ticketsData || [];
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,7 +283,7 @@ export const CustomerSupportSuccessHubView: React.FC = () => {
                             <button
                               onClick={() => {
                                 const notes = prompt('Enter resolution notes:');
-                                if (notes) resolveTicketMut.mutate({ id: t.id, resolution_notes: notes });
+                                if (notes) resolveTicketMut.mutate({ id: t.id, resolutionNotes: notes });
                               }}
                               className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-medium"
                             >

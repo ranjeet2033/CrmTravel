@@ -132,7 +132,7 @@ class EnterpriseVoiceTelephonyTest extends TestCase
             ->assertJson([
                 'success' => true,
                 'status' => 'connected',
-                'provider' => 'exotel',
+                'data' => ['provider' => 'exotel'],
             ]);
 
         $this->assertDatabaseHas('telephony_provider_logs', [

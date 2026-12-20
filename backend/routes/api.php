@@ -178,7 +178,13 @@ Route::prefix('v1')->group(function () {
         Route::delete('vendors/{vendor}', [VendorController::class, 'destroy'])->middleware('permission:suppliers,administer');
         Route::post('vendors/{vendor}/verify', [VendorController::class, 'verify'])->middleware('permission:suppliers,edit');
         Route::post('vendors/{vendor}/approve', [VendorController::class, 'approve'])->middleware('permission:suppliers,approve');
+        Route::get('vendor-rates/hotels', [VendorController::class, 'hotelRates'])->middleware('permission:suppliers,view');
+        Route::get('vendor-rates/transport', [VendorController::class, 'transportRates'])->middleware('permission:suppliers,view');
+        Route::get('vendor-rates/activities', [VendorController::class, 'activityRates'])->middleware('permission:suppliers,view');
         Route::post('vendors/{vendor}/rates', [VendorController::class, 'addRate'])->middleware('permission:suppliers,edit');
+        Route::post('vendors/{vendor}/rates/batch', [VendorController::class, 'addRateBatch'])->middleware('permission:suppliers,edit');
+        Route::match(['put', 'patch'], 'vendors/{vendor}/rates/{rate}', [VendorController::class, 'updateRate'])->middleware('permission:suppliers,edit');
+        Route::delete('vendors/{vendor}/rates/{rate}', [VendorController::class, 'destroyRate'])->middleware('permission:suppliers,edit');
         Route::post('vendors/{vendor}/bank-change', [VendorController::class, 'requestBankChange'])->middleware('permission:suppliers,edit');
         Route::post('vendors/{vendor}/bank-change/{bankChange}/verify', [VendorController::class, 'verifyBankChange'])->middleware('permission:suppliers,approve');
         Route::get('vendors/{vendor}/reveal-bank', [VendorController::class, 'revealBank'])->middleware('permission:suppliers,reveal');

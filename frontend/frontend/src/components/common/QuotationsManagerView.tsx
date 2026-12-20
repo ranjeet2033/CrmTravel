@@ -448,15 +448,14 @@ export default function QuotationsManagerView({ theme = 'dark' }: QuotationsMana
                       </td>
                       <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          <a
-                            href={api.getQuotationPdfUrl(quote.id)}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => void api.openPrintPreview('quotation', quote.id)}
                             className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white transition"
                             title="View / Print Proposal"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                          </a>
+                          </button>
                           {quote.status !== 'accepted' && (
                             <button
                               onClick={() => handleConvertToInvoice(quote.id)}
@@ -506,14 +505,13 @@ export default function QuotationsManagerView({ theme = 'dark' }: QuotationsMana
             </div>
 
             <div className="flex items-center gap-2">
-              <a
-                href={api.getQuotationPdfUrl(selectedQuotation.id)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => void api.openPrintPreview('quotation', selectedQuotation.id)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition"
               >
                 <Printer className="w-3.5 h-3.5" /> Print / PDF
-              </a>
+              </button>
 
               {selectedQuotation.status !== 'accepted' && (
                 <button

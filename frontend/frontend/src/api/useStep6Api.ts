@@ -39,15 +39,28 @@ export interface PackageServiceRecord {
   id: string;
   service_type: string;
   vendor_id: string | null;
+  hotel_id?: string | null;
+  vendor_rate_id?: string | null;
   tax_code_id?: string | null;
   description: string;
+  room_category?: string | null;
+  meal_plan?: string | null;
+  vehicle_category?: string | null;
+  season_name?: string | null;
   quantity: string;
   unit: string;
   nights_days: number;
+  extra_persons?: number;
   unit_cost: string;
+  extra_person_rate?: string;
+  children_no_bed?: number;
+  child_count?: number;
+  child_without_bed_rate?: string;
+  child_rate?: string;
   taxable_treatment: string;
   total_cost: string;
   vendor?: { id: string; name: string } | null;
+  hotel?: { id: string; name: string } | null;
 }
 
 export interface PackageTotals {

@@ -91,7 +91,7 @@ class HrmEnterpriseManagementTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_employees_with_auto_generated_employee_id_and_initializes_leave_balances(): void
     {
         Sanctum::actingAs($this->hrUser);
@@ -137,7 +137,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals(15.0, $ptoBalance->balance_days);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_protects_sensitive_employee_data_from_unauthorized_users(): void
     {
         $employee = Employee::create([
@@ -164,7 +164,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals('VIP Contact', $hrRes->json('data.emergency_contact.name'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_manages_departments_and_organization_hierarchy(): void
     {
         Sanctum::actingAs($this->hrUser);
@@ -199,7 +199,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals('Engineering VP', $departments[0]['head']['name']);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_handles_employee_department_transfer_and_records_audit_history(): void
     {
         Sanctum::actingAs($this->hrUser);
@@ -245,7 +245,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals($managerB->id, $emp->reporting_manager_id);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_handles_shift_rules_grace_period_and_late_attendance_calculations(): void
     {
         $shift = Shift::create([
@@ -306,7 +306,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals('half_day', $checkOutHalfDay->json('data.status'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_enforces_attendance_correction_workflow_with_reviewer_authorization(): void
     {
         $emp = Employee::create([
@@ -345,7 +345,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals($this->hrUser->id, $attendance->approved_by_user_id);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_manages_leave_requests_deducts_balances_and_prevents_exceeding_entitlement(): void
     {
         $ptoType = LeaveType::where('tenant_id', $this->tenantA->id)->where('code', 'PTO')->first();
@@ -413,7 +413,7 @@ class HrmEnterpriseManagementTest extends TestCase
         $this->assertEquals(10.0, (float) $balance->balance_days);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_manual_leave_balance_adjustments_with_audit_trail(): void
     {
         $ptoType = LeaveType::where('tenant_id', $this->tenantA->id)->where('code', 'PTO')->first();
@@ -454,7 +454,7 @@ class HrmEnterpriseManagementTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_cross_tenant_isolation_on_hrm_records(): void
     {
         $empA = Employee::create([

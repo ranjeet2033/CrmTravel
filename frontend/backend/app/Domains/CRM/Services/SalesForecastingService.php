@@ -142,6 +142,8 @@ class SalesForecastingService
 
         return [
             'timeframe' => $timeframe,
+            'total_open_pipeline_value' => round($unweightedPipelineValue, 2),
+            'total_weighted_forecast' => round($weightedForecastValue, 2),
             'unweighted_pipeline' => round($unweightedPipelineValue, 2),
             'weighted_forecast' => round($weightedForecastValue, 2),
             'committed_forecast' => round($committedValue, 2),

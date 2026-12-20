@@ -229,7 +229,7 @@ export default function RoleManagementMatrixView({ theme = 'dark' }: RoleManagem
       setSaving(true);
       const permissionsPayload: CrmRolePermissionItem[] = [];
 
-      Object.entries(matrixState).forEach(([key, val]) => {
+      Object.entries<{ allowed: boolean; data_scope: string }>(matrixState).forEach(([key, val]) => {
         if (val.allowed) {
           const [module, action] = key.split(':');
           permissionsPayload.push({
@@ -405,12 +405,12 @@ export default function RoleManagementMatrixView({ theme = 'dark' }: RoleManagem
   // Filtered modules by permission search
   const filteredModules = useMemo(() => {
     if (!metadata) return [];
-    const entries = Object.entries(metadata.modules);
+    const entries = Object.entries<string>(metadata.modules);
     if (!permSearch) return entries;
 
     return entries.filter(([modKey, modLabel]) => {
       const matchMod = modLabel.toLowerCase().includes(permSearch.toLowerCase()) || modKey.toLowerCase().includes(permSearch.toLowerCase());
-      const matchAct = Object.entries(metadata.actions).some(([actKey, actLabel]) =>
+      const matchAct = Object.entries<string>(metadata.actions).some(([actKey, actLabel]) =>
         actLabel.toLowerCase().includes(permSearch.toLowerCase()) || actKey.toLowerCase().includes(permSearch.toLowerCase())
       );
       return matchMod || matchAct;
@@ -418,7 +418,7 @@ export default function RoleManagementMatrixView({ theme = 'dark' }: RoleManagem
   }, [metadata, permSearch]);
 
   const totalAssignedActions = useMemo(() => {
-    return Object.values(matrixState).filter(v => v.allowed).length;
+    return Object.values<{ allowed: boolean; data_scope: string }>(matrixState).filter(v => v.allowed).length;
   }, [matrixState]);
 
   return (
@@ -783,7 +783,7 @@ export default function RoleManagementMatrixView({ theme = 'dark' }: RoleManagem
                       {isExpanded && metadata && (
                         <div className="p-4 pt-2 border-t border-slate-800/80 bg-slate-900/30">
                           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                            {Object.entries(metadata.actions).map(([actKey, actLabel]) => {
+                            {Object.entries<string>(metadata.actions).map(([actKey, actLabel]) => {
                               const key = `${modKey}:${actKey}`;
                               const isChecked = matrixState[key]?.allowed || false;
 

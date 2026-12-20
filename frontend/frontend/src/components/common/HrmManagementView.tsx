@@ -1551,7 +1551,7 @@ export const HrmManagementView: React.FC<HrmManagementViewProps> = ({ theme }) =
                 employeeGoals.map((goal) => (
                   <div key={goal.id} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-700/50 space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className={`font-semibold ${textPrimary}`}>{goal.title}</span>
+                      <span className={`font-semibold ${textPrimary}`}>{goal.title || goal.metric_name}</span>
                       <span className="text-[10px] uppercase font-bold text-emerald-600">{goal.status}</span>
                     </div>
                     <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2">

@@ -381,7 +381,8 @@ class ProductInventoryModuleTest extends TestCase
             ]);
 
         $grnRes->assertStatus(200);
-        $this->assertEquals('received', $grnRes->json('data.status'));
+        $this->assertEquals('accepted', $grnRes->json('data.status'));
+        $this->assertDatabaseHas('purchase_orders', ['id' => $poId, 'status' => 'received']);
 
         // Stock after GRN should be 20
         $this->assertEquals(20, $product->fresh()->total_stock);

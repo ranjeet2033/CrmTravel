@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Models\Company;
 use App\Models\Hotel;
 use App\Models\ItineraryLibraryItem;
 use App\Models\Lead;
@@ -20,9 +19,11 @@ use App\Services\AuditService;
 use App\Services\NumberingService;
 use App\Services\CommunicationService;
 use App\Services\QuotationService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -66,15 +67,17 @@ class QuotationController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $companyId = $this->tenantCompanyId($user);
         $data = $request->validate([
             'lead_id' => ['nullable', 'uuid', 'exists:leads,id', 'required_without_all:customer_id,agent_id'],
-            'customer_id' => ['nullable', 'uuid', 'exists:customers,id', 'required_without_all:lead_id,agent_id'],
-            'agent_id' => ['nullable', 'uuid', 'exists:agents,id', 'required_without_all:lead_id,customer_id'],
+            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('company_id', $companyId)->withoutTrashed(), 'required_without_all:lead_id,agent_id'],
+            'agent_id' => ['nullable', 'uuid', Rule::exists('agents', 'id')->where('company_id', $companyId)->withoutTrashed(), 'required_without_all:lead_id,customer_id'],
             'package_id' => ['nullable', 'uuid', 'exists:packages,id'],
-            'issue_date' => ['required', 'date'],
-            'valid_until' => ['required', 'date', 'after_or_equal:issue_date'],
+            'issue_date' => ['nullable', 'date'],
+            'valid_until' => ['required', 'date'],
             'travel_start' => ['nullable', 'date'],
-            'travel_end' => ['nullable', 'date', 'after_or_equal:travel_start'],
+            'travel_end' => ['nullable', 'date'],
             'pax_snapshot' => ['nullable', 'array'],
             'terms' => ['nullable', 'string'],
             'inclusions' => ['nullable', 'string'],
@@ -91,16 +94,38 @@ class QuotationController extends Controller
             'items.*.cost_snapshot' => ['sometimes', 'numeric', 'min:0'],
         ]);
 
-        $company = Company::active();
-        $user = $request->user();
+        $issueDate = !empty($data['issue_date'])
+            ? Carbon::parse($data['issue_date'])->toDateString()
+            : now()->toDateString();
 
-        $quotation = DB::transaction(function () use ($data, $company, $user) {
-            $quotationNo = $this->numberingService->nextNumber($company->id, 'quotation');
-            $lead = !empty($data['lead_id']) ? Lead::find($data['lead_id']) : null;
-            $pkg = !empty($data['package_id']) ? Package::with(['services', 'days.destination'])->find($data['package_id']) : null;
+        if (Carbon::parse($data['valid_until'])->startOfDay()->lt(Carbon::parse($issueDate)->startOfDay())) {
+            throw ValidationException::withMessages([
+                'valid_until' => ['The valid until field must be a date after or equal to issue date.'],
+            ]);
+        }
+
+        if (!empty($data['travel_start']) && !empty($data['travel_end'])) {
+            if (Carbon::parse($data['travel_end'])->startOfDay()->lt(Carbon::parse($data['travel_start'])->startOfDay())) {
+                throw ValidationException::withMessages([
+                    'travel_end' => ['The travel end field must be a date after or equal to travel start.'],
+                ]);
+            }
+        }
+
+        $lead = !empty($data['lead_id']) ? Lead::find($data['lead_id']) : null;
+        if ($lead) {
+            $this->ensureSameTenant($lead, $user);
+        }
+        $pkg = !empty($data['package_id']) ? Package::with(['services', 'days.destination'])->find($data['package_id']) : null;
+        if ($pkg) {
+            $this->ensureSameTenant($pkg, $user);
+        }
+
+        $quotation = DB::transaction(function () use ($data, $issueDate, $companyId, $user, $lead, $pkg) {
+            $quotationNo = $this->numberingService->nextNumber($companyId, 'quotation');
 
             $quotation = Quotation::create([
-                'company_id' => $company->id,
+                'company_id' => $companyId,
                 'quotation_no' => $quotationNo,
                 'revision_no' => 1,
                 'lead_id' => $data['lead_id'] ?? null,
@@ -109,8 +134,8 @@ class QuotationController extends Controller
                 'package_id' => $data['package_id'] ?? null,
                 'title' => $pkg?->name ?? ($lead?->destination_name ? "{$lead->destination_name} Custom Package" : null),
                 'destinations_route' => $lead?->destination_name,
-                'issue_date' => $data['issue_date'],
-                'valid_until' => $data['valid_until'],
+                'issue_date' => $issueDate,
+                'valid_until' => Carbon::parse($data['valid_until'])->toDateString(),
                 'status' => 'draft',
                 'travel_start' => $data['travel_start'] ?? $lead?->travel_start,
                 'travel_end' => $data['travel_end'] ?? $lead?->travel_end,
@@ -141,19 +166,76 @@ class QuotationController extends Controller
             } elseif ($pkg) {
                 // X-10: Snapshot package services at creation time so package edits never alter this quote
                 foreach ($pkg->services as $svc) {
-                    $rate = bcmul((string) $svc->unit_cost, (string) max(1, $svc->nights_days), 2);
-                    QuotationItem::create([
-                        'quotation_id' => $quotation->id,
-                        'day_no' => 1,
-                        'service_type' => $svc->service_type,
-                        'description' => $svc->description,
-                        'qty' => $svc->quantity,
-                        'unit_rate' => $rate,
-                        'net_cost' => $rate,
-                        'discount' => '0.00',
-                        'tax_amount' => '0.00',
-                        'cost_snapshot' => $svc->total_cost,
-                    ]);
+                    $hasRoomBreakdown = $svc->room_category !== null
+                        || $svc->vendor_rate_id !== null
+                        || (int) ($svc->extra_persons ?? 0) > 0
+                        || (int) ($svc->children_no_bed ?? 0) > 0;
+                    $hasTransportBreakdown = strtolower($svc->service_type) === 'transport'
+                        && ($svc->vehicle_category !== null || $svc->vendor_rate_id !== null || (int) $svc->nights_days > 1);
+                    $hasActivityBreakdown = strtolower($svc->service_type) === 'activity'
+                        && ((int) ($svc->child_count ?? 0) > 0 || $svc->vendor_rate_id !== null);
+
+                    if ($hasRoomBreakdown || $hasTransportBreakdown || $hasActivityBreakdown) {
+                        $primaryCount = max(1, (int) round((float) $svc->quantity));
+                        $daysOrNights = max(1, (int) $svc->nights_days);
+                        $perUnitDay = ((float) $svc->quantity * (float) $svc->unit_cost)
+                            + ((int) ($svc->extra_persons ?? 0) * (float) ($svc->extra_person_rate ?? 0))
+                            + ((int) ($svc->children_no_bed ?? 0) * (float) ($svc->child_without_bed_rate ?? 0))
+                            + ((int) ($svc->child_count ?? 0) * (float) ($svc->child_rate ?? 0));
+                        $perUnitDayStr = number_format($perUnitDay, 2, '.', '');
+                        $mappedType = match (strtolower($svc->service_type)) {
+                            'hotel' => 'Accommodation',
+                            'transport' => 'Transportation - Private',
+                            'activity' => 'Activity',
+                            default => $svc->service_type,
+                        };
+                        QuotationItem::create([
+                            'quotation_id' => $quotation->id,
+                            'day_no' => 1,
+                            'hotel_option' => strtolower($svc->service_type) === 'hotel' ? 1 : 0,
+                            'vendor_id' => $svc->vendor_id,
+                            'hotel_id' => $svc->hotel_id,
+                            'vendor_rate_id' => $svc->vendor_rate_id,
+                            'service_type' => $mappedType,
+                            'description' => $svc->description,
+                            'room_type' => $svc->room_category,
+                            'meal_plan' => $svc->meal_plan,
+                            'vehicle_category' => $svc->vehicle_category,
+                            'season_name' => $svc->season_name,
+                            'qty' => $daysOrNights,
+                            'rooms' => $hasActivityBreakdown ? 1 : $primaryCount,
+                            'nights' => $daysOrNights,
+                            'unit_rate' => $perUnitDayStr,
+                            'net_cost' => $perUnitDayStr,
+                            'room_rate' => number_format((float) $svc->unit_cost, 2, '.', ''),
+                            'extra_persons' => (int) ($svc->extra_persons ?? 0),
+                            'adult_count' => $hasActivityBreakdown ? $primaryCount : 0,
+                            'extra_person_rate' => number_format((float) ($svc->extra_person_rate ?? 0), 2, '.', ''),
+                            'children_no_bed' => (int) ($svc->children_no_bed ?? 0),
+                            'child_count' => (int) ($svc->child_count ?? 0),
+                            'child_without_bed_rate' => number_format((float) ($svc->child_without_bed_rate ?? 0), 2, '.', ''),
+                            'child_rate' => number_format((float) ($svc->child_rate ?? 0), 2, '.', ''),
+                            'discount' => '0.00',
+                            'tax_amount' => '0.00',
+                            'cost_snapshot' => $svc->total_cost,
+                        ]);
+                    } else {
+                        $rate = bcmul((string) $svc->unit_cost, (string) max(1, $svc->nights_days), 2);
+                        QuotationItem::create([
+                            'quotation_id' => $quotation->id,
+                            'day_no' => 1,
+                            'vendor_id' => $svc->vendor_id,
+                            'hotel_id' => $svc->hotel_id,
+                            'service_type' => $svc->service_type,
+                            'description' => $svc->description,
+                            'qty' => $svc->quantity,
+                            'unit_rate' => $rate,
+                            'net_cost' => $rate,
+                            'discount' => '0.00',
+                            'tax_amount' => '0.00',
+                            'cost_snapshot' => $svc->total_cost,
+                        ]);
+                    }
                 }
                 foreach ($pkg->days as $d) {
                     QuotationDay::create([
@@ -201,6 +283,8 @@ class QuotationController extends Controller
         $quotation->load([
             'days',
             'items',
+            'items.vendor:id,name',
+            'items.hotel:id,name,category',
             'approvals',
             'events',
             'package:id,package_code,name,duration_nights,duration_days',
@@ -211,7 +295,8 @@ class QuotationController extends Controller
             'preparer:id,name',
             'approver:id,name',
         ]);
-        $revisions = Quotation::where('quotation_no', $quotation->quotation_no)
+        $revisions = Quotation::where('company_id', $quotation->company_id)
+            ->where('quotation_no', $quotation->quotation_no)
             ->orderByDesc('revision_no')
             ->get(['id', 'quotation_no', 'revision_no', 'status', 'grand_total', 'created_at']);
 
@@ -607,45 +692,26 @@ class QuotationController extends Controller
             throw new HttpException(400, 'Cannot modify an accepted or withdrawn quotation.');
         }
 
-        $data = $request->validate([
-            'day_no' => ['nullable', 'integer', 'min:1', 'max:60'],
-            'event_date' => ['nullable', 'date'],
-            'hotel_option' => ['sometimes', 'integer', 'min:0', 'max:3'],
-            'service_type' => ['required', 'string', 'max:60'],
-            'description' => ['required', 'string', 'max:255'],
-            'qty' => ['sometimes', 'numeric', 'min:0.01'],
-            'net_cost' => ['sometimes', 'numeric', 'min:0'],
-            'markup_percent' => ['sometimes', 'numeric', 'min:0', 'max:500'],
-            'unit_rate' => ['sometimes', 'numeric', 'min:0'],
-            'discount' => ['sometimes', 'numeric', 'min:0'],
-            'meal_plan' => ['nullable', 'string', 'max:40'],
-            'room_type' => ['nullable', 'string', 'max:100'],
-            'star_rating' => ['nullable', 'integer', 'min:1', 'max:5'],
-            'check_in' => ['nullable', 'date'],
-            'check_out' => ['nullable', 'date'],
-            'start_time' => ['nullable', 'string', 'max:20'],
-            'end_time' => ['nullable', 'string', 'max:20'],
-            'notes' => ['nullable', 'string'],
-        ]);
+        $data = $request->validate($this->itemValidationRules(false));
 
         $item = DB::transaction(function () use ($quotation, $data) {
-            $net = (float) ($data['net_cost'] ?? $data['unit_rate'] ?? 0);
-            $mk = (float) ($data['markup_percent'] ?? 0);
-            $rate = isset($data['net_cost']) ? round($net * (1 + $mk / 100), 2) : (float) ($data['unit_rate'] ?? 0);
+            $resolved = $this->resolveItemBreakdownAttributes($data);
 
             $item = QuotationItem::create([
                 'quotation_id' => $quotation->id,
                 'day_no' => $data['day_no'] ?? 1,
                 'event_date' => $data['event_date'] ?? null,
-                'hotel_option' => $data['hotel_option'] ?? (strtolower($data['service_type']) === 'accommodation' ? 1 : 0),
+                'hotel_option' => $data['hotel_option'] ?? (str_contains(strtolower($data['service_type']), 'accom') ? 1 : 0),
+                'vendor_id' => $data['vendor_id'] ?? null,
+                'hotel_id' => $data['hotel_id'] ?? null,
+                'vendor_rate_id' => $data['vendor_rate_id'] ?? null,
                 'service_type' => $data['service_type'],
                 'description' => $data['description'],
-                'qty' => $data['qty'] ?? 1,
-                'unit_rate' => number_format($rate, 2, '.', ''),
-                'net_cost' => number_format($net, 2, '.', ''),
-                'markup_percent' => number_format($mk, 2, '.', ''),
+                ...$resolved,
                 'meal_plan' => $data['meal_plan'] ?? null,
                 'room_type' => $data['room_type'] ?? null,
+                'vehicle_category' => $data['vehicle_category'] ?? null,
+                'season_name' => $data['season_name'] ?? null,
                 'star_rating' => $data['star_rating'] ?? null,
                 'check_in' => $data['check_in'] ?? null,
                 'check_out' => $data['check_out'] ?? null,
@@ -656,7 +722,7 @@ class QuotationController extends Controller
             ]);
 
             $this->quotationService->recalculateBuilder($quotation->fresh());
-            return $item->fresh();
+            return $item->fresh(['vendor:id,name', 'hotel:id,name,category']);
         });
 
         return response()->json([
@@ -673,41 +739,137 @@ class QuotationController extends Controller
             throw new HttpException(400, 'Cannot modify an accepted or withdrawn quotation.');
         }
 
-        $data = $request->validate([
-            'day_no' => ['sometimes', 'integer', 'min:1', 'max:60'],
+        $data = $request->validate($this->itemValidationRules(true));
+
+        DB::transaction(function () use ($item, $quotation, $data) {
+            $resolved = $this->resolveItemBreakdownAttributes($data, $item);
+            $item->update([
+                ...$data,
+                ...$resolved,
+            ]);
+            $this->quotationService->recalculateBuilder($quotation->fresh());
+        });
+
+        return response()->json([
+            'data' => $item->fresh(['vendor:id,name', 'hotel:id,name,category']),
+            'meta' => ['pricing_summary' => $this->quotationService->recalculateBuilder($quotation->fresh(['items']), false)],
+        ]);
+    }
+
+    private function itemValidationRules(bool $isUpdate): array
+    {
+        $reqOrSometimes = $isUpdate ? 'sometimes' : 'required';
+        return [
+            'day_no' => [$isUpdate ? 'sometimes' : 'nullable', 'integer', 'min:1', 'max:60'],
             'event_date' => ['nullable', 'date'],
             'hotel_option' => ['sometimes', 'integer', 'min:0', 'max:3'],
-            'service_type' => ['sometimes', 'string', 'max:60'],
-            'description' => ['sometimes', 'string', 'max:255'],
+            'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'hotel_id' => ['nullable', 'uuid', 'exists:hotels,id'],
+            'vendor_rate_id' => ['nullable', 'uuid', 'exists:vendor_rates,id'],
+            'service_type' => [$reqOrSometimes, 'string', 'max:60'],
+            'description' => [$reqOrSometimes, 'string', 'max:255'],
             'qty' => ['sometimes', 'numeric', 'min:0.01'],
+            'rooms' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'nights' => ['sometimes', 'integer', 'min:1', 'max:90'],
             'net_cost' => ['sometimes', 'numeric', 'min:0'],
+            'room_rate' => ['sometimes', 'numeric', 'min:0'],
+            'extra_persons' => ['sometimes', 'integer', 'min:0', 'max:100'],
+            'adult_count' => ['sometimes', 'integer', 'min:0', 'max:500'],
+            'extra_person_rate' => ['sometimes', 'numeric', 'min:0'],
+            'children_no_bed' => ['sometimes', 'integer', 'min:0', 'max:100'],
+            'child_count' => ['sometimes', 'integer', 'min:0', 'max:500'],
+            'child_without_bed_rate' => ['sometimes', 'numeric', 'min:0'],
+            'child_rate' => ['sometimes', 'numeric', 'min:0'],
             'markup_percent' => ['sometimes', 'numeric', 'min:0', 'max:500'],
             'unit_rate' => ['sometimes', 'numeric', 'min:0'],
             'discount' => ['sometimes', 'numeric', 'min:0'],
             'meal_plan' => ['nullable', 'string', 'max:40'],
             'room_type' => ['nullable', 'string', 'max:100'],
+            'vehicle_category' => ['nullable', 'string', 'max:100'],
+            'season_name' => ['nullable', 'string', 'max:60'],
             'star_rating' => ['nullable', 'integer', 'min:1', 'max:5'],
             'check_in' => ['nullable', 'date'],
             'check_out' => ['nullable', 'date'],
             'start_time' => ['nullable', 'string', 'max:20'],
             'end_time' => ['nullable', 'string', 'max:20'],
             'notes' => ['nullable', 'string'],
-        ]);
+        ];
+    }
 
-        DB::transaction(function () use ($item, $quotation, $data) {
-            if ((isset($data['net_cost']) || isset($data['markup_percent'])) && !isset($data['unit_rate'])) {
-                $net = (float) ($data['net_cost'] ?? $item->net_cost ?? 0);
-                $mk = (float) ($data['markup_percent'] ?? $item->markup_percent ?? 0);
-                $data['unit_rate'] = number_format(round($net * (1 + $mk / 100), 2), 2, '.', '');
-            }
-            $item->update($data);
-            $this->quotationService->recalculateBuilder($quotation->fresh());
-        });
+    private function resolveItemBreakdownAttributes(array $data, ?QuotationItem $item = null): array
+    {
+        $serviceType = strtolower((string) ($data['service_type'] ?? $item?->service_type ?? ''));
+        $isAccom = str_contains($serviceType, 'accom') || $serviceType === 'hotel';
+        $isTransport = str_contains($serviceType, 'trans');
+        $isActivity = str_contains($serviceType, 'act');
 
-        return response()->json([
-            'data' => $item->fresh(),
-            'meta' => ['pricing_summary' => $this->quotationService->recalculateBuilder($quotation->fresh(['items']), false)],
-        ]);
+        $rooms = max(1, (int) ($data['rooms'] ?? $item?->rooms ?? 1));
+        $nights = max(1, (int) ($data['nights'] ?? $item?->nights ?? 1));
+        $roomRate = (float) ($data['room_rate'] ?? $item?->room_rate ?? 0);
+        $extraPersons = max(0, (int) ($data['extra_persons'] ?? $item?->extra_persons ?? 0));
+        $extraPersonRate = (float) ($data['extra_person_rate'] ?? $item?->extra_person_rate ?? 0);
+        $childrenNoBed = max(0, (int) ($data['children_no_bed'] ?? $item?->children_no_bed ?? 0));
+        $childWithoutBedRate = (float) ($data['child_without_bed_rate'] ?? $item?->child_without_bed_rate ?? 0);
+        $adultCount = max(0, (int) ($data['adult_count'] ?? $item?->adult_count ?? 0));
+        $childCount = max(0, (int) ($data['child_count'] ?? $item?->child_count ?? 0));
+        $childRate = (float) ($data['child_rate'] ?? $item?->child_rate ?? 0);
+        $vendorRateId = $data['vendor_rate_id'] ?? $item?->vendor_rate_id ?? null;
+
+        $touchedStructured = !$item
+            || array_key_exists('room_rate', $data)
+            || array_key_exists('rooms', $data)
+            || array_key_exists('nights', $data)
+            || array_key_exists('extra_persons', $data)
+            || array_key_exists('extra_person_rate', $data)
+            || array_key_exists('children_no_bed', $data)
+            || array_key_exists('child_without_bed_rate', $data)
+            || array_key_exists('adult_count', $data)
+            || array_key_exists('child_count', $data)
+            || array_key_exists('child_rate', $data)
+            || array_key_exists('vendor_rate_id', $data);
+
+        $useAccomBreakdown = $touchedStructured && $isAccom && ($roomRate > 0 || $extraPersons > 0 || $childrenNoBed > 0 || !empty($vendorRateId));
+        $useTransportBreakdown = $touchedStructured && $isTransport && ($roomRate > 0 || !empty($data['vehicle_category']) || !empty($vendorRateId));
+        $useActivityBreakdown = $touchedStructured && $isActivity && ($adultCount > 0 || $childCount > 0 || $childRate > 0 || ($roomRate > 0 && !empty($vendorRateId)));
+
+        $mk = (float) ($data['markup_percent'] ?? $item?->markup_percent ?? 0);
+
+        if ($useAccomBreakdown) {
+            $qty = $nights;
+            $net = round(($rooms * $roomRate) + ($extraPersons * $extraPersonRate) + ($childrenNoBed * $childWithoutBedRate), 2);
+            $unitRate = isset($data['unit_rate']) ? (float) $data['unit_rate'] : round($net * (1 + $mk / 100), 2);
+        } elseif ($useTransportBreakdown) {
+            $qty = $nights;
+            $net = round($rooms * $roomRate, 2);
+            $unitRate = isset($data['unit_rate']) ? (float) $data['unit_rate'] : round($net * (1 + $mk / 100), 2);
+        } elseif ($useActivityBreakdown) {
+            $qty = $nights;
+            $net = round(($adultCount * $roomRate) + ($childCount * $childRate), 2);
+            $unitRate = isset($data['unit_rate']) ? (float) $data['unit_rate'] : round($net * (1 + $mk / 100), 2);
+        } else {
+            $qty = (float) ($data['qty'] ?? $item?->qty ?? 1);
+            $net = (float) ($data['net_cost'] ?? $item?->net_cost ?? $data['unit_rate'] ?? $item?->unit_rate ?? 0);
+            $unitRate = (isset($data['net_cost']) || isset($data['markup_percent'])) && !isset($data['unit_rate'])
+                ? round($net * (1 + $mk / 100), 2)
+                : (float) ($data['unit_rate'] ?? $item?->unit_rate ?? 0);
+        }
+
+        return [
+            'qty' => $qty,
+            'rooms' => $rooms,
+            'nights' => $nights,
+            'net_cost' => number_format($net, 2, '.', ''),
+            'unit_rate' => number_format($unitRate, 2, '.', ''),
+            'room_rate' => number_format($roomRate, 2, '.', ''),
+            'extra_persons' => $extraPersons,
+            'adult_count' => $adultCount,
+            'extra_person_rate' => number_format($extraPersonRate, 2, '.', ''),
+            'children_no_bed' => $childrenNoBed,
+            'child_count' => $childCount,
+            'child_without_bed_rate' => number_format($childWithoutBedRate, 2, '.', ''),
+            'child_rate' => number_format($childRate, 2, '.', ''),
+            'markup_percent' => number_format($mk, 2, '.', ''),
+        ];
     }
 
     public function destroyItem(Request $request, QuotationItem $item): JsonResponse

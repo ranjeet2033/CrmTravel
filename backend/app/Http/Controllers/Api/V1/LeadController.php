@@ -62,7 +62,7 @@ class LeadController extends Controller
         }
 
         if ($type = $request->string('lead_type')->trim()->toString()) {
-            $query->where('lead_type', $type);
+            $query->where('lead_type', Lead::normalizeLeadType($type) ?? $type);
         }
         if ($ownerId = $request->string('owner_user_id')->trim()->toString()) {
             $query->where('owner_user_id', $ownerId);
@@ -114,6 +114,7 @@ class LeadController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $request->user();
+        $this->normalizeRequestLeadType($request);
         $data = $request->validate([
             'lead_type' => ['required', 'in:B2B,B2C'],
             'agent_id' => ['nullable', 'uuid', 'exists:agents,id', 'required_if:lead_type,B2B'],
@@ -237,8 +238,9 @@ class LeadController extends Controller
             'quotations.items',
             'bookings.services',
             'bookings.travellers',
-            'bookings.vouchers',
-            'bookings.invoices',
+            'bookings.vouchers.reservation.hotel:id,name,address',
+            'bookings.vouchers.reservation.supplier:id,name,mobile',
+            'bookings.invoices.items',
             'bookings.receipts',
             'bookings.reservations.supplier:id,name',
             'bookings.reservations.hotel:id,name',
@@ -263,6 +265,7 @@ class LeadController extends Controller
     public function update(Request $request, Lead $lead): JsonResponse
     {
         $this->authorizeLeadAccess($request->user(), $lead);
+        $this->normalizeRequestLeadType($request);
 
         $data = $request->validate([
             'version' => ['required', 'integer', 'min:1'],
@@ -474,7 +477,7 @@ class LeadController extends Controller
         DB::transaction(function () use ($request, $lead) {
             $customerId = $lead->customer_id;
 
-            if ($lead->lead_type === 'B2C' && !$customerId) {
+            if (Lead::normalizeLeadType($lead->lead_type) === 'B2C' && !$customerId) {
                 $customer = Customer::create([
                     'company_id' => $lead->company_id,
                     'customer_code' => 'CUST-' . strtoupper(Str::random(6)),
@@ -792,6 +795,15 @@ class LeadController extends Controller
         }
 
         return $query;
+    }
+
+    private function normalizeRequestLeadType(Request $request): void
+    {
+        if ($request->exists('lead_type') && $request->input('lead_type') !== null) {
+            $request->merge([
+                'lead_type' => Lead::normalizeLeadType((string) $request->input('lead_type')),
+            ]);
+        }
     }
 
     private function authorizeLeadAccess(User $user, Lead $lead): void

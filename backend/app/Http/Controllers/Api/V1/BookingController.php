@@ -14,6 +14,7 @@ use App\Models\BookingTraveller;
 use App\Models\Company;
 use App\Models\CreditDebitNote;
 use App\Models\Invoice;
+use App\Models\Lead;
 use App\Models\Quotation;
 use App\Models\Refund;
 use App\Models\User;
@@ -69,6 +70,12 @@ class BookingController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($request->exists('booking_type') && $request->input('booking_type') !== null) {
+            $request->merge([
+                'booking_type' => Lead::normalizeLeadType((string) $request->input('booking_type')),
+            ]);
+        }
+
         $data = $request->validate([
             'quotation_id' => ['nullable', 'uuid', 'exists:quotations,id'],
             'approved_exception' => ['sometimes', 'boolean'],

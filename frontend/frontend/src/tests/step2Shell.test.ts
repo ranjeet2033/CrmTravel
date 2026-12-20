@@ -68,12 +68,19 @@ describe('Step 2 Shell, Statuses & Permission Visibility (X-03, X-04)', () => {
     expect(can('reports', 'view')).toBe(false);
   });
 
-  it('X-04: theme toggles cleanly between dark and light mode in auth store', () => {
+  it('X-04: theme and fontScale toggle cleanly in auth store', () => {
     const store = useAuthStore.getState();
     expect(store.theme).toBe('dark');
+    expect(store.fontScale).toBe('normal');
     store.setTheme('light');
+    store.setFontScale('large');
     expect(useAuthStore.getState().theme).toBe('light');
+    expect(useAuthStore.getState().fontScale).toBe('large');
+    store.setFontScale('xlarge');
+    expect(useAuthStore.getState().fontScale).toBe('xlarge');
     store.setTheme('dark');
+    store.setFontScale('normal');
     expect(useAuthStore.getState().theme).toBe('dark');
+    expect(useAuthStore.getState().fontScale).toBe('normal');
   });
 });

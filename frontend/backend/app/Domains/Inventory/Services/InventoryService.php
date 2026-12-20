@@ -478,6 +478,16 @@ class InventoryService
      * 3. Dispatch Transfer (In Transit, Deducts source stock)
      * 4. Receive Transfer (Receipt Confirmation + Damaged Quarantine Handling)
      */
+    public function processTransfer(int $tenantId, int $sourceWarehouseId, int $destWarehouseId, array $items, User $user, ?string $notes): StockTransfer
+    {
+        return DB::transaction(function () use ($tenantId, $sourceWarehouseId, $destWarehouseId, $items, $user, $notes) {
+            $transfer = $this->createTransferRequest($tenantId, $sourceWarehouseId, $destWarehouseId, $items, $user, $notes);
+            $this->approveTransfer($tenantId, $transfer->id, $user);
+            $received = $transfer->items->map(fn ($item) => ['item_id' => $item->id, 'quantity' => $item->quantity])->all();
+            return $this->receiveTransfer($tenantId, $transfer->id, $received, receiver: $user);
+        });
+    }
+
     public function createTransferRequest(
         int $tenantId,
         int $sourceWarehouseId,
@@ -594,6 +604,9 @@ class InventoryService
                 ->findOrFail($transferId);
 
             // If not dispatched yet, dispatch now
+            if ($transfer->status === 'completed') {
+                return $transfer;
+            }
             if ($transfer->status !== 'in_transit') {
                 $this->dispatchTransfer($tenantId, $transferId, $receiver ?? $transfer->user);
             }

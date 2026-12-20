@@ -33,18 +33,18 @@ const configuredApiOrigin = (
   .replace(/\/+$/, '');
 
 export const API_BASE = configuredApiOrigin ? `${configuredApiOrigin}/api/v1` : '/api/v1';
-let refreshPromise: Promise<boolean> | null = null;
+const pendingRefreshes = new Map<string, Promise<boolean>>();
 
 async function tryRefreshToken(): Promise<boolean> {
-  if (refreshPromise) return refreshPromise;
+  const { refreshToken, setSession, clearSession } = useAuthStore.getState();
+  if (!refreshToken) {
+    clearSession();
+    return false;
+  }
+  const pending = pendingRefreshes.get(refreshToken);
+  if (pending) return pending;
 
-  refreshPromise = (async () => {
-    const { refreshToken, setSession, clearSession } = useAuthStore.getState();
-    if (!refreshToken) {
-      clearSession();
-      return false;
-    }
-
+  const refresh = (async () => {
     try {
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
@@ -56,11 +56,12 @@ async function tryRefreshToken(): Promise<boolean> {
       });
 
       if (!res.ok) {
-        clearSession();
+        if ([401, 403].includes(res.status) && useAuthStore.getState().refreshToken === refreshToken) clearSession();
         return false;
       }
 
       const json = await res.json();
+      if (useAuthStore.getState().refreshToken !== refreshToken) return false;
       const d = json.data;
       if (d?.access_token && d?.refresh_token && d?.user) {
         setSession(d.access_token, d.refresh_token, d.user);
@@ -69,21 +70,22 @@ async function tryRefreshToken(): Promise<boolean> {
       clearSession();
       return false;
     } catch {
-      clearSession();
       return false;
-    } finally {
-      refreshPromise = null;
     }
   })();
-
-  return refreshPromise;
+  pendingRefreshes.set(refreshToken, refresh);
+  try {
+    return await refresh;
+  } finally {
+    pendingRefreshes.delete(refreshToken);
+  }
 }
 
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit & { idempotencyKey?: string; skipAuthRetry?: boolean } = {}
 ): Promise<T> {
-  const { accessToken } = useAuthStore.getState();
+  const { accessToken, user } = useAuthStore.getState();
   const headers = new Headers(options.headers || {});
 
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -103,8 +105,10 @@ export async function apiRequest<T = any>(
     headers,
   });
 
-  if (res.status === 401 && !options.skipAuthRetry && !path.startsWith('/auth/')) {
-    const refreshed = await tryRefreshToken();
+  if (res.status === 401 && accessToken && !options.skipAuthRetry &&
+      (!path.startsWith('/auth/') || path === '/auth/me' || path === '/auth/logout') &&
+      !new Headers(options.headers).has('Authorization') && useAuthStore.getState().user?.id === user?.id) {
+    const refreshed = useAuthStore.getState().accessToken !== accessToken || await tryRefreshToken();
     if (refreshed) {
       return apiRequest<T>(path, { ...options, skipAuthRetry: true });
     }
@@ -115,7 +119,7 @@ export async function apiRequest<T = any>(
   try {
     json = text ? JSON.parse(text) : {};
   } catch {
-    json = {};
+    throw new ApiClientError({ message: 'The CRM API returned an invalid response.' }, res.status);
   }
 
   if (!res.ok) {

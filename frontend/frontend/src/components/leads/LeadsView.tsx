@@ -47,7 +47,7 @@ import { useAgentsQuery } from '../../api/useStep3Api';
 import { useDestinationsQuery, useLeadSourcesQuery } from '../../api/useStep4Api';
 import { LEAD_STATUSES } from '../../constants/statuses';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, normalizeLeadType } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
 const STATUS_CARDS: ReadonlyArray<{ key: string; label: string; darkTone: string; lightTone: string }> = [
@@ -240,7 +240,7 @@ export default function LeadsView() {
     setEditing(l);
     setFormError(null);
     setForm({
-      lead_type: l.lead_type,
+      lead_type: normalizeLeadType(l.lead_type),
       agent_id: l.agent_id || '',
       source_id: l.source_id || '',
       salutation: l.salutation || 'Mr.',
@@ -269,9 +269,11 @@ export default function LeadsView() {
     try {
       const trimmedDest = form.destination_name.trim();
       const matchedDest = destinations.find((d) => d.name.toLowerCase() === trimmedDest.toLowerCase());
+      const normalizedType = normalizeLeadType(form.lead_type);
       const payload: Record<string, unknown> = {
         ...form,
-        agent_id: form.lead_type === 'B2B' ? form.agent_id || null : null,
+        lead_type: normalizedType,
+        agent_id: normalizedType === 'B2B' ? form.agent_id || null : null,
         source_id: form.source_id || null,
         salutation: form.salutation || null,
         contact_name: form.contact_name.trim(),
@@ -329,7 +331,7 @@ export default function LeadsView() {
             <Link to={`/leads/${l.id}`} className="text-[11.5px] font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline">
               {l.lead_no}
             </Link>
-            {l.lead_type === 'B2B' && (
+            {normalizeLeadType(l.lead_type) === 'B2B' && (
               <span className="px-1 py-0.5 rounded bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300 text-[9px] font-bold">B2B</span>
             )}
           </div>
@@ -351,7 +353,7 @@ export default function LeadsView() {
       sortable: true,
       render: (l) => (
         <div className="space-y-0.5 max-w-[132px]">
-          {l.lead_type === 'B2B' && l.agent ? (
+          {normalizeLeadType(l.lead_type) === 'B2B' && l.agent ? (
             <>
               <div className="text-xs font-semibold leading-snug truncate" title={l.agent.trading_name}>{l.agent.trading_name}</div>
               <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
@@ -834,7 +836,14 @@ export default function LeadsView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <FormField label="Type" required className={form.lead_type === 'B2B' ? '' : 'sm:col-span-2'}>
-                  <select value={form.lead_type} onChange={(e) => setForm({ ...form, lead_type: e.target.value as 'B2B' | 'B2C' })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                  <select
+                    value={normalizeLeadType(form.lead_type)}
+                    onChange={(e) => {
+                      const nextType = normalizeLeadType(e.target.value);
+                      setForm({ ...form, lead_type: nextType, agent_id: nextType === 'B2B' ? form.agent_id : '' });
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                  >
                     <option value="B2C">Client (B2C Direct)</option>
                     <option value="B2B">Agent (B2B Partner)</option>
                   </select>

@@ -164,6 +164,7 @@ class EmployeeProductivityService
             'tenant_id' => $tenantId,
             'employee_id' => $employee->id,
             'metric_name' => $data['metric_name'],
+            'title' => $data['title'] ?? null,
             'target_value' => $data['target_value'],
             'achieved_value' => $data['achieved_value'] ?? 0.0,
             'period_start' => $data['period_start'] ?? now()->startOfMonth()->toDateString(),

@@ -108,9 +108,9 @@ export default function VoiceTelephonyView({ theme = 'light' }: VoiceTelephonyVi
   const { data: queues = [], isLoading: loadingQueues } = useCallQueues();
   const { data: reportsData } = useVoiceCallReports();
   const { data: providerLogs = [] } = useTelephonyProviderLogs();
-  const leads = useCRMStore((s) => (s.data.leads || []) as any[]);
-  const contacts = useCRMStore((s) => (s.data.contacts || []) as any[]);
-  const deals = useCRMStore((s) => (s.data.deals || []) as any[]);
+  const leads = useCRMStore((s) => (s.moduleData.leads || []) as any[]);
+  const contacts = useCRMStore((s) => (s.moduleData.contacts || []) as any[]);
+  const deals = useCRMStore((s) => (s.moduleData.deals || []) as any[]);
   const addToast = useCRMStore((s) => s.addToast);
 
   const calls = callsData?.calls || [];

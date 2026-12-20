@@ -61,6 +61,11 @@ class Vendor extends Model
         return $this->hasMany(VendorRate::class);
     }
 
+    public function hotels(): HasMany
+    {
+        return $this->hasMany(Hotel::class);
+    }
+
     public function bankChanges(): HasMany
     {
         return $this->hasMany(VendorBankChange::class);

@@ -100,7 +100,7 @@ const SETTINGS_NAV: NavLeaf[] = [
 export default function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, theme, setTheme, can, clearSession, addToast } = useAuthStore();
+  const { user, theme, setTheme, fontScale, setFontScale, can, clearSession, addToast } = useAuthStore();
   const logoutMut = useLogoutMutation();
 
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
@@ -378,6 +378,37 @@ export default function AppShell() {
                 </span>
               )}
             </button>
+
+            {/* Font Size Switcher (Normal / Large / Extra Large) */}
+            <div
+              role="group"
+              aria-label="Font size"
+              className={`inline-flex items-center rounded-xl border p-0.5 text-[11px] font-bold ${
+                isDark ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'
+              }`}
+            >
+              {([
+                { id: 'normal', label: 'A', title: 'Normal Font Size (100%)' },
+                { id: 'large', label: 'A+', title: 'Large Font Size (~110%)' },
+                { id: 'xlarge', label: 'A++', title: 'Extra Large Font Size (~119%)' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.title}
+                  onClick={() => setFontScale(opt.id)}
+                  className={`px-2 py-1 rounded-lg transition cursor-pointer ${
+                    fontScale === opt.id
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : isDark
+                      ? 'text-slate-400 hover:text-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             {/* Theme Toggle */}
             <button

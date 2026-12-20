@@ -5,6 +5,36 @@
 
 import {
   ApiResponse,
+  InventorySettingItem,
+  StockTransferRecord,
+  StockReconciliationRecord,
+  PurchaseRequestRecord,
+  GoodsReceiptNoteRecord,
+  CustomerReturnRecord,
+  PaymentGatewayConfigItem,
+  UpiQrPayloadData,
+  PaymentLinkItem,
+  PaginatedResponse,
+  PaymentAllocationItem,
+  FinanceTransactionItem,
+  AccountsReceivableAgeingReport,
+  VendorBillItem,
+  VendorPaymentItem,
+  AccountsPayableAgeingReport,
+  ExpenseItem,
+  ComprehensiveFinanceReport,
+  TenantAiConfigurationItem,
+  AiAssistantSessionItem,
+  AiSalesInsightItem,
+  AiProposedActionItem,
+  AiMeetingRecordingItem,
+  AiDocumentExtractionItem,
+  AiGeneratedContentItem,
+  AiUsageReportsData,
+  ProjectFinancialMetrics,
+  GanttChartData,
+  TeamWorkloadItem,
+  ProjectDocumentItem,
   ApiErrorResponse,
   HealthCheckData,
   AuthLoginResponse,
@@ -120,6 +150,7 @@ import {
   FeatureEntitlementCatalog,
   FeatureEntitlementVerification,
   PlatformConsoleOverview,
+  PlatformConsoleTenantItem,
   PlatformTenantItem,
   PlatformPlanItem,
   PlatformAnnouncementItem,
@@ -202,7 +233,6 @@ import {
   CostProtectionRuleItem,
   SubscriptionInvoiceItem,
   PlatformOverviewData,
-  PlatformTenantItem,
   PlatformTenantDetailData,
   PlatformSupportSessionItem,
   PlatformProviderItem,
@@ -308,9 +338,10 @@ class ApiClient {
   private baseURL: string;
 
   constructor() {
-    const envUrl = (import.meta as any).env?.VITE_API_URL;
+    const envUrl = (import.meta as any).env?.VITE_API_URL ||
+      (typeof window === 'undefined' ? process.env.VITE_API_URL : undefined);
     if (envUrl) {
-      this.baseURL = `${envUrl}/api/v1`;
+      this.baseURL = `${envUrl.replace(/\/+$/, '')}/api/v1`;
     } else if (typeof window !== 'undefined') {
       this.baseURL = '/api/v1';
     } else {
@@ -318,7 +349,7 @@ class ApiClient {
     }
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  private async fetchResponse(url: string, options: RequestInit): Promise<Response> {
     const token = storage.getItem('crm_token');
     const activeWorkspaceId = storage.getItem('crm_workspace_id');
 
@@ -340,17 +371,17 @@ class ApiClient {
       headers['X-Workspace-Id'] = activeWorkspaceId;
     }
 
-    const url = endpoint.startsWith('http') ? endpoint : `${this.baseURL}${endpoint}`;
-
-    const res = await fetch(url, {
+    return fetch(url, {
       ...options,
       headers,
     });
+  }
 
-    const body = await res.json().catch(() => ({}));
-
+  async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const url = `${this.baseURL}${endpoint}`;
+    const res = await this.fetchResponse(url, options);
     if (!res.ok) {
-      const errRes = body as ApiErrorResponse;
+      const errRes: ApiErrorResponse = await res.json().catch(() => ({}));
       throw new ApiClientError(
         errRes.message || `Request failed with status ${res.status}`,
         res.status,
@@ -358,7 +389,10 @@ class ApiClient {
       );
     }
 
-    return body as T;
+    if (res.headers.get('content-type')?.includes('text/csv')) {
+      return await res.text() as T;
+    }
+    return await res.json().catch(() => ({})) as T;
   }
 
   // --- HEALTH CHECK ---
@@ -1154,7 +1188,7 @@ class ApiClient {
   async getSalesLeaderboard(params: { period?: 'monthly' | 'quarterly' | 'yearly'; team_id?: number } = {}): Promise<ApiResponse<SalesLeaderboardData>> {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+      if (v !== undefined && v !== null) q.append(k, String(v));
     });
     return this.request(`/crm/sales-teams/leaderboard${q.toString() ? `?${q.toString()}` : ''}`);
   }
@@ -1256,7 +1290,7 @@ class ApiClient {
   } = {}): Promise<ApiResponse<ProductStockItem[]>> {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+      if (v !== undefined && v !== null) q.append(k, String(v));
     });
     return this.request(`/crm/inventory/stocks${q.toString() ? `?${q.toString()}` : ''}`);
   }
@@ -1696,8 +1730,42 @@ class ApiClient {
     });
   }
 
+  async openPrintPreview(kind: 'quotation' | 'invoice', id: number): Promise<void> {
+    const preview = window.open('', '_blank');
+    if (!preview) {
+      window.alert('Allow pop-ups to open the print preview.');
+      return;
+    }
+    preview.opener = null;
+    const doc = preview.document;
+    doc.title = kind === 'quotation' ? 'Quotation' : 'Invoice';
+    doc.body.textContent = 'Loading print preview…';
+    try {
+      const url = kind === 'quotation' ? this.getQuotationPdfUrl(id) : this.getInvoicePdfUrl(id);
+      const response = await this.fetchResponse(url, { headers: { Accept: 'text/html' } });
+      if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) {
+        throw new Error('Could not load the print preview (HTTP ' + response.status + ').');
+      }
+      const html = await response.text();
+      if (preview.closed) return;
+      const frame = doc.createElement('iframe');
+      frame.title = doc.title;
+      frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
+      frame.style.cssText = 'width:100%;height:95vh;border:0';
+      const print = doc.createElement('button');
+      print.textContent = 'Print / Save as PDF';
+      print.disabled = true;
+      print.onclick = () => frame.contentWindow?.print();
+      frame.onload = () => { print.disabled = false; };
+      frame.srcdoc = html;
+      doc.body.replaceChildren(print, frame);
+    } catch (error) {
+      if (!preview.closed) doc.body.textContent = error instanceof Error ? error.message : 'Could not load the print preview.';
+    }
+  }
+
   getQuotationPdfUrl(id: number): string {
-    return `${this.baseUrl}/crm/quotations/${id}/pdf`;
+    return `${this.baseURL}/crm/quotations/${id}/pdf`;
   }
 
   async getInvoices(params: {
@@ -1784,7 +1852,7 @@ class ApiClient {
   }
 
   getInvoicePdfUrl(id: number): string {
-    return `${this.baseUrl}/crm/invoices/${id}/pdf`;
+    return `${this.baseURL}/crm/invoices/${id}/pdf`;
   }
 
   async getPayments(params: {
@@ -2870,6 +2938,7 @@ class ApiClient {
   }
 
   async initiateVoiceCall(data: {
+    deal_id?: number;
     lead_id?: number;
     contact_id?: number;
     to_number: string;
@@ -3164,6 +3233,8 @@ class ApiClient {
   async sendOmnichannelMessage(
     id: number,
     data: {
+      direction?: 'inbound' | 'outbound';
+      sender_actor?: 'customer' | 'human' | 'ai' | 'automation' | 'system';
       content: string;
       subject?: string;
       to?: string;
@@ -6845,7 +6916,7 @@ class ApiClient {
   }
 
   async portalLogin(data: { email: string; password: string }): Promise<ApiResponse<{ token: string; account: CustomerAccountItem }>> {
-    const res = await this.request<{ token: string; account: CustomerAccountItem }>('/portal/auth/login', {
+    const res = await this.request<ApiResponse<{ token: string; account: CustomerAccountItem }>>('/portal/auth/login', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -6856,7 +6927,7 @@ class ApiClient {
   }
 
   async portalLogout(): Promise<ApiResponse<{ success: boolean }>> {
-    const res = await this.request<{ success: boolean }>('/portal/auth/logout', { method: 'POST' });
+    const res = await this.request<ApiResponse<{ success: boolean }>>('/portal/auth/logout', { method: 'POST' });
     this.setAuthToken(null);
     return res;
   }
@@ -7177,7 +7248,7 @@ class ApiClient {
   async suspendTenant(
     id: number,
     reason: string
-  ): Promise<ApiResponse<{ tenant: PlatformTenantItem; message: string }>> {
+  ): Promise<ApiResponse<{ tenant: PlatformConsoleTenantItem; message: string }>> {
     return this.request(`/platform/console/tenants/${id}/suspend`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
@@ -7186,7 +7257,7 @@ class ApiClient {
 
   async reactivateTenant(
     id: number
-  ): Promise<ApiResponse<{ tenant: PlatformTenantItem; message: string }>> {
+  ): Promise<ApiResponse<{ tenant: PlatformConsoleTenantItem; message: string }>> {
     return this.request(`/platform/console/tenants/${id}/reactivate`, {
       method: 'POST',
     });

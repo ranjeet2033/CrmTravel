@@ -20,11 +20,12 @@ interface Props {
 
 export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const { data: insights, isLoading, refetch, isFetching } = useAiBusinessInsights({
+  const { data: result, isLoading, refetch, isFetching } = useAiBusinessInsights({
     from_date: fromDate,
     to_date: toDate,
   });
 
+  const insights = result?.insights;
   const categories = [
     { id: 'all', label: 'All Insights' },
     { id: 'sales_conversion', label: 'Sales & Conversion' },
@@ -41,9 +42,9 @@ export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => 
     return insights.filter((i) => i.category === selectedCategory);
   }, [insights, selectedCategory]);
 
-  const highPriorityCount = insights?.filter((i) => i.priority === 'high').length ?? 0;
+  const highPriorityCount = insights?.filter((i) => i.type === 'action_required').length ?? 0;
   const avgConfidence = insights?.length
-    ? Math.round((insights.reduce((acc, i) => acc + i.confidence_score, 0) / insights.length) * 100)
+    ? Math.round((insights.reduce((acc, i) => acc + i.confidence, 0) / insights.length) * 100)
     : 0;
 
   return (
@@ -172,11 +173,11 @@ export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => 
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {filteredInsights.map((insight) => {
-            const isHigh = insight.priority === 'high';
-            const isMedium = insight.priority === 'medium';
+            const isHigh = insight.type === 'action_required';
+            const isMedium = insight.type === 'warning';
             return (
               <div
-                key={insight.id}
+                key={insight.insight_key}
                 className={`bg-gray-800/90 rounded-xl border p-5 flex flex-col justify-between shadow-md transition hover:border-purple-500/50 ${
                   isHigh
                     ? 'border-red-500/40 bg-gradient-to-br from-gray-800 to-red-950/20'
@@ -198,7 +199,7 @@ export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => 
                             : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
                         }`}
                       >
-                        {insight.priority} Priority
+                        {insight.type.replace('_', ' ')}
                       </span>
                       <span className="text-xs px-2 py-0.5 rounded bg-gray-700/60 text-gray-300 border border-gray-600/50">
                         {insight.category.replace('_', ' ')}
@@ -208,7 +209,7 @@ export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => 
                     <div className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-purple-900/30 text-purple-300 border border-purple-500/30">
                       <span>Confidence</span>
                       <span className="text-white font-bold">
-                        {Math.round(insight.confidence_score * 100)}%
+                        {Math.round(insight.confidence * 100)}%
                       </span>
                     </div>
                   </div>
@@ -216,7 +217,7 @@ export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => 
                   {/* Title & Description */}
                   <h3 className="text-base font-bold text-white mt-3">{insight.title}</h3>
                   <p className="text-sm text-gray-300 mt-1 leading-relaxed">
-                    {insight.description}
+                    {insight.explanation}
                   </p>
 
                   {/* Supporting Grounded Data Grid */}
@@ -246,29 +247,23 @@ export const AiBusinessInsightsTab: React.FC<Props> = ({ fromDate, toDate }) => 
                   )}
 
                   {/* Recommended Action Plan */}
-                  {insight.suggested_actions && insight.suggested_actions.length > 0 && (
+                  {insight.suggested_action && (
                     <div className="mt-4 space-y-1.5">
                       <div className="text-xs font-semibold text-purple-300 flex items-center gap-1.5">
                         <ArrowRight className="w-3.5 h-3.5" />
                         Suggested Corrective Actions:
                       </div>
-                      {insight.suggested_actions.map((act, idx) => (
-                        <div
-                          key={idx}
-                          className="text-xs text-gray-200 bg-purple-950/20 border border-purple-500/20 rounded p-2 flex items-start gap-2"
-                        >
-                          <span className="text-purple-400 font-bold">{idx + 1}.</span>
-                          <span>{act}</span>
-                        </div>
-                      ))}
+                      <div className="text-xs text-gray-200 bg-purple-950/20 border border-purple-500/20 rounded p-2 flex items-start gap-2">
+                        {insight.suggested_action}
+                      </div>
                     </div>
                   )}
                 </div>
 
                 {/* Footer Disclaimer */}
                 <div className="mt-5 pt-3 border-t border-gray-700/60 flex items-center justify-between text-xs text-gray-400">
-                  <span className="italic">{insight.limitations_disclaimer}</span>
-                  <span className="text-[10px] text-gray-500">ID: {insight.id}</span>
+                  <span className="italic">{insight.limitations}</span>
+                  <span className="text-[10px] text-gray-500">ID: {insight.insight_key}</span>
                 </div>
               </div>
             );

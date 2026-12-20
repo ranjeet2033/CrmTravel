@@ -108,7 +108,7 @@ class MultiBranchManagementTest extends TestCase
         app(RbacService::class)->seedSystemRolePresets();
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_a_new_branch_with_address_business_hours_and_departments(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -149,7 +149,7 @@ class MultiBranchManagementTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_updates_branch_details_and_toggles_active_status(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -177,7 +177,7 @@ class MultiBranchManagementTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_assigns_employees_and_users_to_branch(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -227,7 +227,7 @@ class MultiBranchManagementTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_shared_customers_with_branch_specific_interactions(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -270,7 +270,7 @@ class MultiBranchManagementTest extends TestCase
         $this->assertEquals(1, Customer::where('name', 'Tata Consultancy Engagements')->count());
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_executes_branch_record_transfers_with_audit_trail(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -314,7 +314,7 @@ class MultiBranchManagementTest extends TestCase
             ->assertJsonCount(1, 'data');
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_calculates_branch_manager_dashboard_metrics(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -388,7 +388,7 @@ class MultiBranchManagementTest extends TestCase
             ->assertJsonPath('data.support.open_tickets', 1);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_calculates_central_owner_consolidated_analytics(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -425,7 +425,7 @@ class MultiBranchManagementTest extends TestCase
         $this->assertCount(2, $response->json('data.branch_comparisons'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_manages_branch_operational_settings_and_sales_targets(): void
     {
         Sanctum::actingAs($this->adminUser);
@@ -459,7 +459,7 @@ class MultiBranchManagementTest extends TestCase
             ->assertJsonPath('data.period_number', 11);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_branch_data_isolation_and_blocks_cross_branch_tampering(): void
     {
         // Branch Manager belongs to Mumbai branch with branch-scoped role
@@ -479,7 +479,7 @@ class MultiBranchManagementTest extends TestCase
         $delhiRes->assertStatus(403);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_tenant_isolation_on_branches(): void
     {
         $otherTenant = Tenant::create([

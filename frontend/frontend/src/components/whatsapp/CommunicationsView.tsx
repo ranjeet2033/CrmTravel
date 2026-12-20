@@ -30,8 +30,11 @@ import {
 } from '../../api/useStep14Api';
 import { useAgentsQuery, useCustomersQuery } from '../../api/useStep3Api';
 import { useLeadsQuery } from '../../api/useStep5Api';
+import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate } from '../../utils/formatters';
+import { buildGuestMailTemplate, GUEST_MAIL_PRESETS } from '../../utils/guestMailTemplates';
+import { BrandedEmailPreviewCard } from '../common/GuestDocumentPreviewModal';
 
 type CommTab = 'history' | 'failed' | 'templates' | 'consent';
 
@@ -58,6 +61,8 @@ export default function CommunicationsView() {
   const { data: customersRes } = useCustomersQuery({ page_size: 100 });
   const { data: agentsRes } = useAgentsQuery({ page_size: 100 });
   const { data: leadsRes } = useLeadsQuery({ page_size: 100 });
+  const { data: companyRes } = useCompanyQuery();
+  const [showEmailPreview, setShowEmailPreview] = useState(false);
 
   const sendMut = useSendMessageMutation();
   const retryMut = useRetryMessageMutation();
@@ -470,7 +475,7 @@ export default function CommunicationsView() {
                 </div>
               )}
               <div className={templateId || channel === 'email' ? 'md:col-span-1' : 'md:col-span-2'}>
-                <label className={labelClass}>{templateId ? 'Live Template Preview' : 'Message Body'}</label>
+                <label className={labelClass}>{templateId ? 'Live Template Preview' : 'Message Summary / Body'}</label>
                 {templateId ? (
                   <div
                     className={`p-2.5 rounded-lg border text-xs ${
@@ -482,11 +487,66 @@ export default function CommunicationsView() {
                     )}
                     {previewBody}
                   </div>
+                ) : channel === 'email' ? (
+                  <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Type guest email or pick a preset below..." className={inputClass} required={!templateId} />
                 ) : (
                   <input type="text" value={body} onChange={(e) => setBody(e.target.value)} className={inputClass} required={!templateId} />
                 )}
               </div>
             </div>
+
+            {channel === 'email' && !templateId && (
+              <div className="mb-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Guest Presets:</span>
+                    {GUEST_MAIL_PRESETS.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => {
+                          const selectedParty =
+                            recipientType === 'customer'
+                              ? customers.find((x) => x.id === relatedId)?.name
+                              : recipientType === 'agent'
+                              ? agents.find((x) => x.id === relatedId)?.trading_name
+                              : undefined;
+                          const tpl = buildGuestMailTemplate(preset.key, {
+                            guestName: selectedParty || varName,
+                            companyName: companyRes?.data?.trade_name || companyRes?.data?.legal_name,
+                          });
+                          setSubject(tpl.subject);
+                          setBody(tpl.body);
+                          setShowEmailPreview(true);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition ${
+                          isDark ? 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-blue-500' : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-blue-500'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowEmailPreview((v) => !v)}
+                    className="text-xs font-semibold text-blue-500 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> {showEmailPreview ? 'Hide Guest Card Preview' : 'Preview Guest Email Card'}
+                  </button>
+                </div>
+
+                {showEmailPreview && (
+                  <BrandedEmailPreviewCard
+                    companyName={companyRes?.data?.trade_name || companyRes?.data?.legal_name}
+                    toEmail={recipient}
+                    subject={subject}
+                    body={body}
+                    highlightPill="Guest Communication"
+                  />
+                )}
+              </div>
+            )}
 
             <div className="flex gap-2">
               <button

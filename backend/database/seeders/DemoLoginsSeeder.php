@@ -120,7 +120,7 @@ class DemoLoginsSeeder extends Seeder
             ['lead_no' => 'JT/LD/B2B/0001'],
             [
                 'company_id' => $company->id,
-                'lead_type' => 'b2b',
+                'lead_type' => 'B2B',
                 'agent_id' => $agent->id,
                 'contact_name' => 'Mehta Family (Kerala 5N/6D)',
                 'mobile' => '9822011223',
@@ -140,7 +140,7 @@ class DemoLoginsSeeder extends Seeder
             ['lead_no' => 'JT/LD/B2B/0002'],
             [
                 'company_id' => $company->id,
-                'lead_type' => 'b2b',
+                'lead_type' => 'B2B',
                 'agent_id' => $agent->id,
                 'contact_name' => 'Desai Corporate Offsite (20 Pax)',
                 'mobile' => '9822099887',
@@ -324,7 +324,7 @@ class DemoLoginsSeeder extends Seeder
             ['lead_no' => 'JT/LD/DEMO/0001'],
             [
                 'company_id' => $company->id,
-                'lead_type' => 'b2c',
+                'lead_type' => 'B2C',
                 'customer_id' => $customer->id,
                 'contact_name' => $customer->name,
                 'mobile' => $customer->mobile,

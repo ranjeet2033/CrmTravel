@@ -36,9 +36,9 @@ return [
     ],
 
     'razorpay' => [
-        'key' => env('RAZORPAY_KEY_ID', 'rzp_test_default_key'),
-        'secret' => env('RAZORPAY_KEY_SECRET', 'rzp_test_default_secret'),
-        'webhook_secret' => env('RAZORPAY_WEBHOOK_SECRET', 'rzp_webhook_secret_default'),
+        'key' => env('RAZORPAY_KEY_ID'),
+        'secret' => env('RAZORPAY_KEY_SECRET'),
+        'webhook_secret' => env('RAZORPAY_WEBHOOK_SECRET'),
     ],
 
     'whatsapp' => [

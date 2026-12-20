@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
-import { amountInWordsINR, generateInvoicePdf } from '../../utils/pdfDocuments';
+import { generateInvoicePdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
+import { GuestInvoicePreviewModal } from '../common/GuestDocumentPreviewModal';
 import {
   FileText,
   Receipt,
@@ -10,12 +11,11 @@ import {
   CheckCircle2,
   ShieldCheck,
   Download,
-  Printer,
   AlertTriangle,
   RotateCcw,
+  Search,
   Trash2,
   Eye,
-  X,
 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
@@ -42,6 +42,7 @@ import {
 import { useAgentsQuery, useCustomersQuery } from '../../api/useStep3Api';
 import { useVendorsQuery } from '../../api/useStep4Api';
 import { useBookingsQuery } from '../../api/useStep8Api';
+import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate, formatINR } from '../../utils/formatters';
 
@@ -62,7 +63,9 @@ export default function GstInvoicingView() {
 
   // Queries
   const [invPage, setInvPage] = useState(1);
+  const [invSearch, setInvSearch] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState<SalesInvoiceRecord | null>(null);
+  const { data: companyRes } = useCompanyQuery();
   const { data: taxCodesRes, isLoading: loadingTaxCodes } = useTaxCodesQuery();
   const { data: invoicesRes, isLoading: loadingInvoices } = useInvoicesQuery(invPage);
   const { data: purchaseRes, isLoading: loadingPurchase } = usePurchaseInvoicesQuery();
@@ -229,8 +232,28 @@ export default function GstInvoicingView() {
   };
 
   const handleDownloadInvoicePdf = (inv: SalesInvoiceRecord) => {
-    generateInvoicePdf(inv);
+    generateInvoicePdf(inv, toPdfCompanyMeta(companyRes?.data));
   };
+
+  const filteredInvoices = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter(
+      (r) =>
+        (r.invoice_no || 'draft').toLowerCase().includes(q) ||
+        (r.customer?.name || '').toLowerCase().includes(q) ||
+        (r.agent?.trading_name || '').toLowerCase().includes(q) ||
+        (r.booking?.booking_no || '').toLowerCase().includes(q)
+    );
+  }, [invoices, invSearch]);
+
+  const invoiceStats = useMemo(() => {
+    const posted = invoices.filter((i) => i.status === 'posted');
+    const drafts = invoices.filter((i) => i.status === 'draft');
+    const postedSum = posted.reduce((acc, i) => acc + Number(i.grand_total || 0), 0);
+    const gstSum = invoices.reduce((acc, i) => acc + Number(i.tax_total || 0), 0);
+    return { total: invoicesRes?.meta?.total ?? invoices.length, drafts: drafts.length, postedSum, gstSum };
+  }, [invoices, invoicesRes?.meta?.total]);
 
   const handleCreatePurchaseInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -779,15 +802,49 @@ export default function GstInvoicingView() {
             </form>
           )}
 
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className={cardClass}>
+              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Total Invoices</div>
+              <div className="text-xl font-bold font-mono mt-1">{invoiceStats.total}</div>
+            </div>
+            <div className={cardClass}>
+              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Posted Sales</div>
+              <div className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1">{formatINR(invoiceStats.postedSum)}</div>
+            </div>
+            <div className={cardClass}>
+              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">GST Output Tax</div>
+              <div className="text-xl font-bold font-mono text-blue-600 dark:text-blue-400 mt-1">{formatINR(invoiceStats.gstSum)}</div>
+            </div>
+            <div className={cardClass}>
+              <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Pending Drafts</div>
+              <div className="text-xl font-bold font-mono text-amber-600 dark:text-amber-400 mt-1">{invoiceStats.drafts}</div>
+            </div>
+          </div>
+
           <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div className="text-sm font-semibold flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-blue-500" /> Guest &amp; Partner Sales Invoices
+              </div>
+              <div className="relative min-w-[220px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={invSearch}
+                  onChange={(e) => setInvSearch(e.target.value)}
+                  placeholder="Filter invoice #, guest, booking..."
+                  className={`${inputClass} pl-8 text-xs`}
+                />
+              </div>
+            </div>
             <DataTable
               title="Sales Invoices (ACC-010)"
-              data={invoices}
+              data={filteredInvoices}
               columns={invoiceColumns}
               isLoading={loadingInvoices}
               currentPage={invoicesRes?.meta?.current_page || 1}
               totalPages={invoicesRes?.meta?.last_page || 1}
-              totalRecords={invoicesRes?.meta?.total ?? invoices.length}
+              totalRecords={invoicesRes?.meta?.total ?? filteredInvoices.length}
               onPageChange={setInvPage}
               theme={theme}
               exportFilename="sales-invoices"
@@ -975,151 +1032,11 @@ export default function GstInvoicingView() {
 
       {/* Sales Invoice Line-Item Detail Modal (Executive A4 Tax Invoice Sheet) */}
       {selectedInvoice && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto" onClick={() => setSelectedInvoice(null)}>
-          <div className="w-full max-w-3xl rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-            {/* Corporate Navy Letterhead */}
-            <div className="bg-slate-900 text-white px-6 py-4 border-b-4 border-blue-600 flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold font-display tracking-tight text-white">JUST Tours &amp; Travels Pvt Ltd</h2>
-                <p className="text-[11px] text-white/85 mt-0.5">
-                  Mumbai, Maharashtra, India · GSTIN: <span className="font-mono text-white font-semibold">27AAACJ1234F1Z5</span>
-                </p>
-                <p className="text-[11px] text-white/75">+91 22 4000 1234 · accounts@justtours.in</p>
-              </div>
-              <div className="text-right">
-                <div className="inline-flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-blue-600/40 border border-blue-400/50 text-[10px] font-semibold uppercase tracking-wider text-white">
-                    Original for Recipient
-                  </span>
-                  <button type="button" onClick={() => setSelectedInvoice(null)} className="no-print p-1 rounded hover:bg-slate-800 text-white/80 hover:text-white cursor-pointer">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="text-sm font-bold text-blue-300 uppercase mt-1.5">
-                  {selectedInvoice.invoice_type.replace(/_/g, ' ')}
-                </div>
-                <div className="font-mono text-sm font-bold text-white">{selectedInvoice.invoice_no || 'DRAFT INVOICE'}</div>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-4 overflow-y-auto text-xs">
-              {/* Bill To & Metadata */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-blue-800">Billed To</div>
-                  <div className="text-sm font-bold text-slate-900">
-                    {selectedInvoice.agent?.trading_name || selectedInvoice.customer?.name || 'Walk-in Client'}
-                  </div>
-                  <div className="text-slate-600 font-mono">
-                    GSTIN: {selectedInvoice.agent?.gstin || 'Unregistered'}
-                  </div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-blue-800">Invoice Details</div>
-                  <div className="flex justify-between"><span className="text-slate-500">Invoice Date:</span><span className="font-mono font-semibold">{formatDate(selectedInvoice.invoice_date)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-500">Due Date:</span><span className="font-mono font-semibold">{selectedInvoice.due_date ? formatDate(selectedInvoice.due_date) : 'On Receipt'}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-slate-500">Place of Supply:</span><span className="font-mono font-semibold">State {selectedInvoice.place_of_supply} · <StatusBadge status={selectedInvoice.status} /></span></div>
-                </div>
-              </div>
-
-              {/* Itemized GST Table */}
-              <div className="rounded-xl border border-slate-200 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-blue-900 text-white">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">#</th>
-                      <th className="px-3 py-2 font-semibold">Description</th>
-                      <th className="px-3 py-2 font-semibold">SAC</th>
-                      <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                      <th className="px-3 py-2 text-right font-semibold">Taxable</th>
-                      <th className="px-3 py-2 text-right font-semibold">CGST</th>
-                      <th className="px-3 py-2 text-right font-semibold">SGST</th>
-                      <th className="px-3 py-2 text-right font-semibold">IGST</th>
-                      <th className="px-3 py-2 text-right font-semibold">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {selectedInvoice.items.length === 0 ? (
-                      <tr className="bg-white">
-                        <td className="px-3 py-2.5 font-mono text-slate-500">1</td>
-                        <td className="px-3 py-2.5 font-medium text-slate-900">Tour &amp; Travel Package Services</td>
-                        <td className="px-3 py-2.5 font-mono">998552</td>
-                        <td className="px-3 py-2.5 text-right font-mono">1</td>
-                        <td className="px-3 py-2.5 text-right font-mono"><MoneyText amount={selectedInvoice.taxable_total} /></td>
-                        <td className="px-3 py-2.5 text-right font-mono"><MoneyText amount="0.00" /></td>
-                        <td className="px-3 py-2.5 text-right font-mono"><MoneyText amount="0.00" /></td>
-                        <td className="px-3 py-2.5 text-right font-mono"><MoneyText amount={selectedInvoice.tax_total} /></td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900"><MoneyText amount={selectedInvoice.grand_total} /></td>
-                      </tr>
-                    ) : (
-                      selectedInvoice.items.map((it, idx) => (
-                        <tr key={it.id} className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
-                          <td className="px-3 py-2 font-mono text-slate-500">{idx + 1}</td>
-                          <td className="px-3 py-2 font-medium text-slate-900">{it.description}</td>
-                          <td className="px-3 py-2 font-mono">{it.sac}</td>
-                          <td className="px-3 py-2 text-right font-mono">{it.qty}</td>
-                          <td className="px-3 py-2 text-right font-mono"><MoneyText amount={it.taxable_value} /></td>
-                          <td className="px-3 py-2 text-right font-mono"><MoneyText amount={it.cgst} /></td>
-                          <td className="px-3 py-2 text-right font-mono"><MoneyText amount={it.sgst} /></td>
-                          <td className="px-3 py-2 text-right font-mono"><MoneyText amount={it.igst} /></td>
-                          <td className="px-3 py-2 text-right font-mono font-bold text-slate-900"><MoneyText amount={it.total} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Amount in Words */}
-              <div className="px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-blue-900">Amount Chargeable (in words):</span>
-                <span className="font-bold text-slate-900">{amountInWordsINR(selectedInvoice.grand_total)}</span>
-              </div>
-
-              {/* Bank + Tax Summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch">
-                <div className="sm:col-span-7 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px] text-slate-600">
-                  <div className="font-bold text-blue-900 uppercase tracking-wider text-[10px]">Bank &amp; Terms</div>
-                  <div><strong className="text-slate-800">Bank:</strong> HDFC Bank Ltd · Nariman Point, Mumbai</div>
-                  <div><strong className="text-slate-800">A/C:</strong> JUST Tours &amp; Travels Pvt Ltd · <span className="font-mono">IFSC: HDFC0000001</span></div>
-                  <div className="pt-1 text-slate-500">1. Quote Invoice No. on all NEFT/RTGS/UPI transfers. 2. Subject to Mumbai jurisdiction.</div>
-                </div>
-                <div className="sm:col-span-5 rounded-xl border border-slate-200 overflow-hidden flex flex-col justify-between bg-slate-50">
-                  <div className="p-3.5 space-y-1.5">
-                    <div className="flex justify-between"><span className="text-slate-600">Taxable Value</span><MoneyText amount={selectedInvoice.taxable_total} className="font-mono font-semibold" /></div>
-                    <div className="flex justify-between"><span className="text-slate-600">Total GST</span><MoneyText amount={selectedInvoice.tax_total} className="font-mono font-semibold" /></div>
-                  </div>
-                  <div className="bg-blue-900 text-white px-3.5 py-2.5 flex justify-between items-center font-bold text-sm">
-                    <span>Grand Total</span>
-                    <MoneyText amount={selectedInvoice.grand_total} className="font-mono text-white" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Signatory */}
-              <div className="flex justify-between items-end pt-3 border-t border-slate-200">
-                <span className="text-[11px] text-slate-400">Computer-generated GST Tax Invoice</span>
-                <div className="text-right">
-                  <div className="text-[11px] font-semibold text-slate-800">For JUST Tours &amp; Travels Pvt Ltd</div>
-                  <div className="mt-6 pt-1 border-t border-slate-400 text-[10px] text-slate-500 w-36 ml-auto">Authorised Signatory</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer Actions */}
-            <div className="no-print px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setSelectedInvoice(null)} className="px-3 py-1.5 rounded-lg text-xs text-slate-600 hover:bg-slate-200 cursor-pointer">
-                Close
-              </button>
-              <button type="button" onClick={() => window.print()} className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                <Printer className="w-3.5 h-3.5" /> Print Invoice
-              </button>
-              <button type="button" onClick={() => handleDownloadInvoicePdf(selectedInvoice)} className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                <Download className="w-3.5 h-3.5" /> Download PDF
-              </button>
-            </div>
-          </div>
-        </div>
+        <GuestInvoicePreviewModal
+          invoice={selectedInvoice}
+          company={companyRes?.data}
+          onClose={() => setSelectedInvoice(null)}
+        />
       )}
     </div>
   );

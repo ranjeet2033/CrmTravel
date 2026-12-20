@@ -44,3 +44,27 @@ export function formatDate(value: string | Date | null | undefined, withTime = f
   if (!withTime) return dmy;
   return `${dmy} ${get('hour')}:${get('minute')} IST`;
 }
+
+/**
+ * Returns YYYY-MM-DD in the browser's local timezone (avoids UTC off-by-one dates around midnight).
+ */
+export function toLocalDateInputValue(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Normalizes legacy lowercase/label lead_type values ('b2b', 'b2c', 'agent', 'client')
+ * to canonical API enum values ('B2B' | 'B2C').
+ */
+export function normalizeLeadType(value?: string | null): 'B2B' | 'B2C' {
+  const cleaned = String(value ?? '').trim().toUpperCase();
+  if (cleaned === 'B2B' || cleaned === 'AGENT' || cleaned === 'PARTNER' || cleaned === 'B2B PARTNER') {
+    return 'B2B';
+  }
+  return 'B2C';
+}

@@ -144,13 +144,7 @@ export function useInitiateVoiceCall() {
   const addToast = useCRMStore((s) => s.addToast);
 
   return useMutation({
-    mutationFn: (data: {
-      lead_id?: number;
-      contact_id?: number;
-      to_number: string;
-      voice_agent_id?: number;
-      campaign_id?: number;
-    }) => api.initiateVoiceCall(data),
+    mutationFn: (data: Parameters<typeof api.initiateVoiceCall>[0]) => api.initiateVoiceCall(data),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['voice-calls'] });
       addToast(`Call initiated to ${res.data?.to_number}`, 'success');

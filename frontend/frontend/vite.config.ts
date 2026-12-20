@@ -11,26 +11,15 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icons/icon.svg'],
-        manifest: {
-          name: 'JUST Tours CRM',
-          short_name: 'JUST Tours',
-          description: 'JUST Tours CRM, B2B Partner Portal & B2C Guest Portal',
-          theme_color: '#0f172a',
-          background_color: '#020617',
-          display: 'standalone',
-          start_url: '/',
-          icons: [
-            {
-              src: '/icons/icon.svg',
-              sizes: 'any',
-              type: 'image/svg+xml',
-              purpose: 'any maskable',
-            },
-          ],
-        },
+        injectRegister: false,
+        includeAssets: ['icons/icon.svg', 'manifest.webmanifest'],
+        manifest: false,
         workbox: {
+          importScripts: ['/push-notifications.js'],
           // Offline shell only; NEVER cache /api/ or financial mutations
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

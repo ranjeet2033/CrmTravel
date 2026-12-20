@@ -514,15 +514,14 @@ export default function InvoicesManagerView({ theme = 'dark' }: InvoicesManagerV
                       </td>
                       <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          <a
-                            href={api.getInvoicePdfUrl(inv.id)}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => void api.openPrintPreview('invoice', inv.id)}
                             className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white transition"
                             title="Print / View Tax Invoice"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                          </a>
+                          </button>
 
                           {!isPaid && !isVoid && (
                             <>
@@ -582,14 +581,13 @@ export default function InvoicesManagerView({ theme = 'dark' }: InvoicesManagerV
             </div>
 
             <div className="flex items-center gap-2">
-              <a
-                href={api.getInvoicePdfUrl(selectedInvoice.id)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => void api.openPrintPreview('invoice', selectedInvoice.id)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition"
               >
                 <Printer className="w-3.5 h-3.5" /> PDF / Print
-              </a>
+              </button>
 
               {selectedInvoice.status === 'draft' && (
                 <button

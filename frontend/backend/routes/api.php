@@ -619,7 +619,7 @@ $registerCrmRoutes = function () {
         Route::patch('/quotations/{id}/status', [QuotationController::class, 'markStatus']);
         Route::post('/quotations/{id}/convert-to-invoice', [QuotationController::class, 'convertToInvoice']);
         Route::get('/quotations/{id}/pdf', [QuotationController::class, 'downloadPdf']);
-        Route::apiResource('quotations', QuotationController::class);
+        Route::apiResource('quotations', QuotationController::class)->except('update');
 
         // Proposals & Contract Management
         Route::get('/contracts/templates', [ContractController::class, 'templates']);
@@ -657,7 +657,7 @@ $registerCrmRoutes = function () {
         Route::post('/invoices/{id}/payment-link', [InvoiceController::class, 'createPaymentLink']);
         Route::post('/invoices/{id}/verify-payment', [InvoiceController::class, 'verifyPayment']);
         Route::get('/invoices/{id}/pdf', [InvoiceController::class, 'downloadPdf']);
-        Route::apiResource('invoices', InvoiceController::class);
+        Route::apiResource('invoices', InvoiceController::class)->except('update');
 
         // Finance & Billing: Payments, Allocations & Refunds
         Route::post('/payments/{id}/refund-request', [AdvancedPaymentController::class, 'requestRefund']);
@@ -666,7 +666,7 @@ $registerCrmRoutes = function () {
         Route::get('/refunds', [AdvancedPaymentController::class, 'getRefunds']);
         Route::post('/payments/{id}/allocate', [AdvancedPaymentController::class, 'allocatePayment']);
         Route::get('/payments', [PaymentController::class, 'index']);
-        Route::get('/payments/{id}', [PaymentController::class, 'show']);
+        Route::get('/payments/{id}', [PaymentController::class, 'show'])->whereNumber('id');
 
         // Advanced Payments: Gateways, Payment Links, UPI QR & Webhooks
         Route::get('/payments/gateways', [AdvancedPaymentController::class, 'getGateways']);
@@ -700,7 +700,7 @@ $registerCrmRoutes = function () {
         Route::post('/expenses/{id}/approve', [ExpenseController::class, 'approve']);
         Route::post('/expenses/{id}/reject', [ExpenseController::class, 'reject']);
         Route::post('/expenses/{id}/pay', [ExpenseController::class, 'pay']);
-        Route::apiResource('expenses', ExpenseController::class);
+        Route::apiResource('expenses', ExpenseController::class)->except(['update', 'destroy']);
 
         // Finance & Billing: Overview & Reports
         Route::get('/finance/summary', [FinanceReportController::class, 'summary']);
@@ -949,7 +949,7 @@ $registerCrmRoutes = function () {
         Route::apiResource('forms', FormBuilderController::class);
 
         Route::post('/custom-domains/{id}/verify', [CustomDomainController::class, 'verify']);
-        Route::apiResource('custom-domains', CustomDomainController::class);
+        Route::apiResource('custom-domains', CustomDomainController::class)->except(['show', 'update']);
 
         // Marketing Automation & Campaign Management
         Route::post('/segments/preview', [MarketingSegmentController::class, 'preview']);
@@ -1102,7 +1102,7 @@ $registerCrmRoutes = function () {
         Route::get('/webhooks/logs', [OutboundWebhookController::class, 'logs']);
         Route::post('/webhooks/logs/{id}/redeliver', [OutboundWebhookController::class, 'redeliver']);
         Route::post('/webhooks/{id}/test-ping', [OutboundWebhookController::class, 'testPing']);
-        Route::apiResource('webhooks', OutboundWebhookController::class);
+        Route::apiResource('webhooks', OutboundWebhookController::class)->except('show');
 
         // OpenAPI Documentation Specification
         Route::get('/docs/openapi.json', [OpenApiController::class, 'spec']);
@@ -1195,7 +1195,7 @@ $registerCrmRoutes = function () {
         Route::post('/leaves/{id}/approve', [LeaveManagementController::class, 'approve']);
         Route::post('/leaves/{id}/reject', [LeaveManagementController::class, 'reject']);
         Route::post('/leaves/{id}/cancel', [LeaveManagementController::class, 'cancel']);
-        Route::apiResource('leaves', LeaveManagementController::class);
+        Route::apiResource('leaves', LeaveManagementController::class)->except(['update', 'destroy']);
 
         // System Settings
         Route::get('/settings', [SystemSettingController::class, 'show']);
@@ -1343,7 +1343,7 @@ $registerCrmRoutes = function () {
         Route::post('/templates/apply', [IndustryTemplateController::class, 'apply']);
 
         Route::post('/onboarding/step', [SaasOnboardingController::class, 'saveStep']);
-        Route::get('/onboarding/status', [SaasOnboardingController::class, 'status']);
+        Route::get('/onboarding/status', [SaasOnboardingController::class, 'getStatus']);
 
         Route::get('/entitlements', [FeatureEntitlementController::class, 'index']);
         Route::post('/entitlements/verify', [FeatureEntitlementController::class, 'verify']);
@@ -1374,4 +1374,4 @@ $registerCrmRoutes = function () {
 Route::prefix('v1')->group($registerCrmRoutes);
 
 // Register direct aliases under /api/... for backward compatibility with frontend
-$registerCrmRoutes();
+Route::name('legacy.')->group($registerCrmRoutes);

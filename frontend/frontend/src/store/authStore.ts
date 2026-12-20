@@ -1,6 +1,8 @@
 import { create } from 'zustand';
+import { queryClient } from '../lib/queryClient';
 
 export type ScopeLevel = 'own' | 'team' | 'all';
+export type FontScale = 'normal' | 'large' | 'xlarge';
 
 export interface AuthRole {
   id: string;
@@ -54,6 +56,7 @@ interface AuthState {
   requiresOtp: boolean;
   challengeId: string | null;
   theme: 'dark' | 'light';
+  fontScale: FontScale;
   toasts: ToastItem[];
 
   setSession: (accessToken: string, refreshToken: string, user: AuthUser) => void;
@@ -61,6 +64,7 @@ interface AuthState {
   setUser: (user: AuthUser) => void;
   clearSession: () => void;
   setTheme: (theme: 'dark' | 'light') => void;
+  setFontScale: (fontScale: FontScale) => void;
   addToast: (messageOrType: string, typeOrMessage?: string) => void;
   removeToast: (id: string) => void;
   can: (module: string, action: string, requiredScope?: ScopeLevel) => boolean;
@@ -74,7 +78,7 @@ const SCOPE_RANK: Record<ScopeLevel, number> = {
 
 const STORAGE_KEY = 'just_tours_auth_v1';
 
-function loadInitial(): { accessToken: string | null; refreshToken: string | null; user: AuthUser | null; theme: 'dark' | 'light' } {
+function loadInitial(): { accessToken: string | null; refreshToken: string | null; user: AuthUser | null; theme: 'dark' | 'light'; fontScale: FontScale } {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
     if (raw) {
@@ -84,18 +88,19 @@ function loadInitial(): { accessToken: string | null; refreshToken: string | nul
         refreshToken: parsed.refreshToken || null,
         user: parsed.user || null,
         theme: parsed.theme === 'light' ? 'light' : 'dark',
+        fontScale: parsed.fontScale === 'large' || parsed.fontScale === 'xlarge' ? parsed.fontScale : 'normal',
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { accessToken: null, refreshToken: null, user: null, theme: 'dark' };
+  return { accessToken: null, refreshToken: null, user: null, theme: 'dark', fontScale: 'normal' };
 }
 
-function persist(accessToken: string | null, refreshToken: string | null, user: AuthUser | null, theme: 'dark' | 'light') {
+function persist(accessToken: string | null, refreshToken: string | null, user: AuthUser | null, theme: 'dark' | 'light', fontScale: FontScale) {
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ accessToken, refreshToken, user, theme }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ accessToken, refreshToken, user, theme, fontScale }));
     }
   } catch {
     // ignore
@@ -112,10 +117,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   requiresOtp: false,
   challengeId: null,
   theme: initial.theme,
+  fontScale: initial.fontScale,
   toasts: [],
 
   setSession: (accessToken, refreshToken, user) => {
-    persist(accessToken, refreshToken, user, get().theme);
+    if (get().user?.id !== user.id || get().user?.company_id !== user.company_id) queryClient.clear();
+    persist(accessToken, refreshToken, user, get().theme, get().fontScale);
     set({
       accessToken,
       refreshToken,
@@ -131,13 +138,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setUser: (user) => {
-    const { accessToken, refreshToken, theme } = get();
-    persist(accessToken, refreshToken, user, theme);
+    const { accessToken, refreshToken, theme, fontScale } = get();
+    persist(accessToken, refreshToken, user, theme, fontScale);
     set({ user });
   },
 
   clearSession: () => {
-    persist(null, null, null, get().theme);
+    queryClient.clear();
+    persist(null, null, null, get().theme, get().fontScale);
     set({
       accessToken: null,
       refreshToken: null,
@@ -149,9 +157,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setTheme: (theme) => {
-    const { accessToken, refreshToken, user } = get();
-    persist(accessToken, refreshToken, user, theme);
+    const { accessToken, refreshToken, user, fontScale } = get();
+    persist(accessToken, refreshToken, user, theme, fontScale);
     set({ theme });
+  },
+
+  setFontScale: (fontScale) => {
+    const { accessToken, refreshToken, user, theme } = get();
+    persist(accessToken, refreshToken, user, theme, fontScale);
+    set({ fontScale });
   },
 
   addToast: (messageOrType, typeOrMessage) => {

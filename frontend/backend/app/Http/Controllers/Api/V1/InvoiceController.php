@@ -182,7 +182,7 @@ class InvoiceController extends Controller
             'outstanding_amount' => $invoice->outstanding_amount,
             'currency' => $invoice->currency,
             'payment_link' => $invoice->razorpay_payment_link,
-            'key_id' => $this->paymentGatewayService->getKeyId(),
+            'key_id' => config('services.razorpay.key'),
         ], 'Payment link generated successfully.');
     }
 
@@ -200,31 +200,7 @@ class InvoiceController extends Controller
             'razorpay_signature' => 'required|string',
         ]);
 
-        $isValid = $this->paymentGatewayService->verifyPaymentSignature(
-            $validated['razorpay_order_id'],
-            $validated['razorpay_payment_id'],
-            $validated['razorpay_signature']
-        );
-
-        if (!$isValid) {
-            return $this->errorResponse('Payment verification failed: Invalid cryptographic signature.', 400);
-        }
-
-        $payment = $this->invoiceBillingService->recordPayment(
-            $tenantId,
-            $invoice->id,
-            [
-                'amount' => $invoice->outstanding_amount,
-                'currency' => $invoice->currency,
-                'payment_method' => 'razorpay',
-                'payment_channel' => 'razorpay',
-                'gateway_order_id' => $validated['razorpay_order_id'],
-                'gateway_payment_id' => $validated['razorpay_payment_id'],
-                'gateway_signature' => $validated['razorpay_signature'],
-                'notes' => 'Verified online payment via Razorpay checkout',
-            ],
-            $request->user()
-        );
+        $payment = $this->paymentGatewayService->confirmCheckout($invoice, $validated);
 
         return $this->successResponse($payment, 'Payment verified and recorded successfully.');
     }

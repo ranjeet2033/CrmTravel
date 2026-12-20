@@ -8,7 +8,6 @@ use App\Domains\Finance\Models\Payment;
 use App\Domains\Finance\Models\Quotation;
 use App\Domains\Finance\Models\Refund;
 use App\Domains\Finance\Services\InvoiceBillingService;
-use App\Domains\Finance\Services\PaymentGatewayService;
 use App\Domains\Finance\Services\QuotationService;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Inventory\Services\InventoryService;
@@ -33,6 +32,8 @@ class FinanceBillingModuleTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.razorpay.key' => 'test-key', 'services.razorpay.secret' => 'test-secret',
+            'services.razorpay.webhook_secret' => 'test-webhook']);
 
         $this->tenantA = Tenant::create([
             'name' => 'Acme Corporation',
@@ -381,6 +382,13 @@ class FinanceBillingModuleTest extends TestCase
      */
     public function test_razorpay_order_and_verified_payment_signature(): void
     {
+        \Illuminate\Support\Facades\Http::fake(function ($request) {
+            if ($request->method() === 'POST' && $request->url() === 'https://api.razorpay.com/v1/orders') {
+                return \Illuminate\Support\Facades\Http::response(['id' => 'order_fixture', 'amount' => $request['amount'], 'currency' => $request['currency']]);
+            }
+            return \Illuminate\Support\Facades\Http::response(['id' => basename($request->url()), 'order_id' => 'order_fixture',
+                'status' => 'captured', 'amount' => 120000, 'currency' => 'INR']);
+        });
         $headers = $this->getAuthHeaders($this->tenantA, $this->tokenAdmin);
 
         $invRes = $this->postJson('/api/v1/crm/invoices', [
@@ -411,9 +419,8 @@ class FinanceBillingModuleTest extends TestCase
         $fakeVerify->assertStatus(400);
 
         // 3. Genuine signature computed with key secret must pass
-        $gatewayService = app(PaymentGatewayService::class);
         $paymentId = 'pay_real_' . uniqid();
-        $validSignature = hash_hmac('sha256', $orderId . '|' . $paymentId, $gatewayService->getKeySecret());
+        $validSignature = hash_hmac('sha256', $orderId . '|' . $paymentId, config('services.razorpay.secret'));
 
         $realVerify = $this->postJson("/api/v1/crm/invoices/{$invoiceId}/verify-payment", [
             'razorpay_order_id' => $orderId,
@@ -451,7 +458,6 @@ class FinanceBillingModuleTest extends TestCase
         $invoice->razorpay_order_id = $orderId;
         $invoice->save();
 
-        $gatewayService = app(PaymentGatewayService::class);
         $paymentId = 'pay_wh_' . uniqid();
 
         $payloadArray = [
@@ -474,7 +480,7 @@ class FinanceBillingModuleTest extends TestCase
         ];
 
         $rawPayload = json_encode($payloadArray);
-        $webhookSecret = $gatewayService->getWebhookSecret();
+        $webhookSecret = config('services.razorpay.webhook_secret');
         $validWebhookSig = hash_hmac('sha256', $rawPayload, $webhookSecret);
 
         // 1. Invalid signature must return 400

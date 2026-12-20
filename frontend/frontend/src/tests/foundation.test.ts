@@ -1,10 +1,34 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { formatINR, formatDate } from '../utils/formatters';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { formatINR, formatDate, normalizeLeadType } from '../utils/formatters';
+import { buildGuestMailTemplate, GUEST_MAIL_PRESETS } from '../utils/guestMailTemplates';
+import { amountInWordsINR, toPdfCompanyMeta } from '../utils/pdfDocuments';
 import { useAuthStore } from '../store/authStore';
+import { apiRequest } from '../api/justToursClient';
+import { queryClient } from '../lib/queryClient';
 
 describe('JUST Tours CRM Foundation UI Helpers', () => {
   beforeEach(() => {
     useAuthStore.getState().clearSession();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('refreshes an expired session on the first profile request', async () => {
+    const user = { id: 'staff', company_id: 'company' } as NonNullable<ReturnType<typeof useAuthStore.getState>['user']>;
+    useAuthStore.getState().setSession('old', 'refresh', user);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ data: { access_token: 'new', refresh_token: 'rotated', user } }))
+      .mockResolvedValueOnce(Response.json({ data: user }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await apiRequest('/auth/me')).toEqual({ data: user });
+    expect(fetchMock.mock.calls[2][1].headers.get('Authorization')).toBe('Bearer new');
+  });
+
+  it('discards cached CRM records on sign-out', () => {
+    queryClient.setQueryData(['leads'], ['previous account']);
+    useAuthStore.getState().clearSession();
+    expect(queryClient.getQueryData(['leads'])).toBeUndefined();
   });
 
   it('formats INR with Indian grouping and 2 decimals', () => {
@@ -18,6 +42,10 @@ describe('JUST Tours CRM Foundation UI Helpers', () => {
     expect(formatDate('2026-04-01T20:00:00Z')).toBe('02-04-2026');
     expect(formatDate('2026-04-01T20:00:00Z', true)).toBe('02-04-2026 01:30 IST');
     expect(formatDate(null)).toBe('—');
+    expect(normalizeLeadType('b2c')).toBe('B2C');
+    expect(normalizeLeadType('b2b')).toBe('B2B');
+    expect(normalizeLeadType('Client (B2C Direct)')).toBe('B2C');
+    expect(normalizeLeadType(null)).toBe('B2C');
   });
 
   it('enforces deny-by-default and scope hierarchy in useAuthStore.can()', () => {
@@ -46,5 +74,32 @@ describe('JUST Tours CRM Foundation UI Helpers', () => {
     expect(updated.can('leads', 'view', 'team')).toBe(true);
     expect(updated.can('leads', 'view', 'all')).toBe(false);
     expect(updated.can('users', 'view')).toBe(false);
+  });
+
+  it('builds guest mail presets and resolves live company PDF metadata', () => {
+    expect(GUEST_MAIL_PRESETS).toHaveLength(4);
+    const proposalMail = buildGuestMailTemplate('proposal', {
+      guestName: 'Sidrat',
+      companyName: 'Himalaya Holidays',
+      destination: 'Kashmir',
+      quotationNo: 'QT-2026-009',
+      quotationTotal: 45000,
+    });
+    expect(proposalMail.subject).toContain('Kashmir');
+    expect(proposalMail.subject).toContain('Himalaya Holidays');
+    expect(proposalMail.body).toContain('Dear Sidrat');
+    expect(proposalMail.body).toContain('₹45,000.00');
+
+    const meta = toPdfCompanyMeta({
+      trade_name: 'Sain Travels',
+      legal_name: 'Sain Travels Pvt Ltd',
+      gstin: '27AAACS1234F1Z5',
+      state_code: '27',
+      address: 'MG Road, Mumbai',
+      bank_details: { bank_name: 'SBI', account_number: '99887766', ifsc: 'SBIN0001234' },
+    });
+    expect(meta.name).toBe('Sain Travels');
+    expect(meta.bank_details?.ifsc).toBe('SBIN0001234');
+    expect(amountInWordsINR(45000)).toBe('INR Forty Five Thousand Only');
   });
 });

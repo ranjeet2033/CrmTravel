@@ -15,6 +15,7 @@ class EmployeeProductivityGoal extends Model
         'tenant_id',
         'employee_id',
         'metric_name',
+        'title',
         'target_value',
         'achieved_value',
         'period_start',

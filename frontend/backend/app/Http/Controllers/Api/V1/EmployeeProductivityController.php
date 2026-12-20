@@ -138,6 +138,7 @@ class EmployeeProductivityController extends Controller
 
         $validated = $request->validate([
             'metric_name' => 'required|string|max:100',
+            'title' => 'nullable|string|max:255',
             'target_value' => 'required|numeric|min:0',
             'achieved_value' => 'nullable|numeric|min:0',
             'period_start' => 'nullable|date',

@@ -63,7 +63,16 @@ class SupplyMasterController extends Controller
     // Hotels
     public function hotels(Request $request): JsonResponse
     {
-        return response()->json(['data' => $this->scopeCompany(Hotel::with(['vendor:id,name', 'destination:id,name']), $request->user())->orderBy('name')->get()]);
+        return response()->json([
+            'data' => $this->scopeCompany(
+                Hotel::with([
+                    'vendor:id,name,vendor_code',
+                    'destination:id,name',
+                    'rates' => fn ($q) => $q->orderBy('room_category')->orderBy('meal_plan')->orderBy('effective_from'),
+                ]),
+                $request->user()
+            )->orderBy('name')->get(),
+        ]);
     }
 
     public function storeHotel(Request $request): JsonResponse
@@ -77,7 +86,8 @@ class SupplyMasterController extends Controller
             'contact' => ['nullable', 'string', 'max:150'],
         ]);
 
-        $hotel = Hotel::create(['company_id' => Company::active()->id, ...$data]);
+        $companyId = $this->tenantCompanyId($request->user()) ?? Company::active()->id;
+        $hotel = Hotel::create(['company_id' => $companyId, ...$data]);
         $this->auditService->log('hotel.create', 'hotel', $hotel->id, null, $hotel->toArray());
         return response()->json(['data' => $hotel->load(['vendor:id,name', 'destination:id,name'])], 201);
     }

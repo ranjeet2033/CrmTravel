@@ -22,14 +22,14 @@ import {
 export function useIndustryTemplates() {
   return useQuery({
     queryKey: ['saas-industry-templates'],
-    queryFn: () => api.getIndustryTemplates(),
+    queryFn: async () => (await api.getIndustryTemplates()).data,
   });
 }
 
 export function useCurrentIndustryTemplate() {
   return useQuery({
     queryKey: ['saas-current-industry-template'],
-    queryFn: () => api.getCurrentIndustryTemplate(),
+    queryFn: async () => (await api.getCurrentIndustryTemplate()).data,
   });
 }
 
@@ -172,7 +172,7 @@ export function usePlatformRevenueReport(year?: number) {
 export function usePlatformAnnouncements() {
   return useQuery({
     queryKey: ['platform-console-announcements'],
-    queryFn: () => api.getPlatformAnnouncements(),
+    queryFn: async () => (await api.getPlatformAnnouncements()).data,
   });
 }
 
@@ -189,7 +189,7 @@ export function useCreatePlatformAnnouncement() {
 export function usePlatformBackups() {
   return useQuery({
     queryKey: ['platform-console-backups'],
-    queryFn: () => api.getPlatformBackups(),
+    queryFn: async () => (await api.getPlatformBackups()).data,
   });
 }
 

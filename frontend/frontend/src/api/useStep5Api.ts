@@ -63,8 +63,47 @@ export interface LeadBookingSummary {
   operations_status: string;
   services?: Array<{ id: string; service_type: string; description: string; cost: string; selling_value: string }>;
   travellers?: Array<{ id: string; full_name: string; dob: string | null; nationality: string; document_ref_masked: string | null }>;
-  vouchers?: Array<{ id: string; voucher_no: string; voucher_type: string; status: string; issued_at: string | null }>;
-  invoices?: Array<{ id: string; invoice_no: string; invoice_date: string; grand_total: string; status: string }>;
+  vouchers?: Array<{
+    id: string;
+    voucher_no: string;
+    voucher_type: string;
+    status: string;
+    issued_at: string | null;
+    reservation?: {
+      id: string;
+      confirmation_no?: string | null;
+      check_in?: string | null;
+      check_out?: string | null;
+      rooms?: number;
+      room_type?: string | null;
+      hotel?: { id: string; name: string; address?: string | null } | null;
+      supplier?: { id: string; name: string; mobile?: string | null } | null;
+    } | null;
+  }>;
+  invoices?: Array<{
+    id: string;
+    invoice_no: string | null;
+    invoice_type?: string;
+    invoice_date: string;
+    due_date?: string | null;
+    place_of_supply?: string;
+    taxable_total?: string;
+    tax_total?: string;
+    grand_total: string;
+    status: string;
+    items?: Array<{
+      id: string;
+      description: string;
+      sac: string;
+      qty: string;
+      rate?: string;
+      taxable_value: string;
+      cgst: string;
+      sgst: string;
+      igst: string;
+      total: string;
+    }>;
+  }>;
   receipts?: Array<{ id: string; receipt_no: string; receipt_date: string; amount: string; mode: string; status: string }>;
   reservations?: Array<{
     id: string;

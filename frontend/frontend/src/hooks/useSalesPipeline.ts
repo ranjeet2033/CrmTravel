@@ -608,7 +608,7 @@ export function useDeclineContract() {
       api.declineContract(id, reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['crm-contracts'] });
-      addToast('Contract declined', 'warning');
+      addToast('Contract declined', 'info');
     },
     onError: (err: any) => {
       addToast(err.message || 'Failed to decline contract', 'error');
@@ -705,7 +705,7 @@ export function useReverseCommission() {
       api.reverseCommission(id, reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales-commissions'] });
-      addToast('Commission clawback reversal executed', 'warning');
+      addToast('Commission clawback reversal executed', 'info');
     },
     onError: (err: any) => {
       addToast(err.message || 'Failed to reverse commission', 'error');

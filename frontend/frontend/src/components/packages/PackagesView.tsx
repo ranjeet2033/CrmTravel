@@ -22,7 +22,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { generatePackageItineraryPdf } from '../../utils/pdfDocuments';
+import { generatePackageItineraryPdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
@@ -47,8 +47,17 @@ import {
   useUpdatePackageDayMutation,
   useUpdatePackageMutation,
 } from '../../api/useStep6Api';
-import { useDestinationsQuery, useHotelsQuery, useVendorsQuery } from '../../api/useStep4Api';
+import {
+  HotelVendorRateRecord,
+  useActivityRatesQuery,
+  useDestinationsQuery,
+  useHotelRatesQuery,
+  useHotelsQuery,
+  useTransportRatesQuery,
+  useVendorsQuery,
+} from '../../api/useStep4Api';
 import { useTaxCodesQuery } from '../../api/useStep11Api';
+import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatINR } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
@@ -105,11 +114,23 @@ export default function PackagesView() {
   const [editingCostId, setEditingCostId] = useState<string | null>(null);
   const [svcType, setSvcType] = useState('hotel');
   const [svcVendorId, setSvcVendorId] = useState('');
+  const [svcHotelId, setSvcHotelId] = useState('');
+  const [svcVendorRateId, setSvcVendorRateId] = useState('');
+  const [svcRoomCategory, setSvcRoomCategory] = useState('Deluxe Room');
+  const [svcMealPlan, setSvcMealPlan] = useState('CP');
+  const [svcVehicleCategory, setSvcVehicleCategory] = useState('');
+  const [svcSeasonName, setSvcSeasonName] = useState('');
   const [svcDesc, setSvcDesc] = useState('');
   const [svcQty, setSvcQty] = useState('1');
   const [svcUnit, setSvcUnit] = useState('room');
   const [svcNights, setSvcNights] = useState(1);
+  const [svcExtraPersons, setSvcExtraPersons] = useState(0);
   const [svcCost, setSvcCost] = useState('0.00');
+  const [svcExtraRate, setSvcExtraRate] = useState('0.00');
+  const [svcChildrenNoBed, setSvcChildrenNoBed] = useState(0);
+  const [svcCnbRate, setSvcCnbRate] = useState('0.00');
+  const [svcChildCount, setSvcChildCount] = useState(0);
+  const [svcChildRate, setSvcChildRate] = useState('0.00');
   const [svcTaxCodeId, setSvcTaxCodeId] = useState('');
 
   // Pricing inputs (B2B / B2C)
@@ -126,16 +147,23 @@ export default function PackagesView() {
   });
   const { data: detailRes, isLoading: detailLoading } = usePackageDetailQuery(selectedId);
   const { data: previewRes } = usePackagePreviewQuery(previewId);
+  const { data: companyRes } = useCompanyQuery();
 
   // Supply Masters & Tax Codes for dynamic dropdowns
   const { data: destinationsRes } = useDestinationsQuery(Boolean(selectedId));
   const { data: hotelsRes } = useHotelsQuery();
   const { data: vendorsRes } = useVendorsQuery({ page_size: 100 });
+  const { data: hotelRatesRes } = useHotelRatesQuery({}, Boolean(selectedId));
+  const { data: transportRatesRes } = useTransportRatesQuery({}, Boolean(selectedId));
+  const { data: activityRatesRes } = useActivityRatesQuery({}, Boolean(selectedId));
   const { data: taxCodesRes } = useTaxCodesQuery();
 
   const destinations = destinationsRes?.data || [];
   const hotels = hotelsRes?.data || [];
   const vendors = vendorsRes?.data || [];
+  const hotelRates: HotelVendorRateRecord[] = hotelRatesRes?.data || [];
+  const transportRates: HotelVendorRateRecord[] = transportRatesRes?.data || [];
+  const activityRates: HotelVendorRateRecord[] = activityRatesRes?.data || [];
   const taxCodes = taxCodesRes?.data || [];
 
   const createMut = useCreatePackageMutation();
@@ -199,11 +227,23 @@ export default function PackagesView() {
     setEditingCostId(null);
     setSvcType('hotel');
     setSvcVendorId('');
+    setSvcHotelId('');
+    setSvcVendorRateId('');
+    setSvcRoomCategory('Deluxe Room');
+    setSvcMealPlan('CP');
+    setSvcVehicleCategory('');
+    setSvcSeasonName('');
     setSvcDesc('');
     setSvcQty('1');
     setSvcUnit('room');
-    setSvcNights(1);
+    setSvcNights(detail?.duration_nights ? Math.max(1, detail.duration_nights) : 1);
+    setSvcExtraPersons(0);
     setSvcCost('0.00');
+    setSvcExtraRate('0.00');
+    setSvcChildrenNoBed(0);
+    setSvcCnbRate('0.00');
+    setSvcChildCount(0);
+    setSvcChildRate('0.00');
     setSvcTaxCodeId('');
   };
 
@@ -287,15 +327,30 @@ export default function PackagesView() {
   const handleCostSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail) return;
+    const isHotelSvc = svcType === 'hotel';
+    const isTransportSvc = svcType === 'transport';
+    const isActivitySvc = svcType === 'activity';
     const payload = {
       service_type: svcType,
       vendor_id: svcVendorId || null,
+      hotel_id: isHotelSvc ? (svcHotelId || null) : null,
+      vendor_rate_id: (isHotelSvc || isTransportSvc || isActivitySvc) ? (svcVendorRateId || null) : null,
       tax_code_id: svcTaxCodeId || null,
       description: svcDesc,
+      room_category: isHotelSvc ? (svcRoomCategory || null) : null,
+      meal_plan: isHotelSvc ? (svcMealPlan || null) : null,
+      vehicle_category: isTransportSvc ? (svcVehicleCategory || null) : null,
+      season_name: (isHotelSvc || isTransportSvc || isActivitySvc) ? (svcSeasonName || null) : null,
       quantity: svcQty,
       unit: svcUnit || 'unit',
       nights_days: Math.max(1, Number(svcNights || 1)),
+      extra_persons: isHotelSvc ? Math.max(0, Number(svcExtraPersons || 0)) : 0,
       unit_cost: svcCost,
+      extra_person_rate: isHotelSvc ? Number(svcExtraRate || 0) : 0,
+      children_no_bed: isHotelSvc ? Math.max(0, Number(svcChildrenNoBed || 0)) : 0,
+      child_count: isActivitySvc ? Math.max(0, Number(svcChildCount || 0)) : 0,
+      child_without_bed_rate: isHotelSvc ? Number(svcCnbRate || 0) : 0,
+      child_rate: isActivitySvc ? Number(svcChildRate || 0) : 0,
     };
     try {
       if (editingCostId) {
@@ -315,17 +370,29 @@ export default function PackagesView() {
     setEditingCostId(s.id);
     setSvcType(s.service_type);
     setSvcVendorId(s.vendor_id || '');
+    setSvcHotelId(s.hotel_id || '');
+    setSvcVendorRateId(s.vendor_rate_id || '');
+    setSvcRoomCategory(s.room_category || 'Deluxe Room');
+    setSvcMealPlan(s.meal_plan || 'CP');
+    setSvcVehicleCategory(s.vehicle_category || '');
+    setSvcSeasonName(s.season_name || '');
     setSvcDesc(s.description);
     setSvcQty(String(s.quantity));
     setSvcUnit(s.unit || 'unit');
     setSvcNights(Number(s.nights_days || 1));
+    setSvcExtraPersons(Number(s.extra_persons || 0));
     setSvcCost(String(s.unit_cost));
+    setSvcExtraRate(String(s.extra_person_rate ?? '0.00'));
+    setSvcChildrenNoBed(Number(s.children_no_bed || 0));
+    setSvcCnbRate(String(s.child_without_bed_rate ?? '0.00'));
+    setSvcChildCount(Number(s.child_count || 0));
+    setSvcChildRate(String(s.child_rate ?? '0.00'));
     setSvcTaxCodeId(s.tax_code_id || '');
   };
 
   const downloadClientPdf = () => {
     if (!preview) return;
-    generatePackageItineraryPdf(preview);
+    generatePackageItineraryPdf(preview, toPdfCompanyMeta(companyRes?.data));
   };
 
   const columns: ColumnDef<PackageRecord>[] = [
@@ -1026,7 +1093,14 @@ export default function PackagesView() {
                     >
                       <select
                         value={svcType}
-                        onChange={(e) => setSvcType(e.target.value)}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setSvcType(next);
+                          setSvcVendorRateId('');
+                          if (next === 'hotel') setSvcUnit('room');
+                          else if (next === 'transport') setSvcUnit('vehicle');
+                          else if (next === 'activity') setSvcUnit('pax');
+                        }}
                         className={`px-2 py-1.5 rounded-lg border ${inputBg}`}
                       >
                         <option value="hotel">Hotel</option>
@@ -1039,7 +1113,10 @@ export default function PackagesView() {
                       </select>
                       <select
                         value={svcVendorId}
-                        onChange={(e) => setSvcVendorId(e.target.value)}
+                        onChange={(e) => {
+                          setSvcVendorId(e.target.value);
+                          setSvcVendorRateId('');
+                        }}
                         className={`px-2 py-1.5 rounded-lg border ${inputBg}`}
                       >
                         <option value="">Vendor (Optional)</option>
@@ -1061,10 +1138,10 @@ export default function PackagesView() {
                         type="number"
                         step="0.01"
                         min="0.01"
-                        placeholder="Qty"
+                        placeholder={svcType === 'hotel' ? 'Rooms' : svcType === 'transport' ? 'Vehicles' : svcType === 'activity' ? 'Adults' : 'Qty'}
                         value={svcQty}
                         onChange={(e) => setSvcQty(e.target.value)}
-                        title="Quantity (Rooms / Pax / Vehicles)"
+                        title={svcType === 'hotel' ? 'Number of Rooms' : svcType === 'transport' ? 'Number of Vehicles' : svcType === 'activity' ? 'Adult Count / Qty' : 'Quantity (Rooms / Pax / Vehicles)'}
                         className={`px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
                       />
                       <input
@@ -1074,7 +1151,7 @@ export default function PackagesView() {
                         placeholder="Nights/Days"
                         value={svcNights}
                         onChange={(e) => setSvcNights(Number(e.target.value))}
-                        title="Nights / Days multiplier"
+                        title={svcType === 'activity' ? 'Sessions / Days' : 'Nights / Days multiplier'}
                         className={`px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
                       />
                       <input
@@ -1082,10 +1159,10 @@ export default function PackagesView() {
                         type="number"
                         step="0.01"
                         min="0"
-                        placeholder="Unit Cost INR"
+                        placeholder={svcType === 'hotel' ? 'Room/Night' : svcType === 'transport' ? 'Rate/Day' : svcType === 'activity' ? 'Adult Rate' : 'Unit Cost INR'}
                         value={svcCost}
                         onChange={(e) => setSvcCost(e.target.value)}
-                        title="Unit Supplier Cost"
+                        title={svcType === 'hotel' ? 'Room Rate per Night' : svcType === 'transport' ? 'Vehicle Rate per Day / Trip' : svcType === 'activity' ? 'Adult Rate per Person/Ticket' : 'Unit Supplier Cost'}
                         className={`px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
                       />
                       <button
@@ -1095,6 +1172,220 @@ export default function PackagesView() {
                       >
                         {editingCostId ? 'Update' : 'Add Cost'}
                       </button>
+
+                      {svcType === 'hotel' && (
+                        <>
+                          <div className="col-span-2 sm:col-span-4">
+                            <select
+                              value={svcVendorRateId}
+                              onChange={(e) => {
+                                const rid = e.target.value;
+                                setSvcVendorRateId(rid);
+                                const found = hotelRates.find((r) => r.id === rid);
+                                if (found) {
+                                  setSvcVendorId(found.vendor_id);
+                                  setSvcHotelId(found.hotel_id || '');
+                                  setSvcRoomCategory(found.room_category || found.service || 'Deluxe Room');
+                                  if (found.meal_plan) setSvcMealPlan(found.meal_plan);
+                                  setSvcSeasonName(found.season_name || '');
+                                  setSvcCost(String(found.rate));
+                                  setSvcExtraRate(String(found.extra_person_rate || '0'));
+                                  setSvcCnbRate(String(found.child_without_bed_rate || '0'));
+                                  setSvcUnit('room');
+                                  const label = found.hotel?.name || found.vendor?.name || 'Hotel';
+                                  setSvcDesc(`${label} · ${found.room_category || found.service}${found.meal_plan ? ` (${found.meal_plan})` : ''}`);
+                                }
+                              }}
+                              className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
+                            >
+                              <option value="">Load from Supplier Hotel Room Rate...</option>
+                              {hotelRates
+                                .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
+                                .map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.hotel?.name || r.vendor?.name || 'Hotel'} — {r.room_category || r.service} ({r.meal_plan || 'Plan'}{r.season_name ? ` · ${r.season_name}` : ''}) | Rm: ₹{Number(r.rate)} · Ext: ₹{Number(r.extra_person_rate || 0)} · CNB: ₹{Number(r.child_without_bed_rate || 0)}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                          <input
+                            placeholder="Room Category (e.g. Deluxe Room)"
+                            value={svcRoomCategory}
+                            onChange={(e) => setSvcRoomCategory(e.target.value)}
+                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
+                          />
+                          <select
+                            value={svcMealPlan}
+                            onChange={(e) => setSvcMealPlan(e.target.value)}
+                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
+                          >
+                            {MEAL_PLANS.map((mp) => (
+                              <option key={mp} value={mp}>Meal: {mp}</option>
+                            ))}
+                          </select>
+
+                          <div className="col-span-2">
+                            <span className="block text-[10px] text-slate-500 mb-0.5">Extra Persons</span>
+                            <input type="number" min={0} value={svcExtraPersons} onChange={(e) => setSvcExtraPersons(Number(e.target.value))} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                          </div>
+                          <div className="col-span-2">
+                            <span className="block text-[10px] text-slate-500 mb-0.5">Extra Person / Night</span>
+                            <input type="number" step="0.01" min={0} value={svcExtraRate} onChange={(e) => setSvcExtraRate(e.target.value)} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                          </div>
+                          <div className="col-span-2">
+                            <span className="block text-[10px] text-slate-500 mb-0.5">Child w/o Bed</span>
+                            <input type="number" min={0} value={svcChildrenNoBed} onChange={(e) => setSvcChildrenNoBed(Number(e.target.value))} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                          </div>
+                          <div className="col-span-2">
+                            <span className="block text-[10px] text-slate-500 mb-0.5">CNB Rate / Night</span>
+                            <input type="number" step="0.01" min={0} value={svcCnbRate} onChange={(e) => setSvcCnbRate(e.target.value)} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                          </div>
+
+                          <div className="col-span-2 sm:col-span-8 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                            Per Night = ({Number(svcQty || 0)} × {formatINR(svcCost)}) + ({svcExtraPersons} × {formatINR(svcExtraRate)}) + ({svcChildrenNoBed} × {formatINR(svcCnbRate)}) ={' '}
+                            <strong>
+                              {formatINR(
+                                (Number(svcQty || 0) * Number(svcCost || 0) +
+                                  svcExtraPersons * Number(svcExtraRate || 0) +
+                                  svcChildrenNoBed * Number(svcCnbRate || 0))
+                              )}
+                            </strong>
+                            {' '}× {Math.max(1, svcNights)} Night(s) ={' '}
+                            <strong>
+                              {formatINR(
+                                (Number(svcQty || 0) * Number(svcCost || 0) +
+                                  svcExtraPersons * Number(svcExtraRate || 0) +
+                                  svcChildrenNoBed * Number(svcCnbRate || 0)) *
+                                  Math.max(1, svcNights)
+                              )}
+                            </strong>
+                          </div>
+                        </>
+                      )}
+
+                      {svcType === 'transport' && (
+                        <>
+                          <div className="col-span-2 sm:col-span-4">
+                            <select
+                              value={svcVendorRateId}
+                              onChange={(e) => {
+                                const rid = e.target.value;
+                                setSvcVendorRateId(rid);
+                                const found = transportRates.find((r) => r.id === rid);
+                                if (found) {
+                                  setSvcVendorId(found.vendor_id);
+                                  setSvcVehicleCategory(found.vehicle_category || found.service || '');
+                                  setSvcSeasonName(found.season_name || '');
+                                  setSvcCost(String(found.rate));
+                                  setSvcUnit(found.pricing_unit === 'per_trip' ? 'unit' : 'vehicle');
+                                  const label = found.vendor?.name || 'Transport';
+                                  setSvcDesc(`${label} · ${found.vehicle_category || found.service}${found.season_name ? ` (${found.season_name})` : ''}`);
+                                }
+                              }}
+                              className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
+                            >
+                              <option value="">Load from Supplier Transport Rate...</option>
+                              {transportRates
+                                .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
+                                .map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.vendor?.name || 'Transport'} — {r.vehicle_category || r.service} ({r.season_name || 'Standard'}) | ₹{Number(r.rate)} {r.pricing_unit === 'per_trip' ? '/ trip' : '/ day'}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                          <input
+                            list="pkg-vehicle-categories"
+                            placeholder="Vehicle Category (e.g. Innova Crysta)"
+                            value={svcVehicleCategory}
+                            onChange={(e) => setSvcVehicleCategory(e.target.value)}
+                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
+                          />
+                          <datalist id="pkg-vehicle-categories">
+                            <option value="Swift Dzire / Etios" />
+                            <option value="Ertiga" />
+                            <option value="Toyota Innova" />
+                            <option value="Innova Crysta" />
+                            <option value="Toyota Fortuner" />
+                            <option value="Tempo Traveller 12 Seater" />
+                            <option value="Tempo Traveller 17 Seater" />
+                            <option value="Force Urbania" />
+                            <option value="Mini Bus 27 Seater" />
+                          </datalist>
+                          <input
+                            list="pkg-season-options"
+                            placeholder="Season (Off / Mid / Peak)"
+                            value={svcSeasonName}
+                            onChange={(e) => setSvcSeasonName(e.target.value)}
+                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
+                          />
+                          <datalist id="pkg-season-options">
+                            <option value="Off Season" />
+                            <option value="Mid Season" />
+                            <option value="Peak Season" />
+                            <option value="Standard" />
+                          </datalist>
+                          <div className="col-span-2 sm:col-span-8 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                            Transport = {Number(svcQty || 0)} Vehicle(s) × {formatINR(svcCost)} × {Math.max(1, svcNights)} Day(s)/Trip(s) ={' '}
+                            <strong>{formatINR(Number(svcQty || 0) * Number(svcCost || 0) * Math.max(1, svcNights))}</strong>
+                          </div>
+                        </>
+                      )}
+
+                      {svcType === 'activity' && (
+                        <>
+                          <div className="col-span-2 sm:col-span-4">
+                            <select
+                              value={svcVendorRateId}
+                              onChange={(e) => {
+                                const rid = e.target.value;
+                                setSvcVendorRateId(rid);
+                                const found = activityRates.find((r) => r.id === rid);
+                                if (found) {
+                                  setSvcVendorId(found.vendor_id);
+                                  setSvcSeasonName(found.season_name || '');
+                                  setSvcCost(String(found.rate));
+                                  setSvcChildRate(String(found.child_rate || '0'));
+                                  setSvcUnit(found.pricing_unit === 'per_ticket' ? 'ticket' : 'pax');
+                                  const label = found.vendor?.name || 'Activity';
+                                  setSvcDesc(`${label} · ${found.activity_name || found.service}${found.season_name ? ` (${found.season_name})` : ''}`);
+                                }
+                              }}
+                              className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
+                            >
+                              <option value="">Load from Supplier Activity Rate...</option>
+                              {activityRates
+                                .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
+                                .map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.vendor?.name || 'Activity'} — {r.activity_name || r.service} ({r.season_name || 'Standard'}) | Adult: ₹{Number(r.rate)} · Child: ₹{Number(r.child_rate || 0)}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                          <input
+                            list="pkg-season-options"
+                            placeholder="Season (Optional)"
+                            value={svcSeasonName}
+                            onChange={(e) => setSvcSeasonName(e.target.value)}
+                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
+                          />
+                          <div className="col-span-1">
+                            <span className="block text-[10px] text-slate-500 mb-0.5">Child Count</span>
+                            <input type="number" min={0} value={svcChildCount} onChange={(e) => setSvcChildCount(Number(e.target.value))} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                          </div>
+                          <div className="col-span-1">
+                            <span className="block text-[10px] text-slate-500 mb-0.5">Child Rate</span>
+                            <input type="number" step="0.01" min={0} value={svcChildRate} onChange={(e) => setSvcChildRate(e.target.value)} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                          </div>
+                          <div className="col-span-2 sm:col-span-8 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                            Per Session = ({Number(svcQty || 0)} Adults × {formatINR(svcCost)}) + ({svcChildCount} Children × {formatINR(svcChildRate)}) ={' '}
+                            <strong>{formatINR(Number(svcQty || 0) * Number(svcCost || 0) + svcChildCount * Number(svcChildRate || 0))}</strong>
+                            {' '}× {Math.max(1, svcNights)} Session(s) ={' '}
+                            <strong>{formatINR((Number(svcQty || 0) * Number(svcCost || 0) + svcChildCount * Number(svcChildRate || 0)) * Math.max(1, svcNights))}</strong>
+                          </div>
+                        </>
+                      )}
 
                       <div className="col-span-2 sm:col-span-4">
                         <select
@@ -1131,14 +1422,29 @@ export default function PackagesView() {
                         className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${cardBg}`}
                       >
                         <div>
-                          <div className="font-semibold flex items-center gap-2">
+                          <div className="font-semibold flex flex-wrap items-center gap-2">
                             <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 uppercase text-[10px]">
                               {s.service_type}
                             </span>
                             <span>{s.description}</span>
+                            {s.meal_plan && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[10px] font-mono">
+                                {s.meal_plan}
+                              </span>
+                            )}
+                            {s.season_name && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-mono">
+                                {s.season_name}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-                            {s.quantity} {s.unit} × {s.nights_days} nights/days @ {formatINR(s.unit_cost)}
+                            {s.room_category ? `${s.room_category} · ` : s.vehicle_category ? `${s.vehicle_category} · ` : ''}
+                            {s.quantity} {s.unit} @ {formatINR(s.unit_cost)}
+                            {Number(s.extra_persons || 0) > 0 ? ` + ${s.extra_persons} Extra @ ${formatINR(s.extra_person_rate || 0)}` : ''}
+                            {Number(s.children_no_bed || 0) > 0 ? ` + ${s.children_no_bed} CNB @ ${formatINR(s.child_without_bed_rate || 0)}` : ''}
+                            {Number(s.child_count || 0) > 0 ? ` + ${s.child_count} Child @ ${formatINR(s.child_rate || 0)}` : ''}
+                            {' '}× {s.nights_days} nights/days
                             {s.vendor?.name ? ` · Vendor: ${s.vendor.name}` : ''}
                           </div>
                         </div>

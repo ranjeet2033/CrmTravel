@@ -22,10 +22,29 @@ export interface VendorRecord {
 
 export interface VendorRateRecord {
   id: string;
+  vendor_id?: string;
+  rate_type?: 'hotel' | 'transport' | 'activity' | 'general' | string;
+  hotel_id?: string | null;
+  room_category?: string | null;
+  meal_plan?: 'EP' | 'CP' | 'MAP' | 'AP' | string | null;
+  vehicle_category?: string | null;
+  activity_name?: string | null;
+  season_name?: string | null;
+  pricing_unit?: string | null;
   service: string;
   rate: string;
+  child_rate?: string | null;
+  extra_person_rate?: string | null;
+  child_with_bed_rate?: string | null;
+  child_without_bed_rate?: string | null;
   effective_from: string;
   effective_to: string | null;
+  hotel?: { id: string; vendor_id?: string; name: string; category?: string } | null;
+}
+
+export interface HotelVendorRateRecord extends VendorRateRecord {
+  vendor_id: string;
+  vendor?: { id: string; name: string; vendor_code?: string; category?: string } | null;
 }
 
 export interface VendorBankChangeRecord {
@@ -51,6 +70,7 @@ export interface VendorPerformanceRecord {
 
 export interface VendorDetailRecord extends VendorRecord {
   rates: VendorRateRecord[];
+  hotels?: Array<{ id: string; vendor_id: string; name: string; category: string }>;
   bank_changes: VendorBankChangeRecord[];
   performances: VendorPerformanceRecord[];
 }
@@ -71,8 +91,9 @@ export interface HotelRecord {
   category: string;
   address: string | null;
   contact: string | null;
-  vendor?: { id: string; name: string };
+  vendor?: { id: string; name: string; vendor_code?: string };
   destination?: { id: string; name: string };
+  rates?: VendorRateRecord[];
 }
 
 export interface VehicleRecord {
@@ -193,15 +214,116 @@ export function useVendorActionMutation(action: 'verify' | 'approve') {
   });
 }
 
+export interface VendorRatePayload {
+  rate_type?: 'hotel' | 'transport' | 'activity' | 'general';
+  hotel_id?: string | null;
+  room_category?: string | null;
+  meal_plan?: 'EP' | 'CP' | 'MAP' | 'AP' | null;
+  vehicle_category?: string | null;
+  activity_name?: string | null;
+  season_name?: string | null;
+  pricing_unit?: 'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_unit' | null;
+  service?: string;
+  rate: string;
+  child_rate?: string;
+  extra_person_rate?: string;
+  child_with_bed_rate?: string;
+  child_without_bed_rate?: string;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export function useHotelRatesQuery(
+  params: { vendor_id?: string; hotel_id?: string; meal_plan?: string; date?: string } = {},
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['vendor-rates', 'hotels', params],
+    queryFn: () => apiRequest<{ data: HotelVendorRateRecord[] }>(`/vendor-rates/hotels${qs(params)}`),
+    enabled,
+  });
+}
+
+export function useTransportRatesQuery(
+  params: { vendor_id?: string; season_name?: string; date?: string } = {},
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['vendor-rates', 'transport', params],
+    queryFn: () => apiRequest<{ data: HotelVendorRateRecord[] }>(`/vendor-rates/transport${qs(params)}`),
+    enabled,
+  });
+}
+
+export function useActivityRatesQuery(
+  params: { vendor_id?: string; season_name?: string; date?: string } = {},
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['vendor-rates', 'activities', params],
+    queryFn: () => apiRequest<{ data: HotelVendorRateRecord[] }>(`/vendor-rates/activities${qs(params)}`),
+    enabled,
+  });
+}
+
 export function useAddVendorRateMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: { service: string; rate: string; effective_from: string; effective_to?: string } }) =>
+    mutationFn: ({ id, payload }: { id: string; payload: VendorRatePayload }) =>
       apiRequest(`/vendors/${id}/rates`, {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['vendors', vars.id] }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['vendors', vars.id] });
+      qc.invalidateQueries({ queryKey: ['vendor-rates'] });
+      qc.invalidateQueries({ queryKey: ['hotels'] });
+    },
+  });
+}
+
+export function useAddVendorRateBatchMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, rates }: { id: string; rates: VendorRatePayload[] }) =>
+      apiRequest(`/vendors/${id}/rates/batch`, {
+        method: 'POST',
+        body: JSON.stringify({ rates }),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['vendors', vars.id] });
+      qc.invalidateQueries({ queryKey: ['vendor-rates'] });
+      qc.invalidateQueries({ queryKey: ['hotels'] });
+    },
+  });
+}
+
+export function useUpdateVendorRateMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ vendorId, rateId, payload }: { vendorId: string; rateId: string; payload: Partial<VendorRatePayload> }) =>
+      apiRequest(`/vendors/${vendorId}/rates/${rateId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['vendors', vars.vendorId] });
+      qc.invalidateQueries({ queryKey: ['vendor-rates'] });
+      qc.invalidateQueries({ queryKey: ['hotels'] });
+    },
+  });
+}
+
+export function useDeleteVendorRateMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ vendorId, rateId }: { vendorId: string; rateId: string }) =>
+      apiRequest(`/vendors/${vendorId}/rates/${rateId}`, { method: 'DELETE' }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['vendors', vars.vendorId] });
+      qc.invalidateQueries({ queryKey: ['vendor-rates'] });
+      qc.invalidateQueries({ queryKey: ['hotels'] });
+    },
   });
 }
 

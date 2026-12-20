@@ -53,7 +53,7 @@ class VisualWorkflowAutomationTest extends TestCase
         $this->engine = app(WorkflowExecutionEngine::class);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_versioned_workflow_definitions()
     {
         $res = $this->withHeader('Authorization', 'Bearer ' . $this->tokenAdmin)
@@ -98,7 +98,7 @@ class VisualWorkflowAutomationTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_evaluates_if_else_branching_and_executes_actions()
     {
         $workflow = Workflow::create([
@@ -183,7 +183,7 @@ class VisualWorkflowAutomationTest extends TestCase
         $this->assertEquals('cold_nurture', $lowLead->fresh()->status);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_handles_delay_nodes_and_resumes_execution()
     {
         $workflow = Workflow::create([
@@ -244,7 +244,7 @@ class VisualWorkflowAutomationTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_enforces_idempotency_and_ignores_duplicate_events()
     {
         $workflow = Workflow::create([
@@ -282,7 +282,7 @@ class VisualWorkflowAutomationTest extends TestCase
         $this->assertEquals(1, WorkflowRun::where('idempotency_key', $idempotencyKey)->count());
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_rechecks_communication_consent_and_suppression_on_actions()
     {
         // Suppress email address
@@ -340,7 +340,7 @@ class VisualWorkflowAutomationTest extends TestCase
         $this->assertEquals('suppressed', $stepLog->output_state['status']);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_manual_retry_on_failed_workflow_runs()
     {
         $workflow = Workflow::create([
@@ -385,7 +385,7 @@ class VisualWorkflowAutomationTest extends TestCase
             ->assertJsonPath('data.retry_count', 1);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_dry_run_test_simulation_without_modifying_database()
     {
         $workflow = Workflow::create([
@@ -437,7 +437,7 @@ class VisualWorkflowAutomationTest extends TestCase
         $this->assertEquals(0, WorkflowRun::count());
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_cross_tenant_isolation_on_workflows()
     {
         $wfB = Workflow::create([

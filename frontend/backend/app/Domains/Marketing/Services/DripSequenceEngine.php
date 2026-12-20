@@ -142,8 +142,12 @@ class DripSequenceEngine
                 }
 
                 if ($inQuietHours) {
+                    $resumeAt = now()->startOfDay()->addHours($quietEnd)->addMinutes(5);
+                    if ($resumeAt->isPast()) {
+                        $resumeAt->addDay();
+                    }
                     $enrollment->update([
-                        'next_execution_at' => now()->startOfDay()->addHours($quietEnd)->addMinutes(5),
+                        'next_execution_at' => $resumeAt,
                     ]);
                     continue;
                 }

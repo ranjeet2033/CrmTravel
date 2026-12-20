@@ -271,7 +271,7 @@ export function useAttendanceCalendar(params?: { year?: number; month?: number; 
 export function useClockIn() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (data?: { date?: string; check_in?: string; location?: string; notes?: string }) => {
+    mutationFn: async (data?: Parameters<typeof api.checkInAttendance>[0]) => {
       const res = await api.checkInAttendance(data);
       return res.data;
     },

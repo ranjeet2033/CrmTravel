@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { generateQuotationPdf } from '../../utils/pdfDocuments';
+import { generateQuotationPdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
 import {
   ArrowLeft,
   BedDouble,
@@ -52,6 +52,8 @@ import {
   useUpdateQuotationPricingMutation,
 } from '../../api/useStep7Api';
 import { useCreateBookingMutation } from '../../api/useStep8Api';
+import { HotelVendorRateRecord, useActivityRatesQuery, useHotelRatesQuery, useTransportRatesQuery } from '../../api/useStep4Api';
+import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate, formatINR } from '../../utils/formatters';
 
@@ -115,18 +117,42 @@ function formatDayShort(dateStr: string | null | undefined): string {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', weekday: 'short' }).toUpperCase();
 }
 
+function computeNightsCount(checkIn?: string | null, checkOut?: string | null): number {
+  if (!checkIn || !checkOut) return 1;
+  const start = new Date(checkIn);
+  const end = new Date(checkOut);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 1;
+  const diff = Math.round((end.getTime() - start.getTime()) / 86400000);
+  return diff >= 1 ? Math.min(90, diff) : 1;
+}
+
 interface EventFormState {
   id?: string;
   day_no: number;
   service_type: string;
   description: string;
   hotel_option: number;
+  vendor_id: string;
+  hotel_id: string;
+  vendor_rate_id: string;
   qty: string;
+  rooms: string;
+  nights: string;
   net_cost: string;
+  room_rate: string;
+  extra_persons: string;
+  extra_person_rate: string;
+  children_no_bed: string;
+  child_without_bed_rate: string;
   markup_percent: string;
   star_rating: string;
   room_type: string;
   meal_plan: string;
+  vehicle_category: string;
+  season_name: string;
+  adult_count: string;
+  child_count: string;
+  child_rate: string;
   check_in: string;
   check_out: string;
   start_time: string;
@@ -141,6 +167,7 @@ export default function QuotationBuilderView() {
   const isDark = theme === 'dark';
 
   const { data: detailRes, isLoading, isError, refetch } = useQuotationDetailQuery(id || null);
+  const { data: companyRes } = useCompanyQuery();
   const quotation: QuotationDetailRecord | undefined = detailRes?.data;
   const serverSummary: PricingSummaryMeta | undefined = detailRes?.meta?.pricing_summary;
   const revisions = detailRes?.meta?.revisions || [];
@@ -156,6 +183,12 @@ export default function QuotationBuilderView() {
   const [addHotelOption, setAddHotelOption] = useState<number>(1);
   const { data: libraryRes, isFetching: libLoading } = useItineraryLibraryQuery(libSection || undefined, libSearch || undefined);
   const libraryItems: ItineraryLibraryRecord[] = libraryRes?.data || [];
+  const { data: hotelRatesRes } = useHotelRatesQuery({}, true);
+  const hotelRates: HotelVendorRateRecord[] = hotelRatesRes?.data || [];
+  const { data: transportRatesRes } = useTransportRatesQuery({}, true);
+  const transportRates: HotelVendorRateRecord[] = transportRatesRes?.data || [];
+  const { data: activityRatesRes } = useActivityRatesQuery({}, true);
+  const activityRates: HotelVendorRateRecord[] = activityRatesRes?.data || [];
 
   // Mutations
   const updateBuilderMut = useUpdateQuotationBuilderMutation();
@@ -192,12 +225,27 @@ export default function QuotationBuilderView() {
     service_type: 'Activity',
     description: '',
     hotel_option: 0,
+    vendor_id: '',
+    hotel_id: '',
+    vendor_rate_id: '',
     qty: '1',
+    rooms: '1',
+    nights: '1',
     net_cost: '0',
+    room_rate: '0',
+    extra_persons: '0',
+    extra_person_rate: '0',
+    children_no_bed: '0',
+    child_without_bed_rate: '0',
     markup_percent: '0',
     star_rating: '3',
-    room_type: 'Deluxe (1 Double)',
+    room_type: 'Deluxe Room',
     meal_plan: 'MAP',
+    vehicle_category: '',
+    season_name: '',
+    adult_count: '1',
+    child_count: '0',
+    child_rate: '0',
     check_in: '',
     check_out: '',
     start_time: '13:00',
@@ -465,19 +513,37 @@ export default function QuotationBuilderView() {
   };
 
   const openNewEventModal = () => {
+    const defaultIn = activeDay?.day_date || quotation?.travel_start || '';
+    const defaultOut = quotation?.travel_end || activeDay?.day_date || '';
+    const defaultNights = computeNightsCount(defaultIn, defaultOut);
     setEventForm({
       day_no: selectedDayNo,
       service_type: 'Activity',
       description: '',
       hotel_option: 0,
+      vendor_id: '',
+      hotel_id: '',
+      vendor_rate_id: '',
       qty: '1',
+      rooms: '1',
+      nights: String(defaultNights),
       net_cost: '0',
+      room_rate: '0',
+      extra_persons: '0',
+      extra_person_rate: '0',
+      children_no_bed: '0',
+      child_without_bed_rate: '0',
       markup_percent: '0',
       star_rating: '3',
-      room_type: 'Deluxe (1 Double)',
+      room_type: 'Deluxe Room',
       meal_plan: 'MAP',
-      check_in: activeDay?.day_date || quotation?.travel_start || '',
-      check_out: activeDay?.day_date || quotation?.travel_end || '',
+      vehicle_category: '',
+      season_name: '',
+      adult_count: String(Math.max(1, paxAdults)),
+      child_count: String(Math.max(0, paxChildren)),
+      child_rate: '0',
+      check_in: defaultIn,
+      check_out: defaultOut,
       start_time: '13:00',
       end_time: '14:00',
       notes: '',
@@ -490,20 +556,38 @@ export default function QuotationBuilderView() {
     const rawNet = parseFloat(String(item.net_cost ?? 0)) || 0;
     const snapNet = parseFloat(String(item.cost_snapshot ?? 0)) || 0;
     const resolvedNet = rawNet > 0 ? rawNet : snapNet > 0 ? snapNet / rawQty : parseFloat(String(item.unit_rate ?? 0)) || 0;
+    const ci = item.check_in ? String(item.check_in).slice(0, 10) : '';
+    const co = item.check_out ? String(item.check_out).slice(0, 10) : '';
+    const resolvedNights = Number(item.nights || 0) > 0 ? Number(item.nights) : computeNightsCount(ci, co);
     setEventForm({
       id: item.id,
       day_no: Number(item.day_no || 1),
       service_type: item.service_type || 'Activity',
       description: item.description || '',
       hotel_option: Number(item.hotel_option || 0),
+      vendor_id: item.vendor_id || '',
+      hotel_id: item.hotel_id || '',
+      vendor_rate_id: item.vendor_rate_id || '',
       qty: String(item.qty || '1'),
+      rooms: String(item.rooms ?? 1),
+      nights: String(resolvedNights),
       net_cost: resolvedNet.toFixed(2),
+      room_rate: String(item.room_rate ?? '0'),
+      extra_persons: String(item.extra_persons ?? '0'),
+      extra_person_rate: String(item.extra_person_rate ?? '0'),
+      children_no_bed: String(item.children_no_bed ?? '0'),
+      child_without_bed_rate: String(item.child_without_bed_rate ?? '0'),
       markup_percent: String(item.markup_percent ?? '0'),
       star_rating: String(item.star_rating ?? '3'),
-      room_type: item.room_type || 'Deluxe',
+      room_type: item.room_type || 'Deluxe Room',
       meal_plan: item.meal_plan || 'MAP',
-      check_in: item.check_in ? String(item.check_in).slice(0, 10) : '',
-      check_out: item.check_out ? String(item.check_out).slice(0, 10) : '',
+      vehicle_category: item.vehicle_category || '',
+      season_name: item.season_name || '',
+      adult_count: String(item.adult_count ?? Math.max(1, paxAdults)),
+      child_count: String(item.child_count ?? 0),
+      child_rate: String(item.child_rate ?? '0'),
+      check_in: ci,
+      check_out: co,
       start_time: item.start_time || '13:00',
       end_time: item.end_time || '14:00',
       notes: item.notes || '',
@@ -514,19 +598,66 @@ export default function QuotationBuilderView() {
   const handleSaveEventModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quotation || !canEdit) return;
-    const isAccom = eventForm.service_type.toLowerCase().includes('accom');
+    const sLower = eventForm.service_type.toLowerCase();
+    const isAccom = sLower.includes('accom') || sLower.includes('hotel');
+    const isTransport = !isAccom && (sLower.includes('trans') || sLower.includes('cab'));
+    const isActivity = !isAccom && !isTransport && (sLower.includes('act') || sLower.includes('sight'));
+
+    const roomsNum = Math.max(1, Number(eventForm.rooms || 1));
+    const nightsNum = Math.max(1, Number(eventForm.nights || 1));
+    const roomRateNum = Math.max(0, Number(eventForm.room_rate || 0));
+    const extraPaxNum = Math.max(0, Number(eventForm.extra_persons || 0));
+    const extraRateNum = Math.max(0, Number(eventForm.extra_person_rate || 0));
+    const cnbPaxNum = Math.max(0, Number(eventForm.children_no_bed || 0));
+    const cnbRateNum = Math.max(0, Number(eventForm.child_without_bed_rate || 0));
+    const adultCountNum = Math.max(0, Number(eventForm.adult_count || 0));
+    const childCountNum = Math.max(0, Number(eventForm.child_count || 0));
+    const childRateNum = Math.max(0, Number(eventForm.child_rate || 0));
+
+    const hasRoomBreakdown =
+      isAccom && (roomRateNum > 0 || extraPaxNum > 0 || cnbPaxNum > 0 || Boolean(eventForm.vendor_rate_id));
+    const hasTransportBreakdown =
+      isTransport && (Boolean(eventForm.vehicle_category.trim()) || Boolean(eventForm.vendor_rate_id) || roomRateNum > 0);
+    const hasActivityBreakdown =
+      isActivity && (Boolean(eventForm.vendor_rate_id) || roomRateNum > 0 || childRateNum > 0);
+
+    const computedNet = hasRoomBreakdown
+      ? roomsNum * roomRateNum + extraPaxNum * extraRateNum + cnbPaxNum * cnbRateNum
+      : hasTransportBreakdown
+      ? roomsNum * roomRateNum
+      : hasActivityBreakdown
+      ? adultCountNum * roomRateNum + childCountNum * childRateNum
+      : Number(eventForm.net_cost || 0);
+
+    const useBreakdownQty = hasRoomBreakdown || hasTransportBreakdown || hasActivityBreakdown;
+
     const payload: Partial<QuotationItemRecord> & { service_type: string; description: string } = {
       day_no: eventForm.day_no,
       event_date: daysDraft.find((d) => d.day_no === eventForm.day_no)?.day_date || quotation.travel_start || null,
       hotel_option: isAccom ? (eventForm.hotel_option || 1) : 0,
+      vendor_id: (isAccom || isTransport || isActivity) && eventForm.vendor_id ? eventForm.vendor_id : null,
+      hotel_id: isAccom && eventForm.hotel_id ? eventForm.hotel_id : null,
+      vendor_rate_id: (isAccom || isTransport || isActivity) && eventForm.vendor_rate_id ? eventForm.vendor_rate_id : null,
       service_type: eventForm.service_type,
       description: eventForm.description,
-      qty: eventForm.qty || '1',
-      net_cost: eventForm.net_cost || '0',
+      qty: useBreakdownQty ? String(nightsNum) : (eventForm.qty || '1'),
+      rooms: (isAccom || isTransport) ? roomsNum : 1,
+      nights: (isAccom || isTransport || isActivity) ? nightsNum : 1,
+      net_cost: computedNet.toFixed(2),
+      room_rate: useBreakdownQty ? roomRateNum.toFixed(2) : '0.00',
+      extra_persons: isAccom ? extraPaxNum : 0,
+      adult_count: isActivity ? adultCountNum : 0,
+      extra_person_rate: isAccom ? extraRateNum.toFixed(2) : '0.00',
+      children_no_bed: isAccom ? cnbPaxNum : 0,
+      child_count: isActivity ? childCountNum : 0,
+      child_without_bed_rate: isAccom ? cnbRateNum.toFixed(2) : '0.00',
+      child_rate: isActivity ? childRateNum.toFixed(2) : '0.00',
       markup_percent: eventForm.markup_percent || '0',
       star_rating: isAccom ? Number(eventForm.star_rating || 3) : null,
       room_type: isAccom ? eventForm.room_type : null,
       meal_plan: isAccom || eventForm.service_type === 'Meal' ? eventForm.meal_plan : null,
+      vehicle_category: isTransport && eventForm.vehicle_category ? eventForm.vehicle_category.trim() : null,
+      season_name: (isAccom || isTransport || isActivity) && eventForm.season_name ? eventForm.season_name.trim() : null,
       check_in: isAccom && eventForm.check_in ? eventForm.check_in : null,
       check_out: isAccom && eventForm.check_out ? eventForm.check_out : null,
       start_time: eventForm.start_time || null,
@@ -620,14 +751,21 @@ export default function QuotationBuilderView() {
         ...quotation,
         title: titleInput || quotation.quotation_no,
         destinations_route: routeInput,
+        travel_start: quotation.travel_start || daysDraft[0]?.day_date || null,
+        travel_end: quotation.travel_end || daysDraft[daysDraft.length - 1]?.day_date || null,
         pax_adults: paxAdults,
         pax_children: paxChildren,
         pax_infants: paxInfants,
         grand_total: liveCalc.selected.grand,
+        early_bird_offer: pricingForm.early_bird_offer,
+        inclusions: termsDraft.inclusions,
+        exclusions: termsDraft.exclusions,
+        terms: termsDraft.terms,
+        cancellation_policy: termsDraft.cancellation_policy,
         isB2B,
         days: daysDraft,
       },
-      undefined,
+      toPdfCompanyMeta(companyRes?.data),
       `Option ${pricingForm.selected_option} Total`
     );
   };
@@ -1163,8 +1301,20 @@ export default function QuotationBuilderView() {
                                           </div>
                                         </div>
                                         <div className="text-[11px] font-medium">
-                                          Meal: <span className="font-bold">{it.meal_plan || 'MAP'}</span> · Qty: {it.qty} · Net:{' '}
-                                          <span className="font-mono">{formatMoneyWithCurr(it.net_cost ?? it.unit_rate)}</span>
+                                          Meal: <span className="font-bold">{it.meal_plan || 'MAP'}</span> ·{' '}
+                                          {Number(it.room_rate || 0) > 0 || Number(it.extra_persons || 0) > 0 || Number(it.children_no_bed || 0) > 0 ? (
+                                            <span className="font-mono">
+                                              {it.rooms || 1} Rm ({formatMoneyWithCurr(it.room_rate || 0)})
+                                              {Number(it.extra_persons || 0) > 0 ? ` + ${it.extra_persons} Ext (${formatMoneyWithCurr(it.extra_person_rate || 0)})` : ''}
+                                              {Number(it.children_no_bed || 0) > 0 ? ` + ${it.children_no_bed} CNB (${formatMoneyWithCurr(it.child_without_bed_rate || 0)})` : ''}
+                                              {' '}× {it.nights || it.qty}N · Net/Night: {formatMoneyWithCurr(it.net_cost ?? it.unit_rate)}
+                                            </span>
+                                          ) : (
+                                            <>
+                                              Qty: {it.qty} · Net:{' '}
+                                              <span className="font-mono">{formatMoneyWithCurr(it.net_cost ?? it.unit_rate)}</span>
+                                            </>
+                                          )}
                                         </div>
                                       </div>
                                     ) : (
@@ -1173,6 +1323,19 @@ export default function QuotationBuilderView() {
                                           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{it.notes}</p>
                                         )}
                                         <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                                          {it.vehicle_category && (
+                                            <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+                                              {it.vehicle_category}{it.season_name ? ` (${it.season_name})` : ''} · {it.rooms || 1} Veh × {formatMoneyWithCurr(it.room_rate || 0)} × {it.nights || it.qty}D
+                                            </span>
+                                          )}
+                                          {!it.vehicle_category && (Number(it.adult_count || 0) > 0 || Number(it.child_count || 0) > 0) && (Number(it.room_rate || 0) > 0 || Number(it.child_rate || 0) > 0) && (
+                                            <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+                                              {it.season_name ? `${it.season_name} · ` : ''}
+                                              {it.adult_count || 0}A ({formatMoneyWithCurr(it.room_rate || 0)})
+                                              {Number(it.child_count || 0) > 0 ? ` + ${it.child_count}C (${formatMoneyWithCurr(it.child_rate || 0)})` : ''}
+                                              {' '}× {it.nights || it.qty}
+                                            </span>
+                                          )}
                                           {it.start_time && (
                                             <span className="font-mono">
                                               {it.start_time} - {it.end_time || '14:00'}
@@ -1380,8 +1543,19 @@ export default function QuotationBuilderView() {
                               ) : null}
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono">
-                              Day {it.day_no || 1} · {it.room_type ? `${it.room_type} · ` : ''}
-                              {it.check_in ? `${formatDate(it.check_in)} to ${formatDate(it.check_out)}` : it.start_time ? `${it.start_time} - ${it.end_time}` : `Qty ${it.qty}`}
+                              Day {it.day_no || 1} · {it.room_type ? `${it.room_type}${it.meal_plan ? ` (${it.meal_plan})` : ''} · ` : ''}
+                              {it.vehicle_category ? `${it.vehicle_category}${it.season_name ? ` (${it.season_name})` : ''} · ` : ''}
+                              {Number(it.room_rate || 0) > 0 && ((it.service_type || '').toLowerCase().includes('accom') || (it.service_type || '').toLowerCase().includes('hotel'))
+                                ? `${it.rooms || 1} Rm (${formatMoneyWithCurr(it.room_rate || 0)})${Number(it.extra_persons || 0) > 0 ? ` + ${it.extra_persons} Ext` : ''}${Number(it.children_no_bed || 0) > 0 ? ` + ${it.children_no_bed} CNB` : ''} × ${it.nights || it.qty}N`
+                                : it.vehicle_category && Number(it.room_rate || 0) > 0
+                                ? `${it.rooms || 1} Veh (${formatMoneyWithCurr(it.room_rate || 0)}) × ${it.nights || it.qty}D`
+                                : (Number(it.adult_count || 0) > 0 || Number(it.child_count || 0) > 0) && (Number(it.room_rate || 0) > 0 || Number(it.child_rate || 0) > 0)
+                                ? `${it.season_name ? `${it.season_name} · ` : ''}${it.adult_count || 0}A (${formatMoneyWithCurr(it.room_rate || 0)})${Number(it.child_count || 0) > 0 ? ` + ${it.child_count}C (${formatMoneyWithCurr(it.child_rate || 0)})` : ''} × ${it.nights || it.qty}`
+                                : it.check_in
+                                ? `${formatDate(it.check_in)} to ${formatDate(it.check_out)}`
+                                : it.start_time
+                                ? `${it.start_time} - ${it.end_time}`
+                                : `Qty ${it.qty}`}
                             </div>
                           </div>
                         </div>
@@ -1779,34 +1953,120 @@ export default function QuotationBuilderView() {
               )}
 
               {/* Day-by-Day Customer View */}
-              <div className="space-y-3">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Day-by-Day Itinerary</h3>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
+                    <Calendar className="h-4 w-4 text-blue-500" /> Day-by-Day Luxury Itinerary
+                  </h3>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {companyRes?.data?.trade_name || companyRes?.data?.legal_name || 'JUST Tours & Travels'} · {daysDraft.length} Day(s)
+                  </span>
+                </div>
                 {daysDraft.map((day) => {
                   const itemsForDay = (quotation.items || []).filter((it) => Number(it.day_no || 1) === day.day_no);
                   return (
-                    <div key={day.day_no} className={`rounded-xl border p-4 space-y-2 ${subCardBg}`}>
-                      <div className="flex items-center justify-between">
-                        <div className="font-bold text-sm">
-                          <span className="text-blue-600 dark:text-blue-400 mr-2">Day {day.day_no}</span>
-                          {day.destination_name || ''} {day.title ? `— ${day.title}` : ''}
+                    <div key={day.day_no} className={`rounded-2xl border overflow-hidden shadow-xs ${subCardBg}`}>
+                      {/* Luxury Navy Day Pill Header */}
+                      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b-2 border-sky-500/70">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-extrabold uppercase tracking-wider">
+                            Day {day.day_no}
+                          </span>
+                          {day.destination_name && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 text-slate-100 text-xs font-semibold">
+                              <MapPin className="h-3 w-3 text-sky-300" /> {day.destination_name}
+                            </span>
+                          )}
+                          {day.title && (
+                            <span className="font-bold text-sm text-white tracking-tight">{day.title}</span>
+                          )}
                         </div>
-                        <span className="text-xs font-mono text-slate-500">{formatDayShort(day.day_date)}</span>
+                        {day.day_date && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 text-sky-100 text-xs font-mono">
+                            <Calendar className="h-3 w-3 text-sky-300" /> {formatDayShort(day.day_date)}
+                          </span>
+                        )}
                       </div>
-                      {day.description && <p className="text-xs text-slate-600 dark:text-slate-300">{day.description}</p>}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
-                        {itemsForDay.map((it) => (
-                          <div key={it.id} className={`p-2.5 rounded-lg border text-xs ${cardBg}`}>
-                            <div className="font-semibold flex items-center justify-between gap-2">
-                              <span>{it.description}</span>
-                              {it.hotel_option ? (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500 text-white">Option {it.hotel_option}</span>
-                              ) : null}
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              {it.room_type ? `${it.room_type} · Meal: ${it.meal_plan || 'MAP'}` : it.notes || it.service_type}
-                            </div>
+
+                      <div className="p-4 space-y-3">
+                        {day.description && (
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{day.description}</p>
+                        )}
+                        {itemsForDay.length > 0 && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            {itemsForDay.map((it) => {
+                              const sType = (it.service_type || '').toLowerCase();
+                              const isStay = sType.includes('accom') || sType.includes('hotel');
+                              const isCab = sType.includes('transp') || sType.includes('cab');
+                              const isFlight = sType.includes('flight');
+                              const isActivity = sType.includes('activ') || sType.includes('sight');
+                              const isMeal = sType.includes('meal');
+                              const chipClass = isStay
+                                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/30'
+                                : isCab
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                : isFlight
+                                ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30'
+                                : isActivity
+                                ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30'
+                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
+                              const chipLabel = isStay
+                                ? 'Stay'
+                                : isCab
+                                ? 'Cab'
+                                : isFlight
+                                ? 'Flight'
+                                : isActivity
+                                ? 'Excursion'
+                                : isMeal
+                                ? 'Meal'
+                                : 'Included';
+
+                              return (
+                                <div key={it.id} className={`p-3 rounded-xl border text-xs space-y-1.5 ${cardBg}`}>
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${chipClass}`}>
+                                        {isStay && <BedDouble className="h-3 w-3" />}
+                                        {isCab && <Car className="h-3 w-3" />}
+                                        {isFlight && <Plane className="h-3 w-3" />}
+                                        {isActivity && <Compass className="h-3 w-3" />}
+                                        {isMeal && <Utensils className="h-3 w-3" />}
+                                        {!isStay && !isCab && !isFlight && !isActivity && !isMeal && <CheckCircle2 className="h-3 w-3" />}
+                                        {chipLabel}
+                                      </span>
+                                      {it.hotel_option ? (
+                                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-sky-600 text-white font-semibold">
+                                          Option {it.hotel_option}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                  <div className="font-semibold text-sm leading-snug">{it.description}</div>
+                                  <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                    {it.room_type && (
+                                      <span className="px-2 py-0.5 rounded bg-slate-500/10">Room: {it.room_type}</span>
+                                    )}
+                                    {it.meal_plan && (
+                                      <span className="px-2 py-0.5 rounded bg-slate-500/10">Plan: {it.meal_plan}</span>
+                                    )}
+                                    {it.vehicle_category && (
+                                      <span className="px-2 py-0.5 rounded bg-slate-500/10">Vehicle: {it.vehicle_category}</span>
+                                    )}
+                                    {it.check_in && (
+                                      <span className="px-2 py-0.5 rounded bg-slate-500/10 font-mono">
+                                        {formatDate(it.check_in)}{it.check_out ? ` → ${formatDate(it.check_out)}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {it.notes && (
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">{it.notes}</p>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
-                        ))}
+                        )}
                       </div>
                     </div>
                   );
@@ -1816,23 +2076,31 @@ export default function QuotationBuilderView() {
               {/* Terms, Inclusions, Exclusions */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 {termsDraft.inclusions && (
-                  <div className={`p-4 rounded-xl border ${subCardBg}`}>
-                    <h4 className="font-bold text-emerald-600 dark:text-emerald-400 mb-1.5">Inclusions</h4>
-                    <pre className="whitespace-pre-wrap font-sans leading-relaxed">{termsDraft.inclusions}</pre>
+                  <div className="p-4 rounded-2xl border border-emerald-300/70 bg-emerald-50/70 dark:bg-emerald-950/20 dark:border-emerald-500/30">
+                    <h4 className="font-bold text-emerald-700 dark:text-emerald-300 mb-2 flex items-center gap-1.5 text-sm">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Package Inclusions
+                    </h4>
+                    <pre className="whitespace-pre-wrap font-sans leading-relaxed text-emerald-950 dark:text-emerald-100/90">{termsDraft.inclusions}</pre>
                   </div>
                 )}
                 {termsDraft.exclusions && (
-                  <div className={`p-4 rounded-xl border ${subCardBg}`}>
-                    <h4 className="font-bold text-rose-600 dark:text-rose-400 mb-1.5">Exclusions</h4>
-                    <pre className="whitespace-pre-wrap font-sans leading-relaxed">{termsDraft.exclusions}</pre>
+                  <div className="p-4 rounded-2xl border border-rose-300/70 bg-rose-50/70 dark:bg-rose-950/20 dark:border-rose-500/30">
+                    <h4 className="font-bold text-rose-700 dark:text-rose-300 mb-2 flex items-center gap-1.5 text-sm">
+                      <X className="h-4 w-4 text-rose-500" /> Exclusions
+                    </h4>
+                    <pre className="whitespace-pre-wrap font-sans leading-relaxed text-rose-950 dark:text-rose-100/90">{termsDraft.exclusions}</pre>
                   </div>
                 )}
               </div>
-              {termsDraft.cancellation_policy && (
-                <div className={`p-4 rounded-xl border text-xs ${subCardBg}`}>
-                  <h4 className="font-bold mb-1">Terms & Cancellation Policy</h4>
-                  <p className="whitespace-pre-wrap text-slate-600 dark:text-slate-300">{termsDraft.terms}</p>
-                  <p className="whitespace-pre-wrap text-slate-600 dark:text-slate-300 mt-2">{termsDraft.cancellation_policy}</p>
+              {(termsDraft.terms || termsDraft.cancellation_policy) && (
+                <div className={`p-4 rounded-2xl border text-xs space-y-2 ${subCardBg}`}>
+                  <h4 className="font-bold flex items-center gap-1.5 text-sm">
+                    <Shield className="h-4 w-4 text-blue-500" /> Terms &amp; Cancellation Policy
+                  </h4>
+                  {termsDraft.terms && <p className="whitespace-pre-wrap text-slate-600 dark:text-slate-300 leading-relaxed">{termsDraft.terms}</p>}
+                  {termsDraft.cancellation_policy && (
+                    <p className="whitespace-pre-wrap text-slate-600 dark:text-slate-300 leading-relaxed">{termsDraft.cancellation_policy}</p>
+                  )}
                 </div>
               )}
             </div>
@@ -1911,9 +2179,37 @@ export default function QuotationBuilderView() {
       )}
 
       {/* New / Edit Event or Pricing Item Modal */}
-      {eventModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className={`w-full max-w-xl rounded-2xl border p-6 shadow-2xl ${cardBg}`}>
+      {eventModalOpen && (() => {
+        const sModalLower = eventForm.service_type.toLowerCase();
+        const isAccomModal = sModalLower.includes('accom') || sModalLower.includes('hotel');
+        const isTransportModal = !isAccomModal && (sModalLower.includes('trans') || sModalLower.includes('cab'));
+        const isActivityModal = !isAccomModal && !isTransportModal && (sModalLower.includes('act') || sModalLower.includes('sight'));
+
+        const roomsVal = Math.max(1, Number(eventForm.rooms || 1));
+        const nightsVal = Math.max(1, Number(eventForm.nights || 1));
+        const roomRateVal = Math.max(0, Number(eventForm.room_rate || 0));
+        const extraPaxVal = Math.max(0, Number(eventForm.extra_persons || 0));
+        const extraRateVal = Math.max(0, Number(eventForm.extra_person_rate || 0));
+        const cnbPaxVal = Math.max(0, Number(eventForm.children_no_bed || 0));
+        const cnbRateVal = Math.max(0, Number(eventForm.child_without_bed_rate || 0));
+        const adultCountVal = Math.max(0, Number(eventForm.adult_count || 0));
+        const childCountVal = Math.max(0, Number(eventForm.child_count || 0));
+        const childRateVal = Math.max(0, Number(eventForm.child_rate || 0));
+
+        const usingRoomBreakdown =
+          isAccomModal && (roomRateVal > 0 || extraPaxVal > 0 || cnbPaxVal > 0 || Boolean(eventForm.vendor_rate_id));
+        const usingTransportBreakdown =
+          isTransportModal && (Boolean(eventForm.vehicle_category.trim()) || Boolean(eventForm.vendor_rate_id) || roomRateVal > 0);
+        const usingActivityBreakdown =
+          isActivityModal && (Boolean(eventForm.vendor_rate_id) || roomRateVal > 0 || childRateVal > 0);
+
+        const perNightComputed = roomsVal * roomRateVal + extraPaxVal * extraRateVal + cnbPaxVal * cnbRateVal;
+        const perDayTransportComputed = roomsVal * roomRateVal;
+        const perSessionActivityComputed = adultCountVal * roomRateVal + childCountVal * childRateVal;
+
+        return (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className={`w-full max-w-2xl rounded-2xl border p-6 shadow-2xl max-h-[92vh] overflow-y-auto ${cardBg}`}>
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold font-display">
                 {eventForm.id ? 'Edit Service / Pricing Line' : `Add New Event (Day ${eventForm.day_no})`}
@@ -1943,7 +2239,12 @@ export default function QuotationBuilderView() {
                   <span className="font-semibold">Service Type</span>
                   <select
                     value={eventForm.service_type}
-                    onChange={(e) => setEventForm((p) => ({ ...p, service_type: e.target.value }))}
+                    onChange={(e) => setEventForm((p) => ({
+                      ...p,
+                      service_type: e.target.value,
+                      vendor_rate_id: '',
+                      hotel_option: e.target.value.toLowerCase().includes('accom') ? (p.hotel_option || 1) : 0,
+                    }))}
                     className={`w-full px-2.5 py-2 rounded-xl border truncate ${inputBg}`}
                   >
                     {SERVICE_TYPES.map((st) => (
@@ -1968,6 +2269,145 @@ export default function QuotationBuilderView() {
                 </label>
               </div>
 
+              {isAccomModal && (
+                <label className="block space-y-1">
+                  <span className="font-semibold text-blue-600 dark:text-blue-400">Load from Supplier Hotel Room Rate (Optional)</span>
+                  <select
+                    value={eventForm.vendor_rate_id}
+                    onChange={(e) => {
+                      const rid = e.target.value;
+                      const found = hotelRates.find((r) => r.id === rid);
+                      if (!found) {
+                        setEventForm((p) => ({ ...p, vendor_rate_id: '' }));
+                        return;
+                      }
+                      const hotelLabel = found.hotel?.name || found.vendor?.name || 'Hotel';
+                      const nextStar = found.hotel?.category?.startsWith('5')
+                        ? '5'
+                        : found.hotel?.category?.startsWith('4')
+                        ? '4'
+                        : '3';
+                      setEventForm((p) => {
+                        const roomsCount = Math.max(1, Number(p.rooms || 1));
+                        const extraPax = Number(p.extra_persons || 0);
+                        const cnbPax = Number(p.children_no_bed || 0);
+                        const rr = Number(found.rate || 0);
+                        const er = Number(found.extra_person_rate || 0);
+                        const cr = Number(found.child_without_bed_rate || 0);
+                        const perNight = roomsCount * rr + extraPax * er + cnbPax * cr;
+                        return {
+                          ...p,
+                          vendor_id: found.vendor_id,
+                          hotel_id: found.hotel_id || '',
+                          vendor_rate_id: found.id,
+                          description: hotelLabel,
+                          star_rating: nextStar,
+                          room_type: found.room_category || found.service || 'Deluxe Room',
+                          meal_plan: found.meal_plan || 'CP',
+                          room_rate: String(rr),
+                          extra_person_rate: String(er),
+                          child_without_bed_rate: String(cr),
+                          qty: p.nights || '1',
+                          net_cost: perNight.toFixed(2),
+                        };
+                      });
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                  >
+                    <option value="">-- Pick Room-Wise Hotel Rate from Suppliers --</option>
+                    {hotelRates.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.hotel?.name || r.vendor?.name || 'Hotel'} — {r.room_category || r.service} ({r.meal_plan || 'Plan'}) | Room: ₹{Number(r.rate)} · Extra: ₹{Number(r.extra_person_rate || 0)} · CNB: ₹{Number(r.child_without_bed_rate || 0)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {isTransportModal && (
+                <label className="block space-y-1">
+                  <span className="font-semibold text-blue-600 dark:text-blue-400">Load from Supplier Transport Rate (Optional)</span>
+                  <select
+                    value={eventForm.vendor_rate_id}
+                    onChange={(e) => {
+                      const rid = e.target.value;
+                      const found = transportRates.find((r) => r.id === rid);
+                      if (!found) {
+                        setEventForm((p) => ({ ...p, vendor_rate_id: '' }));
+                        return;
+                      }
+                      const label = `${found.vendor?.name || 'Transport'} · ${found.vehicle_category || found.service}${found.season_name ? ` (${found.season_name})` : ''}`;
+                      setEventForm((p) => {
+                        const vehCount = Math.max(1, Number(p.rooms || 1));
+                        const rateVal = Number(found.rate || 0);
+                        return {
+                          ...p,
+                          vendor_id: found.vendor_id,
+                          vendor_rate_id: found.id,
+                          description: p.description.trim() ? p.description : label,
+                          vehicle_category: found.vehicle_category || found.service || '',
+                          season_name: found.season_name || '',
+                          room_rate: String(rateVal),
+                          qty: p.nights || '1',
+                          net_cost: (vehCount * rateVal).toFixed(2),
+                        };
+                      });
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                  >
+                    <option value="">-- Pick Vehicle & Season Rate from Suppliers --</option>
+                    {transportRates.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.vendor?.name || 'Transport'} — {r.vehicle_category || r.service} ({r.season_name || 'Standard'}) | ₹{Number(r.rate)} {r.pricing_unit === 'per_trip' ? '/ trip' : '/ day'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {isActivityModal && (
+                <label className="block space-y-1">
+                  <span className="font-semibold text-blue-600 dark:text-blue-400">Load from Supplier Activity Rate (Optional)</span>
+                  <select
+                    value={eventForm.vendor_rate_id}
+                    onChange={(e) => {
+                      const rid = e.target.value;
+                      const found = activityRates.find((r) => r.id === rid);
+                      if (!found) {
+                        setEventForm((p) => ({ ...p, vendor_rate_id: '' }));
+                        return;
+                      }
+                      const label = `${found.vendor?.name || 'Activity'} · ${found.activity_name || found.service}${found.season_name ? ` (${found.season_name})` : ''}`;
+                      setEventForm((p) => {
+                        const adults = Math.max(0, Number(p.adult_count || 0));
+                        const children = Math.max(0, Number(p.child_count || 0));
+                        const aRate = Number(found.rate || 0);
+                        const cRate = Number(found.child_rate || 0);
+                        return {
+                          ...p,
+                          vendor_id: found.vendor_id,
+                          vendor_rate_id: found.id,
+                          description: p.description.trim() ? p.description : label,
+                          season_name: found.season_name || '',
+                          room_rate: String(aRate),
+                          child_rate: String(cRate),
+                          qty: p.nights || '1',
+                          net_cost: (adults * aRate + children * cRate).toFixed(2),
+                        };
+                      });
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                  >
+                    <option value="">-- Pick Activity / Sightseeing Rate from Suppliers --</option>
+                    {activityRates.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.vendor?.name || 'Activity'} — {r.activity_name || r.service} ({r.season_name || 'Standard'}) | Adult: ₹{Number(r.rate)} · Child: ₹{Number(r.child_rate || 0)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               <label className="block space-y-1">
                 <span className="font-semibold">Title / Service Description *</span>
                 <input
@@ -1979,95 +2419,448 @@ export default function QuotationBuilderView() {
                 />
               </label>
 
-              <div className="grid grid-cols-3 gap-3">
-                <label className="space-y-1">
-                  <span className="font-semibold">Quantity</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={eventForm.qty}
-                    onChange={(e) => setEventForm((p) => ({ ...p, qty: e.target.value }))}
-                    className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">Net Cost (Unit)</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={eventForm.net_cost}
-                    onChange={(e) => setEventForm((p) => ({ ...p, net_cost: e.target.value }))}
-                    className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">Item Markup %</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={eventForm.markup_percent}
-                    onChange={(e) => setEventForm((p) => ({ ...p, markup_percent: e.target.value }))}
-                    className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
-                  />
-                </label>
-              </div>
+              {isAccomModal ? (
+                <div className={`p-3.5 rounded-xl border space-y-3 ${subCardBg}`}>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <label className="space-y-1">
+                      <span className="font-semibold">Room Category</span>
+                      <input
+                        list="qb-room-categories"
+                        value={eventForm.room_type}
+                        onChange={(e) => setEventForm((p) => ({ ...p, room_type: e.target.value }))}
+                        placeholder="Deluxe Room / Super Deluxe Room"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      />
+                      <datalist id="qb-room-categories">
+                        <option value="Standard Room" />
+                        <option value="Deluxe Room" />
+                        <option value="Super Deluxe Room" />
+                        <option value="Executive Suite" />
+                      </datalist>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Meal Plan</span>
+                      <select
+                        value={eventForm.meal_plan}
+                        onChange={(e) => setEventForm((p) => ({ ...p, meal_plan: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      >
+                        <option value="EP">EP (Room Only)</option>
+                        <option value="CP">CP (Breakfast)</option>
+                        <option value="MAP">MAP (Bkfst + Dinner)</option>
+                        <option value="AP">AP (All Meals)</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Star Rating</span>
+                      <select
+                        value={eventForm.star_rating}
+                        onChange={(e) => setEventForm((p) => ({ ...p, star_rating: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      >
+                        {[2, 3, 4, 5].map((s) => (
+                          <option key={s} value={s}>
+                            {s} Star
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Check-in</span>
+                      <input
+                        type="date"
+                        value={eventForm.check_in}
+                        onChange={(e) => {
+                          const ci = e.target.value;
+                          const nextNights = computeNightsCount(ci, eventForm.check_out);
+                          setEventForm((p) => ({ ...p, check_in: ci, nights: ci && p.check_out ? String(nextNights) : p.nights }));
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Check-out</span>
+                      <input
+                        type="date"
+                        min={eventForm.check_in || undefined}
+                        value={eventForm.check_out}
+                        onChange={(e) => {
+                          const co = e.target.value;
+                          const nextNights = computeNightsCount(eventForm.check_in, co);
+                          setEventForm((p) => ({ ...p, check_out: co, nights: p.check_in && co ? String(nextNights) : p.nights }));
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Nights</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={90}
+                        value={eventForm.nights}
+                        onChange={(e) => setEventForm((p) => ({ ...p, nights: e.target.value, qty: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                  </div>
 
-              {eventForm.service_type.toLowerCase().includes('accom') && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
-                  <label className="space-y-1">
-                    <span className="font-semibold">Star Rating</span>
-                    <select
-                      value={eventForm.star_rating}
-                      onChange={(e) => setEventForm((p) => ({ ...p, star_rating: e.target.value }))}
-                      className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
-                    >
-                      {[2, 3, 4, 5].map((s) => (
-                        <option key={s} value={s}>
-                          {s} Star
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-semibold">Room Type</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                    <label className="space-y-1">
+                      <span className="font-semibold">Rooms</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={eventForm.rooms}
+                        onChange={(e) => setEventForm((p) => ({ ...p, rooms: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold">Room Rate / Night (INR)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={eventForm.room_rate}
+                        onChange={(e) => setEventForm((p) => ({ ...p, room_rate: e.target.value }))}
+                        placeholder="e.g. 3000 (CP) or 3500 (MAP)"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="font-semibold">Extra Persons</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={eventForm.extra_persons}
+                        onChange={(e) => setEventForm((p) => ({ ...p, extra_persons: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold">Extra Person Rate / Night (INR)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={eventForm.extra_person_rate}
+                        onChange={(e) => setEventForm((p) => ({ ...p, extra_person_rate: e.target.value }))}
+                        placeholder="e.g. 1000 (CP) or 1200 (MAP)"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="font-semibold">Child w/o Bed</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={eventForm.children_no_bed}
+                        onChange={(e) => setEventForm((p) => ({ ...p, children_no_bed: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold">Child w/o Bed Rate / Night (INR)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={eventForm.child_without_bed_rate}
+                        onChange={(e) => setEventForm((p) => ({ ...p, child_without_bed_rate: e.target.value }))}
+                        placeholder="e.g. 700 (CP) or 800 (MAP)"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                  </div>
+
+                  {usingRoomBreakdown ? (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                      <span>
+                        Per Night: ({roomsVal}×{formatINR(roomRateVal)}) + ({extraPaxVal}×{formatINR(extraRateVal)}) + ({cnbPaxVal}×{formatINR(cnbRateVal)}) ={' '}
+                        <strong>{formatINR(perNightComputed)}</strong>
+                      </span>
+                      <span>
+                        {nightsVal} Night(s) Total Net: <strong>{formatINR(perNightComputed * nightsVal)}</strong>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <label className="space-y-1">
+                        <span className="font-semibold">Manual Quantity</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          value={eventForm.qty}
+                          onChange={(e) => setEventForm((p) => ({ ...p, qty: e.target.value }))}
+                          className={`w-full px-3 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold">Manual Flat Net Cost</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={eventForm.net_cost}
+                          onChange={(e) => setEventForm((p) => ({ ...p, net_cost: e.target.value }))}
+                          className={`w-full px-3 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Item Markup %</span>
                     <input
-                      value={eventForm.room_type}
-                      onChange={(e) => setEventForm((p) => ({ ...p, room_type: e.target.value }))}
-                      className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={eventForm.markup_percent}
+                      onChange={(e) => setEventForm((p) => ({ ...p, markup_percent: e.target.value }))}
+                      className={`w-full sm:w-40 px-3 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                    />
+                  </label>
+                </div>
+              ) : isTransportModal ? (
+                <div className={`p-3.5 rounded-xl border space-y-3 ${subCardBg}`}>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="font-semibold">Vehicle Category</span>
+                      <input
+                        list="qb-vehicle-categories"
+                        value={eventForm.vehicle_category}
+                        onChange={(e) => setEventForm((p) => ({ ...p, vehicle_category: e.target.value }))}
+                        placeholder="e.g. Innova Crysta / Swift Dzire"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      />
+                      <datalist id="qb-vehicle-categories">
+                        <option value="Swift Dzire / Etios" />
+                        <option value="Ertiga" />
+                        <option value="Toyota Innova" />
+                        <option value="Innova Crysta" />
+                        <option value="Toyota Fortuner" />
+                        <option value="Tempo Traveller 12 Seater" />
+                        <option value="Tempo Traveller 17 Seater" />
+                        <option value="Force Urbania" />
+                        <option value="Mini Bus 27 Seater" />
+                      </datalist>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Season</span>
+                      <input
+                        list="qb-seasons"
+                        value={eventForm.season_name}
+                        onChange={(e) => setEventForm((p) => ({ ...p, season_name: e.target.value }))}
+                        placeholder="Off / Mid / Peak"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      />
+                      <datalist id="qb-seasons">
+                        <option value="Off Season" />
+                        <option value="Mid Season" />
+                        <option value="Peak Season" />
+                        <option value="Standard" />
+                      </datalist>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Vehicles</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={eventForm.rooms}
+                        onChange={(e) => setEventForm((p) => ({ ...p, rooms: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Rate / Day or Trip (INR)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={eventForm.room_rate}
+                        onChange={(e) => setEventForm((p) => ({ ...p, room_rate: e.target.value }))}
+                        placeholder="e.g. 3500"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Days / Trips</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={eventForm.nights}
+                        onChange={(e) => setEventForm((p) => ({ ...p, nights: e.target.value, qty: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                  </div>
+
+                  {usingTransportBreakdown ? (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                      <span>Per Day/Trip: {roomsVal} Veh × {formatINR(roomRateVal)} = <strong>{formatINR(perDayTransportComputed)}</strong></span>
+                      <span>{nightsVal} Day(s) Total Net: <strong>{formatINR(perDayTransportComputed * nightsVal)}</strong></span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <label className="space-y-1">
+                        <span className="font-semibold">Manual Quantity</span>
+                        <input type="number" step="0.01" min="0.01" value={eventForm.qty} onChange={(e) => setEventForm((p) => ({ ...p, qty: e.target.value }))} className={`w-full px-3 py-1.5 rounded-xl border font-mono ${inputBg}`} />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold">Manual Flat Net Cost</span>
+                        <input type="number" step="0.01" min="0" value={eventForm.net_cost} onChange={(e) => setEventForm((p) => ({ ...p, net_cost: e.target.value }))} className={`w-full px-3 py-1.5 rounded-xl border font-mono ${inputBg}`} />
+                      </label>
+                    </div>
+                  )}
+
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Item Markup %</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={eventForm.markup_percent}
+                      onChange={(e) => setEventForm((p) => ({ ...p, markup_percent: e.target.value }))}
+                      className={`w-full sm:w-40 px-3 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                    />
+                  </label>
+                </div>
+              ) : isActivityModal ? (
+                <div className={`p-3.5 rounded-xl border space-y-3 ${subCardBg}`}>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <label className="space-y-1">
+                      <span className="font-semibold">Adults</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={eventForm.adult_count}
+                        onChange={(e) => setEventForm((p) => ({ ...p, adult_count: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Adult Rate (INR)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={eventForm.room_rate}
+                        onChange={(e) => setEventForm((p) => ({ ...p, room_rate: e.target.value }))}
+                        placeholder="e.g. 1800"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Season</span>
+                      <input
+                        list="qb-seasons"
+                        value={eventForm.season_name}
+                        onChange={(e) => setEventForm((p) => ({ ...p, season_name: e.target.value }))}
+                        placeholder="Peak / All Year"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Children</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={eventForm.child_count}
+                        onChange={(e) => setEventForm((p) => ({ ...p, child_count: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Child Rate (INR)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={eventForm.child_rate}
+                        onChange={(e) => setEventForm((p) => ({ ...p, child_rate: e.target.value }))}
+                        placeholder="e.g. 1200"
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold">Sessions / Days</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={eventForm.nights}
+                        onChange={(e) => setEventForm((p) => ({ ...p, nights: e.target.value, qty: e.target.value }))}
+                        className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                      />
+                    </label>
+                  </div>
+
+                  {usingActivityBreakdown ? (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                      <span>Per Session: ({adultCountVal}A × {formatINR(roomRateVal)}) + ({childCountVal}C × {formatINR(childRateVal)}) = <strong>{formatINR(perSessionActivityComputed)}</strong></span>
+                      <span>{nightsVal} Session(s) Net: <strong>{formatINR(perSessionActivityComputed * nightsVal)}</strong></span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <label className="space-y-1">
+                        <span className="font-semibold">Manual Quantity</span>
+                        <input type="number" step="0.01" min="0.01" value={eventForm.qty} onChange={(e) => setEventForm((p) => ({ ...p, qty: e.target.value }))} className={`w-full px-3 py-1.5 rounded-xl border font-mono ${inputBg}`} />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold">Manual Flat Net Cost</span>
+                        <input type="number" step="0.01" min="0" value={eventForm.net_cost} onChange={(e) => setEventForm((p) => ({ ...p, net_cost: e.target.value }))} className={`w-full px-3 py-1.5 rounded-xl border font-mono ${inputBg}`} />
+                      </label>
+                    </div>
+                  )}
+
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Item Markup %</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={eventForm.markup_percent}
+                      onChange={(e) => setEventForm((p) => ({ ...p, markup_percent: e.target.value }))}
+                      className={`w-full sm:w-40 px-3 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-3">
+                  <label className="space-y-1">
+                    <span className="font-semibold">Quantity</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={eventForm.qty}
+                      onChange={(e) => setEventForm((p) => ({ ...p, qty: e.target.value }))}
+                      className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="font-semibold">Meal Plan</span>
-                    <select
-                      value={eventForm.meal_plan}
-                      onChange={(e) => setEventForm((p) => ({ ...p, meal_plan: e.target.value }))}
-                      className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
-                    >
-                      <option value="EP">EP (Room Only)</option>
-                      <option value="CP">CP (Breakfast)</option>
-                      <option value="MAP">MAP (Bkfst + Dinner)</option>
-                      <option value="AP">AP (All Meals)</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-semibold">Check-in</span>
+                    <span className="font-semibold">Net Cost (Unit)</span>
                     <input
-                      type="date"
-                      value={eventForm.check_in}
-                      onChange={(e) => setEventForm((p) => ({ ...p, check_in: e.target.value }))}
-                      className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={eventForm.net_cost}
+                      onChange={(e) => setEventForm((p) => ({ ...p, net_cost: e.target.value }))}
+                      className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="font-semibold">Check-out</span>
+                    <span className="font-semibold">Item Markup %</span>
                     <input
-                      type="date"
-                      value={eventForm.check_out}
-                      onChange={(e) => setEventForm((p) => ({ ...p, check_out: e.target.value }))}
-                      className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={eventForm.markup_percent}
+                      onChange={(e) => setEventForm((p) => ({ ...p, markup_percent: e.target.value }))}
+                      className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
                     />
                   </label>
                 </div>
@@ -2098,7 +2891,8 @@ export default function QuotationBuilderView() {
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

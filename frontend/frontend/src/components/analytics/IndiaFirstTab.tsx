@@ -89,16 +89,16 @@ export const IndiaFirstTab: React.FC = () => {
           <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-gray-900/80 border border-gray-700 text-xs">
             <Clock className="w-4 h-4 text-emerald-400" />
             <span className="text-gray-300 font-mono">
-              IST: {settings?.system_time_ist ? new Date(settings.system_time_ist).toLocaleTimeString('en-IN') : 'IST Active'}
+              IST: {settings?.timezone.current_time_ist ?? 'IST Active'}
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                settings?.is_business_hours
+                settings?.timezone.is_business_hours
                   ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                   : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
               }`}
             >
-              {settings?.is_business_hours ? 'Business Hours OPEN' : 'After Hours'}
+              {settings?.timezone.is_business_hours ? 'Business Hours OPEN' : 'After Hours'}
             </span>
           </div>
         </div>
@@ -213,7 +213,7 @@ export const IndiaFirstTab: React.FC = () => {
           </h3>
 
           <div className="h-60 overflow-y-auto space-y-2 pr-1">
-            {settings?.gazetted_holidays?.map((h: any, idx: number) => (
+            {settings?.holidays?.map((h: any, idx: number) => (
               <div
                 key={idx}
                 className="p-2 bg-gray-900/60 rounded border border-gray-700/50 flex items-center justify-between text-xs"

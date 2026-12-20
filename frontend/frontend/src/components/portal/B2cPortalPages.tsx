@@ -25,7 +25,8 @@ import {
   useReplyB2cTicketMutation,
   useReviseB2cQuotationMutation,
 } from '../../api/useStep17Api';
-import { apiRequest } from '../../api/justToursClient';
+import { apiRequest, type LoginResult } from '../../api/justToursClient';
+import LoginScreen from '../auth/LoginScreen';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate } from '../../utils/formatters';
 
@@ -45,7 +46,7 @@ function useB2cTheme() {
 }
 
 export function B2cAuthPage() {
-  const { setSession, addToast } = useAuthStore();
+  const { setSession, setOtpChallenge, requiresOtp, addToast } = useAuthStore();
   const ui = useB2cTheme();
   const navigate = useNavigate();
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -64,11 +65,15 @@ export function B2cAuthPage() {
       const body = mode === 'register'
         ? { name: name.trim(), email: email.trim(), mobile: mobile.trim(), password }
         : { identifier: (email || mobile).trim(), password };
-      const res = await apiRequest<{ data: { access_token: string; refresh_token: string; user: Record<string, unknown> } }>(endpoint, {
+      const res = await apiRequest<{ data: LoginResult }>(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      setSession(res.data.access_token, res.data.refresh_token, res.data.user as never);
+      if (res.data.requires_otp === true) {
+        setOtpChallenge(res.data.challenge_id);
+        return;
+      }
+      setSession(res.data.access_token, res.data.refresh_token, res.data.user);
       addToast(mode === 'register' ? 'Account created & signed in' : 'Signed in to Guest Portal', 'success');
       navigate('/customer/dashboard');
     } catch (err) {
@@ -77,6 +82,8 @@ export function B2cAuthPage() {
       addToast(msg, 'error');
     }
   };
+
+  if (requiresOtp) return <LoginScreen />;
 
   return (
     <div className={`min-h-screen flex items-center justify-center p-4 ${ui.page}`}>

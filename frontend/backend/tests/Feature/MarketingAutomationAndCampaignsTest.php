@@ -63,7 +63,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->dripEngine = app(DripSequenceEngine::class);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_dynamic_segments_and_resolves_audience_members()
     {
         // Create sample leads
@@ -119,7 +119,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->assertEquals('Anil Kapoor', $membersRes->json('data.sample_members.0.name'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_enforces_manual_inclusion_and_exclusion_lists_on_segments()
     {
         $lead1 = Lead::create([
@@ -159,9 +159,10 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->assertEquals($lead1->id, $recipients->first()['entity_id']);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_dispatches_broadcast_campaign_and_records_recipients()
     {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-04-01 12:00', 'Asia/Kolkata'));
         $lead = Lead::create([
             'tenant_id' => $this->tenantA->id,
             'name' => 'Deepak Chopra',
@@ -210,7 +211,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->assertEquals(1, $campaign->fresh()->sent_count);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_communication_suppression_and_skips_opted_out_recipients()
     {
         $leadActive = Lead::create([
@@ -276,7 +277,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_personalized_test_send_without_polluting_campaign_metrics()
     {
         $campaign = MarketingCampaign::create([
@@ -301,7 +302,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->assertEquals('draft', $campaign->fresh()->status);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_enrolls_leads_in_drip_sequences_and_advances_steps()
     {
         $sequence = DripSequence::create([
@@ -358,7 +359,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->assertNotNull($enrollment->next_execution_at);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_exits_drip_sequence_on_conversion_or_opt_out()
     {
         $sequence = DripSequence::create([
@@ -394,7 +395,7 @@ class MarketingAutomationAndCampaignsTest extends TestCase
         $this->assertEquals('exited_conversion', $enrollment->fresh()->status);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_cross_tenant_isolation_on_campaigns_and_segments()
     {
         $campaignA = MarketingCampaign::create([

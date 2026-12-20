@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   MessageSquare,
   Send,
@@ -59,6 +59,8 @@ import {
 import { WhatsAppConversationItem, WhatsAppMessageItem, WhatsAppTemplateItem } from '../../api/types';
 import { useCRMStore } from '../../store/crmStore';
 
+import WhatsAppAiAgentBuilderView from './WhatsAppAiAgentBuilderView';
+
 interface WhatsAppInboxViewProps {
   theme?: 'light' | 'dark';
 }
@@ -68,6 +70,7 @@ export default function WhatsAppInboxView({ theme = 'dark' }: WhatsAppInboxViewP
   const currentUser = useCRMStore((s) => s.user);
 
   // Main Active Tab
+  const [showAiBuilder, setShowAiBuilder] = useState(false);
   const [mainTab, setMainTab] = useState<'inbox' | 'campaigns' | 'automations' | 'templates' | 'numbers' | 'billing'>('inbox');
 
   // Filters & Selection
@@ -231,6 +234,15 @@ export default function WhatsAppInboxView({ theme = 'dark' }: WhatsAppInboxViewP
 
   const defaultPhone = phoneNumbers.find((p) => p.is_default) || phoneNumbers[0];
 
+  if (showAiBuilder) {
+    return (
+      <>
+        <button type="button" onClick={() => setShowAiBuilder(false)}>Back to inbox</button>
+        <WhatsAppAiAgentBuilderView theme={theme} />
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       {/* ========================================================================= */}
@@ -384,7 +396,7 @@ export default function WhatsAppInboxView({ theme = 'dark' }: WhatsAppInboxViewP
 
             <div className="flex items-center gap-1.5">
               <button
-                onClick={() => useCRMStore.getState().setActiveModule('whatsapp_ai')}
+                onClick={() => setShowAiBuilder(true)}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 transition"
                 title="Open WhatsApp AI Agent Builder & Knowledge Base"
               >

@@ -385,6 +385,7 @@ class EnterpriseMarketingAutomationTest extends TestCase
         $sequence = DripSequence::create([
             'tenant_id' => $this->tenant->id,
             'name' => 'Enterprise Inbound Lead Nurturing',
+            'respect_quiet_hours' => false,
             'journey_type' => 'lead_nurturing',
             'channel' => 'whatsapp',
             'status' => 'active',

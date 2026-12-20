@@ -57,7 +57,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         $this->formIngestionService = app(FormIngestionService::class);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_and_manages_landing_pages_with_modular_sections()
     {
         $response = $this->withHeader('Authorization', "Bearer {$this->tokenAdmin}")
@@ -101,7 +101,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_versioned_revisions_on_publishing_and_supports_rollback()
     {
         $page = LandingPage::create([
@@ -155,7 +155,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         $this->assertEquals('Version 1 Hero Headline', $rollbackRes->json('data.sections.0.headline'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_enforces_dns_verification_before_linking_custom_domain_to_published_page()
     {
         // 1. Create custom domain (pending verification)
@@ -200,7 +200,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         $publishRes->assertJsonPath('data.status', 'published');
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_creates_custom_forms_with_validation_rules()
     {
         $schema = [
@@ -233,7 +233,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         $this->assertCount(4, $res->json('data.schema.fields'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_validates_form_submissions_and_creates_crm_lead_with_utm_attribution()
     {
         $form = Form::create([
@@ -312,7 +312,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         $this->assertEquals(1, $page->fresh()->submission_count);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_blocks_bot_submissions_via_honeypot_spam_protection()
     {
         $form = Form::create([
@@ -359,7 +359,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_tracks_lawful_telemetry_events_and_calculates_conversion_rate()
     {
         $page = LandingPage::create([
@@ -400,7 +400,7 @@ class LandingPageAndFormBuilderTest extends TestCase
         $this->assertGreaterThan(0, $analyticsRes->json('data.metrics.conversion_rate'));
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_cross_tenant_isolation_on_landing_pages_and_forms()
     {
         $pageA = LandingPage::create([

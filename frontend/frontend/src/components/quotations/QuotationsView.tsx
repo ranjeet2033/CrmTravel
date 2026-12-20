@@ -22,7 +22,7 @@ import { useCreateBookingMutation } from '../../api/useStep8Api';
 import { useTaxCodesQuery } from '../../api/useStep11Api';
 import { QUOTATION_STATUSES } from '../../constants/statuses';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate, formatINR } from '../../utils/formatters';
+import { formatDate, formatINR, toLocalDateInputValue } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
 export default function QuotationsView() {
@@ -35,8 +35,8 @@ export default function QuotationsView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [leadId, setLeadId] = useState('');
   const [packageId, setPackageId] = useState('');
-  const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [validUntil, setValidUntil] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+  const [issueDate, setIssueDate] = useState(() => toLocalDateInputValue(0));
+  const [validUntil, setValidUntil] = useState(() => toLocalDateInputValue(7));
   const [terms, setTerms] = useState('Standard booking & cancellation terms apply.');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -226,10 +226,22 @@ export default function QuotationsView() {
               </FormField>
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Issue Date" required>
-                  <input type="date" required value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                  <input
+                    type="date"
+                    required
+                    value={issueDate}
+                    onChange={(e) => {
+                      const nextIssue = e.target.value;
+                      setIssueDate(nextIssue);
+                      if (validUntil && nextIssue && validUntil < nextIssue) {
+                        setValidUntil(nextIssue);
+                      }
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                  />
                 </FormField>
                 <FormField label="Valid Until" required>
-                  <input type="date" required value={validUntil} onChange={(e) => setValidUntil(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                  <input type="date" required min={issueDate || undefined} value={validUntil} onChange={(e) => setValidUntil(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
                 </FormField>
               </div>
               <FormField label="Terms">

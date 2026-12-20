@@ -240,11 +240,22 @@ class OperationsController extends Controller
         return response()->json(['data' => $task->fresh()]);
     }
 
+    private const VOUCHER_RELATIONS = [
+        'booking:id,booking_no,booking_type,travel_start,travel_end,customer_id,agent_id',
+        'booking.customer:id,name,mobile',
+        'booking.agent:id,trading_name',
+        'booking.travellers:id,booking_id,full_name,nationality,document_ref_masked',
+        'booking.services:id,booking_id,service_type,description',
+        'reservation:id,confirmation_no,check_in,check_out,rooms,room_type,hotel_id,supplier_id',
+        'reservation.hotel:id,name,address,category',
+        'reservation.supplier:id,name,mobile',
+    ];
+
     // Vouchers
     public function indexVouchers(Request $request): JsonResponse
     {
         $query = $this->scopeCompany(
-            Voucher::with(['booking:id,booking_no', 'reservation:id,confirmation_no,check_in,check_out']),
+            Voucher::with(self::VOUCHER_RELATIONS),
             $request->user()
         );
         if ($bookingId = $request->input('booking_id')) {
@@ -274,13 +285,13 @@ class OperationsController extends Controller
 
         $this->auditService->log('voucher.generate', 'voucher', $voucher->id, null, $voucher->toArray());
 
-        return response()->json(['data' => $voucher], 201);
+        return response()->json(['data' => $voucher->load(self::VOUCHER_RELATIONS)], 201);
     }
 
     public function voucherPdf(Request $request, Voucher $voucher): JsonResponse
     {
         $this->ensureSameTenant($voucher, $request->user());
-        $voucher->load(['booking.customer:id,name', 'booking.travellers', 'reservation.hotel:id,name,address']);
+        $voucher->load(self::VOUCHER_RELATIONS);
         return response()->json(['data' => $voucher]);
     }
 

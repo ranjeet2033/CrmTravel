@@ -66,7 +66,7 @@ class OmnichannelInboxTest extends TestCase
         $this->tokenA = $this->userA->createToken('test_token')->plainTextToken;
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_channel_filtering_and_counts()
     {
         // Create conversations on different channels for Tenant A
@@ -124,7 +124,7 @@ class OmnichannelInboxTest extends TestCase
             ->assertJsonCount(3, 'data');
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_handles_email_sending_and_threading()
     {
         $emailAccount = EmailAccount::create([
@@ -189,7 +189,7 @@ class OmnichannelInboxTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_enforces_communication_suppression_on_sending()
     {
         // Add recipient to suppression list
@@ -218,7 +218,7 @@ class OmnichannelInboxTest extends TestCase
             ->assertJsonPath('success', false);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_supports_assignment_and_team_routing()
     {
         $team = SalesTeam::create([
@@ -259,7 +259,7 @@ class OmnichannelInboxTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_keeps_uncertain_customer_matches_pending_review_without_automatic_merging()
     {
         // Lead 1: Rajesh Kumar, phone +919811111111, email rajesh1@test.com
@@ -313,7 +313,7 @@ class OmnichannelInboxTest extends TestCase
             ->assertJsonPath('data.status', 'merged');
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_handles_public_webchat_lead_capture_and_transcript()
     {
         $widget = WebsiteChatWidget::create([
@@ -361,7 +361,7 @@ class OmnichannelInboxTest extends TestCase
             ->assertJsonCount(1, 'data');
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_aggregates_unified_timeline_across_messages_calls_and_activities()
     {
         $lead = Lead::create([
@@ -415,7 +415,7 @@ class OmnichannelInboxTest extends TestCase
             ->assertJsonCount(2, 'data'); // 1 message + 1 call
     }
 
-    /** @test */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function it_strictly_enforces_cross_tenant_isolation_on_conversations()
     {
         // Conversation in Tenant B

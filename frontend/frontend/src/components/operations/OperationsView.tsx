@@ -7,17 +7,20 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  Eye,
   FileText,
   Hotel,
   Plane,
   Plus,
+  Printer,
   Receipt,
   Upload,
   X,
   XCircle,
   Ban,
 } from 'lucide-react';
-import { generateServiceVoucherPdf } from '../../utils/pdfDocuments';
+import { generateServiceVoucherPdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
+import { GuestVoucherPreviewModal } from '../common/GuestDocumentPreviewModal';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
 import FormField from '../common/FormField';
@@ -43,7 +46,7 @@ import {
 import { useDriversQuery, useHotelsQuery, useVehiclesQuery, useVendorsQuery } from '../../api/useStep4Api';
 import { useBookingsQuery } from '../../api/useStep8Api';
 import { useTaxCodesQuery } from '../../api/useStep11Api';
-import { useUploadFileMutation } from '../../api/useFoundationApi';
+import { useCompanyQuery, useUploadFileMutation } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate, formatINR } from '../../utils/formatters';
 
@@ -56,6 +59,9 @@ export default function OperationsView() {
   const [bookingFilter, setBookingFilter] = useState('');
   const [drawerKind, setDrawerKind] = useState<DrawerKind>(null);
   const [selectedTask, setSelectedTask] = useState<OperationTaskRecord | null>(null);
+  const [previewVoucher, setPreviewVoucher] = useState<VoucherRecord | null>(null);
+
+  const { data: companyRes } = useCompanyQuery();
 
   const { data: bookingsRes } = useBookingsQuery({ page_size: 100 });
   const { data: tasksRes } = useOperationTasksQuery();
@@ -174,7 +180,7 @@ export default function OperationsView() {
   };
 
   const downloadVoucherPdf = (v: VoucherRecord) => {
-    generateServiceVoucherPdf(v);
+    generateServiceVoucherPdf(v, toPdfCompanyMeta(companyRes?.data));
   };
 
   const primaryActionLabel: Record<OpsTab, { label: string; kind: DrawerKind }> = {
@@ -538,24 +544,56 @@ export default function OperationsView() {
         )}
 
         {tab === 'vouchers' && (
-          <div className="space-y-2.5 text-xs">
+          <div className="space-y-3 text-xs">
             {vouchers.length === 0 ? (
-              <p className="text-slate-500 dark:text-slate-400 py-6 text-center">No vouchers generated yet. Click "+ Generate Voucher" to issue one.</p>
+              <p className="text-slate-500 dark:text-slate-400 py-6 text-center">No vouchers generated yet. Click &quot;+ Generate Voucher&quot; to issue one.</p>
             ) : (
-              vouchers.map((v) => (
-                <div key={v.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${subCardBg}`}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">{v.voucher_no}</span>
-                    <span className={`capitalize px-2 py-0.5 rounded text-[10px] font-semibold ${isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'}`}>
-                      {v.voucher_type}
-                    </span>
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">{v.booking?.booking_no}</span>
+              vouchers.map((v) => {
+                const guestLabel = v.booking?.customer?.name || v.booking?.agent?.trading_name || 'Confirmed Guest';
+                return (
+                <div key={v.id} className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${subCardBg}`}>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-sm text-blue-600 dark:text-blue-400">{v.voucher_no}</span>
+                      <span className={`capitalize px-2 py-0.5 rounded-md text-[10px] font-bold ${isDark ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30' : 'bg-blue-50 text-blue-800 border border-blue-200'}`}>
+                        {v.voucher_type} Voucher
+                      </span>
+                      <StatusBadge status={v.status} />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      <span className="font-semibold">{guestLabel}</span>
+                      <span className="font-mono text-slate-500 dark:text-slate-400">Booking: {v.booking?.booking_no || v.booking_id}</span>
+                      {(v.booking?.travel_start || v.booking?.travel_end) && (
+                        <span className="font-mono text-slate-500 dark:text-slate-400">
+                          {formatDate(v.booking?.travel_start)} → {formatDate(v.booking?.travel_end)}
+                        </span>
+                      )}
+                      {v.reservation?.hotel?.name && (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                          {v.reservation.hotel.name}{v.reservation.confirmation_no ? ` · Conf# ${v.reservation.confirmation_no}` : ''}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <button type="button" onClick={() => downloadVoucherPdf(v)} className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer ${secBtnCls}`}>
-                    <Download className="h-3.5 w-3.5" /> PDF
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewVoucher(v)}
+                      className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1.5 font-semibold cursor-pointer ${secBtnCls}`}
+                    >
+                      <Eye className="h-3.5 w-3.5 text-blue-500" /> Preview / Print
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadVoucherPdf(v)}
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" /> PDF
+                    </button>
+                  </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
@@ -1042,6 +1080,14 @@ export default function OperationsView() {
             )}
           </div>
         </div>
+      )}
+
+      {previewVoucher && (
+        <GuestVoucherPreviewModal
+          voucher={previewVoucher}
+          company={companyRes?.data}
+          onClose={() => setPreviewVoucher(null)}
+        />
       )}
     </div>
   );

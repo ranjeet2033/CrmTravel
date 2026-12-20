@@ -178,7 +178,7 @@ export function useRejectQuotation() {
       api.rejectQuotation(id, reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['quotations'] });
-      addToast('Quotation rejected', 'warning');
+      addToast('Quotation rejected', 'info');
     },
     onError: (err: any) => {
       addToast(err.message || 'Failed to reject quotation', 'error');

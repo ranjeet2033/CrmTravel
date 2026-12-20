@@ -36,7 +36,8 @@ import {
   useReplyB2bTicketMutation,
   useReviseB2bQuotationMutation,
 } from '../../api/useStep16Api';
-import { apiRequest } from '../../api/justToursClient';
+import { apiRequest, type LoginResult } from '../../api/justToursClient';
+import LoginScreen from '../auth/LoginScreen';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate } from '../../utils/formatters';
 
@@ -56,7 +57,7 @@ function useThemeClasses() {
 }
 
 export function B2bLoginPage() {
-  const { setSession, addToast, theme } = useAuthStore();
+  const { setSession, setOtpChallenge, requiresOtp, addToast, theme } = useAuthStore();
   const isDark = theme === 'dark';
   const navigate = useNavigate();
   const [identifier, setIdentifier] = useState('');
@@ -70,13 +71,15 @@ export function B2bLoginPage() {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const res = await apiRequest<{
-        data: { access_token: string; refresh_token: string; user: Record<string, unknown> };
-      }>('/auth/login', {
+      const res = await apiRequest<{ data: LoginResult }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
-      setSession(res.data.access_token, res.data.refresh_token, res.data.user as never);
+      if (res.data.requires_otp === true) {
+        setOtpChallenge(res.data.challenge_id);
+        return;
+      }
+      setSession(res.data.access_token, res.data.refresh_token, res.data.user);
       addToast('Signed in to B2B Partner Portal', 'success');
       navigate('/agent/dashboard');
     } catch (err) {
@@ -87,6 +90,8 @@ export function B2bLoginPage() {
       setSubmitting(false);
     }
   };
+
+  if (requiresOtp) return <LoginScreen />;
 
   return (
     <div className={`min-h-screen flex items-center justify-center p-4 ${isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>

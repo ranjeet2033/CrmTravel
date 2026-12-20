@@ -99,10 +99,11 @@ function zipDirectory(string $sourceDir, string $zipPath): int
     return $count;
 }
 
-if (is_dir($stageBase)) {
-    rrmdir($stageBase);
+$stageBase = rtrim($stageBase, "\\/") . DIRECTORY_SEPARATOR . 'build-' . bin2hex(random_bytes(8));
+if (!mkdir($stageBase, 0775, true)) {
+    throw new RuntimeException("Cannot create staging directory: $stageBase");
 }
-mkdir($stageBase, 0775, true);
+register_shutdown_function('rrmdir', $stageBase);
 
 // 1. Stage public_html (exclude dev/SSR-only .server folder)
 $stagePublic = $stageBase . DIRECTORY_SEPARATOR . 'public_html';

@@ -114,7 +114,7 @@ export const CustomerPortalView: React.FC = () => {
   const appointments = appointmentsRes?.data?.data || appointmentsRes?.data || [];
   const services = servicesRes?.data || [];
   const settings = adminSettingsRes?.data;
-  const adminServices = bookableServicesRes?.data?.data || bookableServicesRes?.data || [];
+  const adminServices = bookableServicesRes?.data || [];
 
   const handlePayInvoice = async () => {
     if (!paymentModalInvoice) return;

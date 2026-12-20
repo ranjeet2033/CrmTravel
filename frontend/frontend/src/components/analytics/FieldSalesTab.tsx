@@ -218,7 +218,7 @@ export const FieldSalesTab: React.FC = () => {
             Total Visits
           </span>
           <div className="text-2xl font-bold text-white mt-1">
-            {analytics?.total_visits ?? dailyPlan?.metrics?.total_scheduled ?? 0}
+            {analytics?.kpis.total_visits ?? dailyPlan?.total_visits_planned ?? 0}
           </div>
           <span className="text-xs text-gray-400">Scheduled & executed</span>
         </div>
@@ -228,7 +228,7 @@ export const FieldSalesTab: React.FC = () => {
             Completed Visits
           </span>
           <div className="text-2xl font-bold text-emerald-400 mt-1">
-            {analytics?.completed_visits ?? dailyPlan?.metrics?.completed ?? 0}
+            {analytics?.kpis.completed_visits ?? dailyPlan?.completed_count ?? 0}
           </div>
           <span className="text-xs text-gray-400">With verified check-in/out</span>
         </div>
@@ -238,7 +238,7 @@ export const FieldSalesTab: React.FC = () => {
             Total Distance Covered
           </span>
           <div className="text-2xl font-bold text-blue-400 mt-1">
-            {analytics?.total_distance_km ? `${analytics.total_distance_km} km` : '0 km'}
+            {analytics?.kpis.total_distance_km ? `${analytics.kpis.total_distance_km} km` : '0 km'}
           </div>
           <span className="text-xs text-gray-400">Haversine GPS calculation</span>
         </div>
@@ -248,7 +248,7 @@ export const FieldSalesTab: React.FC = () => {
             Reimbursement Claims
           </span>
           <div className="text-2xl font-bold text-purple-400 mt-1">
-            ₹{(analytics?.total_expense_claims ?? 0).toLocaleString('en-IN')}
+            ₹{(analytics?.kpis.total_expense_claims ?? 0).toLocaleString('en-IN')}
           </div>
           <span className="text-xs text-gray-400">Logged to travel expenses</span>
         </div>
@@ -420,7 +420,7 @@ export const FieldSalesTab: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-700/50">
-                {visitsData?.data?.map((v: any) => (
+                {visitsData?.map((v: any) => (
                   <tr key={v.id} className="hover:bg-gray-700/30 transition">
                     <td className="p-3 font-mono text-gray-400">#{v.id}</td>
                     <td className="p-3 font-medium text-white">{v.title}</td>

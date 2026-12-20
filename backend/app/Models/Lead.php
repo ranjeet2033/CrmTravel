@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -66,6 +67,37 @@ class Lead extends Model
             'raw_payload' => 'array',
             'version' => 'integer',
         ];
+    }
+
+    /**
+     * Normalize case and common UI aliases to canonical B2B / B2C while preserving
+     * unrecognized non-empty strings so validation still rejects invalid values.
+     */
+    public static function normalizeLeadType(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $normalized = strtoupper(trim($value));
+        return match ($normalized) {
+            'B2B', 'AGENT', 'B2B PARTNER', 'PARTNER' => 'B2B',
+            'B2C', 'CLIENT', 'DIRECT', 'CUSTOMER', 'CLIENT (B2C DIRECT)' => 'B2C',
+            default => $normalized,
+        };
+    }
+
+    protected function leadType(): Attribute
+    {
+        return Attribute::make(
+            get: function ($value) {
+                $norm = self::normalizeLeadType($value !== null ? (string) $value : null);
+                return ($norm === null || $norm === '') ? 'B2C' : $norm;
+            },
+            set: function ($value) {
+                $norm = self::normalizeLeadType($value !== null ? (string) $value : null);
+                return ($norm === null || $norm === '') ? 'B2C' : $norm;
+            },
+        );
     }
 
     public function owner(): BelongsTo

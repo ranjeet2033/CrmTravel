@@ -12,7 +12,7 @@ import { mobileBridge } from '../utils/mobileBridge';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const BASE_URL = 'http://127.0.0.1:8000';
+const BASE_URL = (process.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
 async function runIntegrationTests() {
   console.log('--- Starting Frontend-to-Backend Integration Suite ---\n');
@@ -1046,7 +1046,7 @@ async function runIntegrationTests() {
       accountsRes.data &&
       accountsRes.data.length >= 2 &&
       identitiesRes.data &&
-      (diagRes.data?.facebook_pages_connected !== undefined || diagRes.data?.connected_accounts_count !== undefined)
+      (diagRes.data?.facebook_pages_count !== undefined || diagRes.data?.connected_accounts_count !== undefined)
     ) {
       console.log(
         `PASSED (FB Page: Connected, Instagram DM: Connected, Webhook Challenge: Verified, Ingestion: Success, Accounts: ${accountsRes.data.length}, Identities: ${identitiesRes.data.length})`
@@ -1203,7 +1203,7 @@ async function runIntegrationTests() {
     }
 
     // 2. Unified Customer Timeline Retrieval
-    const timelineRes = await api.getUnifiedTimeline({ limit: 20 });
+    const timelineRes = await api.getUnifiedTimeline({});
     const timelineValid = Array.isArray(timelineRes.data);
 
     // 3. Pending Identity Merges API
@@ -1268,16 +1268,8 @@ async function runIntegrationTests() {
       description: 'Role created by frontend integration test suite',
       color: '#3B82F6',
       permissions: [
-        {
-          module: 'leads',
-          data_scope: 'assigned',
-          actions: ['view', 'create', 'edit'],
-        },
-        {
-          module: 'deals',
-          data_scope: 'team',
-          actions: ['view', 'create'],
-        },
+        ...['view', 'create', 'edit'].map(action => ({ module: 'leads', action, data_scope: 'assigned' })),
+        ...['view', 'create'].map(action => ({ module: 'deals', action, data_scope: 'team' })),
       ],
     });
     const createdRoleId = createRes.data?.id;
@@ -1368,7 +1360,7 @@ async function runIntegrationTests() {
       bot_name: `Test Bot ${Date.now()}`,
       bot_username: `test_bot_${Date.now()}`,
       bot_token: `123456789:ABCDEF_${Date.now()}`,
-      is_active: true,
+
     });
     const telegramBotId = telegramRes.data?.id;
     const tgAccountsRes = await api.getTelegramAccounts();
@@ -1506,9 +1498,8 @@ async function runIntegrationTests() {
     await api.updateWhatsAppPhoneNumber(phoneId!, {
       messaging_limit_tier: 'TIER_10K',
       quality_rating: 'GREEN',
-      working_hours_start: '09:00',
-      working_hours_end: '18:00',
-      auto_reply_outside_hours: true,
+      working_hours: { start: '09:00', end: '18:00' },
+      default_reply_rules: { auto_reply_outside_hours: true },
     });
 
     // 2. Templates Management & Sync
@@ -1523,7 +1514,6 @@ async function runIntegrationTests() {
       category: 'MARKETING',
       language: 'en_US',
       body_text: 'Hello {{1}}, here is your exclusive coupon: {{2}}',
-      meta_status: 'APPROVED',
     });
     const templateCreated = createTplRes.success && Boolean(createTplRes.data?.id);
     const createdTemplateId = createTplRes.data?.id;
@@ -1565,7 +1555,7 @@ async function runIntegrationTests() {
       whatsapp_phone_number_id: phoneId!,
       whatsapp_template_id: createdTemplateId!,
       delay_minutes: 1,
-      status: 'active',
+      is_active: true,
     });
     const autoCreated = createAutoRes.success && Boolean(createAutoRes.data?.id);
     const autoId = createAutoRes.data?.id;
@@ -2047,7 +2037,6 @@ async function runIntegrationTests() {
     const dripRes = await api.createDripSequence({
       name: `Enterprise Onboarding Flow ${Date.now()}`,
       journey_type: 'customer_onboarding',
-      channel: 'whatsapp',
       trigger_event: 'lead_created',
       status: 'active',
       exit_on_conversion: true,
@@ -3063,7 +3052,8 @@ async function runIntegrationTests() {
       start_date: '2026-01-01',
       target_date: '2026-03-31',
     });
-    const goalOk = Boolean(goalRes.data?.id && (goalRes.data?.status === 'in_progress' || goalRes.data?.status === 'on_track'));
+    const goalOk = Boolean(goalRes.data?.id && goalRes.data.status === 'on_track' &&
+      goalRes.data.title === '99.99% Core Service Reliability' && Number(goalRes.data.current_value) === 99);
 
     // 10. HR Reminders & Action Alerts
     const remindersRes = await api.getHrReminders();
@@ -3127,11 +3117,9 @@ async function runIntegrationTests() {
     const projectRes = await api.createProject({
       name: 'Enterprise Cloud Migration Engine',
       budget: 2500000,
-      planned_cost: 1800000,
-      billing_type: 'time_and_materials',
-      hourly_rate: 2500,
+      billing_rate: 2500,
       start_date: '2026-01-01',
-      deadline: '2026-12-31',
+      end_date: '2026-12-31',
       description: 'Comprehensive hybrid cloud infrastructure transition',
     });
 
@@ -3147,9 +3135,9 @@ async function runIntegrationTests() {
       const milestoneRes = await api.createProjectMilestone(projectId, {
         title: 'Core Architecture Sign-off',
         due_date: '2026-03-31',
-        milestone_order: 1,
-        weightage_percentage: 25,
-        billing_amount: 625000,
+        order_index: 1,
+        billing_percentage: 25,
+        amount: 625000,
       });
       milestoneOk = Boolean(milestoneRes.data?.id && milestoneRes.data?.title === 'Core Architecture Sign-off');
     }
@@ -3361,6 +3349,7 @@ async function runIntegrationTests() {
   // =========================================================================
   // STEP 61: CUSTOMER SELF-SERVICE PORTAL & APPOINTMENT BOOKING ENGINE
   // =========================================================================
+  const adminToken = api.getAuthToken();
   try {
     process.stdout.write(
       'Step 61: Testing Customer Self-Service Portal & Appointment Booking Engine... '
@@ -3368,7 +3357,7 @@ async function runIntegrationTests() {
 
     const bookingSlug = 'corp-portal-' + Date.now();
     const portalEmail = `client.${Date.now()}@portaltest.com`;
-    const adminToken = api.getAuthToken();
+
 
     // 1. Configure Admin Portal Settings
     const updateSettingsRes = await api.updatePortalSettings({
@@ -3949,7 +3938,7 @@ async function runIntegrationTests() {
     const getLayoutsRes = await api.getDashboardLayouts();
     const layoutsData = (getLayoutsRes as any)?.data || getLayoutsRes;
     const layoutVerified = Boolean(
-      (saveLayoutRes.status === 200 || saveLayoutRes.data?.id) &&
+      (saveLayoutRes.status_code === 200 || saveLayoutRes.data?.id) &&
       Array.isArray(layoutsData) &&
       layoutsData.length > 0
     );
@@ -3966,7 +3955,6 @@ async function runIntegrationTests() {
 
     const previewRes = await api.previewCustomReport({
       module: 'leads',
-      fields: ['id', 'first_name', 'status', 'lead_score'],
       selected_columns: ['id', 'first_name', 'status', 'lead_score'],
       aggregations: { id: 'count' },
     });
@@ -3980,11 +3968,11 @@ async function runIntegrationTests() {
     const saveReportRes = await api.saveCustomReport({
       title: 'Enterprise High-Score Leads ' + Date.now(),
       module: 'leads',
-      fields: ['id', 'first_name', 'lead_score'],
+      selected_columns: ['id', 'first_name', 'lead_score'],
       is_scheduled: true,
       schedule_frequency: 'weekly',
     });
-    const reportSavedVerified = Boolean(saveReportRes.status === 200 || saveReportRes.data?.id);
+    const reportSavedVerified = Boolean(saveReportRes.status_code === 200 || saveReportRes.data?.id);
 
     // 4. Sales, Marketing & Finance Deep Dives
     const salesDeep = await api.getSalesDeepDive();
@@ -4017,13 +4005,12 @@ async function runIntegrationTests() {
       condition_operator: '>=',
       threshold_value: 0,
       notification_channels: ['email', 'in_app'],
-      channels: ['email', 'in_app'],
       is_active: true,
     });
     const evalRes = await api.evaluateCustomAnalyticsAlerts();
     const evalData = (evalRes as any)?.data || evalRes;
     const alertsVerified = Boolean(
-      (alertRes.status === 201 || alertRes.data?.id) &&
+      (alertRes.status_code === 201 || alertRes.data?.id) &&
       (typeof evalData.evaluated === 'number' || typeof evalData.total_alerts_checked === 'number')
     );
 
@@ -4049,9 +4036,7 @@ async function runIntegrationTests() {
     const visitRes = await api.scheduleFieldSalesVisit({
       employee_id: 1,
       scheduled_at: new Date(Date.now() + 86400000).toISOString(),
-      planned_at: new Date(Date.now() + 86400000).toISOString(),
       title: 'Client Solution Architecture Walkthrough',
-      location_name: 'BKC Complex, Mumbai',
     });
     const visitId = visitRes.data?.id;
 
@@ -4061,22 +4046,15 @@ async function runIntegrationTests() {
       await api.checkInFieldSalesVisit(visitId, {
         latitude: 19.0657,
         longitude: 72.8687,
-        accuracy_meters: 10,
       });
 
       // Transparent GPS Check-Out with distance calculation, task creation, travel expense claim
       const checkoutRes = await api.checkOutFieldSalesVisit(visitId, {
-        latitude: 19.0712,
-        longitude: 72.8750,
         check_out_lat: 19.0712,
         check_out_lng: 72.8750,
-        accuracy_meters: 12,
         outcome: 'deal_closed',
         visit_notes: 'Client approved proposal; automated follow-up scheduled.',
-        outcome_notes: 'Client approved proposal; automated follow-up scheduled.',
-        create_followup_task: true,
-        followup_task_title: 'Draft enterprise contract',
-        create_travel_expense: true,
+        follow_up_date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
         travel_expense_amount: 320,
       });
 
@@ -4099,7 +4077,7 @@ async function runIntegrationTests() {
 
       fieldSalesVerified = Boolean(
         checkoutRes.data &&
-        (checkoutRes.data?.distance_km !== undefined || checkoutRes.data?.distance_travelled_km !== undefined) &&
+        (checkoutRes.data?.distance_travelled_km !== undefined) &&
         dailyPlanRes.data &&
         fsAnalyticsRes.data &&
         (syncRes.data?.synced_count !== undefined || syncRes.data?.processed !== undefined)
@@ -4159,7 +4137,7 @@ async function runIntegrationTests() {
     const currentTemplateRes = await api.getCurrentIndustryTemplate();
     const currentTemplateVerified = Boolean(
       currentTemplateRes.success &&
-      (currentTemplateRes.data?.template || currentTemplateRes.data?.applied_template)
+      (currentTemplateRes.data?.template)
     );
 
     // 2. Centralized 5-Tier Feature Entitlement Engine
@@ -4170,14 +4148,14 @@ async function runIntegrationTests() {
     const verifyEntitlementRes = await api.verifyFeatureEntitlement('gst_invoicing');
     const verifyPermitted = Boolean(
       verifyEntitlementRes.success &&
-      (verifyEntitlementRes.data?.permitted !== undefined || verifyEntitlementRes.data?.allowed !== undefined)
+      (verifyEntitlementRes.data?.permitted !== undefined)
     );
 
     // 3. Platform Super Admin Console Telemetry & Governance
     const consoleOverviewRes = await api.getPlatformConsoleOverview();
     const consoleOverviewVerified = Boolean(
       consoleOverviewRes.success &&
-      (consoleOverviewRes.data?.stats || consoleOverviewRes.data?.tenants)
+      (consoleOverviewRes.data?.stats)
     );
 
     const platformTenantsRes = await api.getPlatformTenants();

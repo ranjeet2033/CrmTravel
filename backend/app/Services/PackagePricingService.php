@@ -15,10 +15,23 @@ class PackagePricingService
         return bcadd($val, '0.005', 2);
     }
 
-    public function computeLineTotal(string $quantity, int $nightsDays, string $unitCost): string
-    {
-        $qtyTimesNights = bcmul($quantity, (string) max(1, $nightsDays), 4);
-        $raw = bcmul($qtyTimesNights, $unitCost, 4);
+    public function computeLineTotal(
+        string $quantity,
+        int $nightsDays,
+        string $unitCost,
+        int $extraPersons = 0,
+        string $extraPersonRate = '0.00',
+        int $childrenNoBed = 0,
+        string $childWithoutBedRate = '0.00',
+        int $childCount = 0,
+        string $childRate = '0.00'
+    ): string {
+        $primaryPerUnit = bcmul($quantity, $unitCost, 4);
+        $extraPerUnit = bcmul((string) max(0, $extraPersons), $extraPersonRate, 4);
+        $cnbPerUnit = bcmul((string) max(0, $childrenNoBed), $childWithoutBedRate, 4);
+        $childPerUnit = bcmul((string) max(0, $childCount), $childRate, 4);
+        $perNight = bcadd(bcadd($primaryPerUnit, $extraPerUnit, 4), bcadd($cnbPerUnit, $childPerUnit, 4), 4);
+        $raw = bcmul($perNight, (string) max(1, $nightsDays), 4);
         return $this->round2($raw);
     }
 
@@ -31,7 +44,13 @@ class PackagePricingService
             $lineTotal = $this->computeLineTotal(
                 (string) $svc->quantity,
                 (int) $svc->nights_days,
-                (string) $svc->unit_cost
+                (string) $svc->unit_cost,
+                (int) ($svc->extra_persons ?? 0),
+                (string) ($svc->extra_person_rate ?? '0.00'),
+                (int) ($svc->children_no_bed ?? 0),
+                (string) ($svc->child_without_bed_rate ?? '0.00'),
+                (int) ($svc->child_count ?? 0),
+                (string) ($svc->child_rate ?? '0.00')
             );
             if ($persist && $lineTotal !== (string) $svc->total_cost) {
                 $svc->update(['total_cost' => $lineTotal]);

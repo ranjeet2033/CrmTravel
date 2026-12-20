@@ -200,7 +200,7 @@ class B2cPortalController extends Controller
         $lead = Lead::create([
             'company_id' => Company::active()->id,
             'lead_no' => $this->numberingService->nextNumber(Company::active()->id, 'lead'),
-            'lead_type' => 'b2c',
+            'lead_type' => 'B2C',
             'customer_id' => $c->id,
             'contact_name' => $c->name,
             'mobile' => $c->mobile,

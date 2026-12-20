@@ -44,11 +44,32 @@ export interface OperationTaskRecord {
 export interface VoucherRecord {
   id: string;
   booking_id: string;
+  reservation_id?: string | null;
   voucher_no: string;
   voucher_type: string;
   issued_at: string;
   status: string;
-  booking?: { id: string; booking_no: string };
+  booking?: {
+    id: string;
+    booking_no: string;
+    booking_type?: string;
+    travel_start?: string | null;
+    travel_end?: string | null;
+    customer?: { id: string; name: string; mobile?: string | null } | null;
+    agent?: { id: string; trading_name: string } | null;
+    travellers?: Array<{ id: string; full_name: string; nationality: string; document_ref_masked: string | null }>;
+    services?: Array<{ id: string; service_type: string; description: string }>;
+  } | null;
+  reservation?: {
+    id: string;
+    confirmation_no: string | null;
+    check_in: string | null;
+    check_out: string | null;
+    rooms?: number;
+    room_type?: string | null;
+    hotel?: { id: string; name: string; address?: string | null; category?: string | null } | null;
+    supplier?: { id: string; name: string; mobile?: string | null } | null;
+  } | null;
 }
 
 export interface BookingExpenseRecord {

@@ -16,6 +16,14 @@
     text-rendering: optimizeLegibility;
   }
 
+  html[data-font-scale="large"] {
+    font-size: 17.5px;
+  }
+
+  html[data-font-scale="xlarge"] {
+    font-size: 19px;
+  }
+
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
@@ -25,6 +33,26 @@
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.01em;
   }
+}
+
+html[data-font-scale="large"] .text-\[10px\] {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+
+html[data-font-scale="large"] .text-\[11px\] {
+  font-size: 0.75rem;
+  line-height: 1.05rem;
+}
+
+html[data-font-scale="xlarge"] .text-\[10px\] {
+  font-size: 0.72rem;
+  line-height: 1.05rem;
+}
+
+html[data-font-scale="xlarge"] .text-\[11px\] {
+  font-size: 0.78rem;
+  line-height: 1.1rem;
 }
 
 /* Set high contrast colors for body in light mode */

@@ -15,6 +15,9 @@ use App\Domains\Projects\Models\Task;
 use App\Domains\Support\Models\SupportTicket;
 use App\Domains\Voice\Providers\TelephonyProviderManager;
 use App\Domains\WhatsApp\Services\WhatsAppMessagingService;
+use App\Domains\WhatsApp\Models\WhatsAppConversation;
+use App\Domains\WhatsApp\Models\WhatsAppPhoneNumber;
+use App\Domains\Marketing\Services\CampaignConsentService;
 use App\Domains\Workflow\Models\WorkflowApproval;
 use App\Domains\Workflow\Models\WorkflowAutomationLimit;
 use App\Models\User;
@@ -355,11 +358,17 @@ class ActionExecutor
         }
 
         try {
-            $result = $this->whatsAppService->sendTemplate(
+            $number = WhatsAppPhoneNumber::where('tenant_id', $tenantId)->where('status', 'CONNECTED')
+                ->orderByDesc('is_default')->firstOrFail();
+            $conversation = WhatsAppConversation::firstOrCreate([
+                'tenant_id' => $tenantId, 'channel' => 'whatsapp', 'phone_number' => $phone,
+                'whatsapp_phone_number_id' => $number->id,
+            ], ['status' => 'open']);
+            $result = $this->whatsAppService->sendTemplateMessage(
                 tenantId: $tenantId,
-                toPhone: $phone,
+                conversationId: $conversation->id,
                 templateName: $templateName,
-                variables: (array) ($params['variables'] ?? [])
+                parameters: (array) ($params['variables'] ?? [])
             );
 
             return ['status' => 'success', 'gateway_response' => $result];
@@ -372,19 +381,20 @@ class ActionExecutor
     {
         $to = $params['to'] ?? ($context['lead']['email'] ?? ($context['customer']['email'] ?? null));
         $subject = $params['subject'] ?? 'Notification from CRM';
-        $body = $params['body'] ?? 'This is an automated CRM workflow notification.';
+        $body = $params['body'] ?? $params['content'] ?? 'This is an automated CRM workflow notification.';
 
         if (!$to) {
             return ['status' => 'failed', 'message' => 'Recipient email address missing'];
         }
 
         try {
-            $result = $this->emailAdapter->sendEmail([
-                'tenant_id' => $tenantId,
-                'to' => $to,
-                'subject' => $subject,
-                'body' => $body,
-            ]);
+            $to = strtolower(trim($to));
+            $permission = app(CampaignConsentService::class)->checkPermission($tenantId, 'email', $to);
+            if (!$permission['allowed']) return ['status' => 'suppressed', 'message' => $permission['message']];
+            $conversation = WhatsAppConversation::firstOrCreate([
+                'tenant_id' => $tenantId, 'channel' => 'email', 'customer_email' => $to, 'status' => 'open',
+            ], ['phone_number' => 'N/A', 'subject' => $subject]);
+            $this->emailAdapter->send($conversation, ['to' => $to, 'subject' => $subject, 'content' => $body]);
 
             return ['status' => 'success', 'recipient' => $to, 'message' => 'Email dispatched successfully'];
         } catch (\Throwable $e) {
@@ -402,11 +412,13 @@ class ActionExecutor
         }
 
         try {
-            $result = $this->smsAdapter->sendSms([
-                'tenant_id' => $tenantId,
-                'to' => $phone,
-                'message' => $message,
+            $phone = preg_replace('/[^+0-9]/', '', $phone);
+            $permission = app(CampaignConsentService::class)->checkPermission($tenantId, 'sms', $phone);
+            if (!$permission['allowed']) return ['status' => 'suppressed', 'message' => $permission['message']];
+            $conversation = WhatsAppConversation::firstOrCreate([
+                'tenant_id' => $tenantId, 'channel' => 'sms', 'phone_number' => $phone, 'status' => 'open',
             ]);
+            $this->smsAdapter->send($conversation, ['to' => $phone, 'content' => $message]);
 
             return ['status' => 'success', 'recipient' => $phone];
         } catch (\Throwable $e) {

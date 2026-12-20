@@ -7,7 +7,7 @@ export const queryClient = new QueryClient({
       gcTime: 1000 * 60 * 10,   // 10 minutes
       retry: (failureCount, error: any) => {
         // Do not retry on 401, 403, 404, or 422
-        if (error?.statusCode && [401, 403, 404, 422].includes(error.statusCode)) {
+        if ([401, 403, 404, 422].includes(error?.status ?? error?.statusCode)) {
           return false;
         }
         return failureCount < 2;

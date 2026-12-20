@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Approval;
 use App\Models\Company;
 use App\Models\CreditDebitNote;
+use App\Models\Hotel;
 use App\Models\Payment;
 use App\Models\PurchaseInvoice;
 use App\Models\Vendor;
@@ -18,6 +19,7 @@ use App\Services\SettlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -110,11 +112,17 @@ class VendorController extends Controller
     public function show(Request $request, Vendor $vendor): JsonResponse
     {
         $this->ensureSameTenant($vendor, $request->user());
-        $vendor->load(['rates', 'bankChanges', 'performances']);
+        $vendor->load([
+            'rates' => fn ($q) => $q->with('hotel:id,name,category')->orderBy('room_category')->orderBy('meal_plan')->orderBy('effective_from'),
+            'hotels:id,vendor_id,name,category',
+            'bankChanges',
+            'performances',
+        ]);
         return response()->json([
             'data' => [
                 ...$this->formatVendor($vendor),
                 'rates' => $vendor->rates,
+                'hotels' => $vendor->hotels,
                 'bank_changes' => $vendor->bankChanges()->orderByDesc('created_at')->get(),
                 'performances' => $vendor->performances()->orderByDesc('created_at')->get(),
             ],
@@ -185,40 +193,325 @@ class VendorController extends Controller
     public function addRate(Request $request, Vendor $vendor): JsonResponse
     {
         $this->ensureSameTenant($vendor, $request->user());
-        $data = $request->validate([
-            'service' => ['required', 'string', 'max:120'],
-            'rate' => ['required', 'numeric', 'min:0', 'max:999999999.99'],
-            'effective_from' => ['required', 'date'],
-            'effective_to' => ['nullable', 'date', 'after_or_equal:effective_from'],
-        ]);
+        $data = $request->validate($this->rateValidationRules(false));
+        $attrs = $this->prepareVendorRateAttributes($data, $vendor, $request->user());
 
-        $newFrom = $data['effective_from'];
-        $newTo = $data['effective_to'] ?? '9999-12-31';
-
-        // Overlap check per vendor + service
-        $overlap = VendorRate::where('vendor_id', $vendor->id)
-            ->where('service', $data['service'])
-            ->where('effective_from', '<=', $newTo)
-            ->where(function ($q) use ($newFrom) {
-                $q->whereNull('effective_to')->orWhere('effective_to', '>=', $newFrom);
-            })
-            ->exists();
-
-        if ($overlap) {
-            throw ValidationException::withMessages([
-                'effective_from' => ['Rate dates overlap with an existing rate for this vendor and service.'],
-            ]);
-        }
+        $this->assertNoRateOverlap($vendor->id, $attrs);
 
         $rate = VendorRate::create([
             'company_id' => $vendor->company_id,
             'vendor_id' => $vendor->id,
-            ...$data,
+            ...$attrs,
         ]);
 
         $this->auditService->log('vendor.rate_create', 'vendor_rate', $rate->id, null, $rate->toArray());
 
-        return response()->json(['data' => $rate], 201);
+        return response()->json(['data' => $rate->load('hotel:id,name,category')], 201);
+    }
+
+    public function addRateBatch(Request $request, Vendor $vendor): JsonResponse
+    {
+        $this->ensureSameTenant($vendor, $request->user());
+        $validated = $request->validate([
+            'rates' => ['required', 'array', 'min:1', 'max:20'],
+            ...$this->rateValidationRules(true),
+        ]);
+
+        $created = DB::transaction(function () use ($validated, $vendor, $request) {
+            $rows = [];
+            foreach ($validated['rates'] as $entry) {
+                $attrs = $this->prepareVendorRateAttributes($entry, $vendor, $request->user());
+                $this->assertNoRateOverlap($vendor->id, $attrs);
+                $rate = VendorRate::create([
+                    'company_id' => $vendor->company_id,
+                    'vendor_id' => $vendor->id,
+                    ...$attrs,
+                ]);
+                $this->auditService->log('vendor.rate_create', 'vendor_rate', $rate->id, null, $rate->toArray());
+                $rows[] = $rate->load('hotel:id,name,category');
+            }
+            return $rows;
+        });
+
+        return response()->json(['data' => $created], 201);
+    }
+
+    public function updateRate(Request $request, Vendor $vendor, VendorRate $rate): JsonResponse
+    {
+        $this->ensureSameTenant($vendor, $request->user());
+        if ((string) $rate->vendor_id !== (string) $vendor->id) {
+            throw new HttpException(404, 'Rate does not belong to this vendor.');
+        }
+
+        $rules = $this->rateValidationRules(false);
+        $rules['effective_from'] = ['sometimes', 'date'];
+        $rules['effective_to'] = ['nullable', 'date'];
+        $rules['rate'] = ['sometimes', 'numeric', 'min:0', 'max:999999999.99'];
+        $rules['service'] = ['sometimes', 'nullable', 'string', 'max:120'];
+        $data = $request->validate($rules);
+
+        $attrs = $this->prepareVendorRateAttributes($data, $vendor, $request->user(), $rate);
+        $this->assertNoRateOverlap($vendor->id, $attrs, $rate->id);
+
+        $before = $rate->toArray();
+        $rate->update($attrs);
+        $this->auditService->log('vendor.rate_update', 'vendor_rate', $rate->id, $before, $rate->fresh()->toArray());
+
+        return response()->json(['data' => $rate->fresh()->load('hotel:id,name,category')]);
+    }
+
+    public function destroyRate(Request $request, Vendor $vendor, VendorRate $rate): JsonResponse
+    {
+        $this->ensureSameTenant($vendor, $request->user());
+        if ((string) $rate->vendor_id !== (string) $vendor->id) {
+            throw new HttpException(404, 'Rate does not belong to this vendor.');
+        }
+
+        $before = $rate->toArray();
+        $rate->delete();
+        $this->auditService->log('vendor.rate_delete', 'vendor_rate', $rate->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    public function hotelRates(Request $request): JsonResponse
+    {
+        return $this->queryTypedRates($request, 'hotel');
+    }
+
+    public function transportRates(Request $request): JsonResponse
+    {
+        return $this->queryTypedRates($request, 'transport');
+    }
+
+    public function activityRates(Request $request): JsonResponse
+    {
+        return $this->queryTypedRates($request, 'activity');
+    }
+
+    private function queryTypedRates(Request $request, string $type): JsonResponse
+    {
+        $query = $this->scopeCompany(
+            VendorRate::query()->with(['vendor:id,name,vendor_code,category', 'hotel:id,vendor_id,name,category,destination_id']),
+            $request->user()
+        );
+
+        if ($type === 'hotel') {
+            $query->where(function ($q) {
+                $q->where('rate_type', 'hotel')
+                    ->orWhereNotNull('room_category')
+                    ->orWhereHas('vendor', fn ($vq) => $vq->where('category', 'hotel'));
+            });
+        } elseif ($type === 'transport') {
+            $query->where(function ($q) {
+                $q->where('rate_type', 'transport')
+                    ->orWhereNotNull('vehicle_category')
+                    ->orWhereHas('vendor', fn ($vq) => $vq->where('category', 'transport'));
+            });
+        } elseif ($type === 'activity') {
+            $query->where(function ($q) {
+                $q->where('rate_type', 'activity')
+                    ->orWhereNotNull('activity_name')
+                    ->orWhereHas('vendor', fn ($vq) => $vq->whereIn('category', ['activity', 'guide']));
+            });
+        }
+
+        if ($vendorId = $request->string('vendor_id')->trim()->toString()) {
+            $query->where('vendor_id', $vendorId);
+        }
+        if ($hotelId = $request->string('hotel_id')->trim()->toString()) {
+            $query->where('hotel_id', $hotelId);
+        }
+        if ($mealPlan = $request->string('meal_plan')->trim()->toString()) {
+            $query->where('meal_plan', strtoupper($mealPlan));
+        }
+        if ($season = $request->string('season_name')->trim()->toString()) {
+            $query->where('season_name', $season);
+        }
+        if ($date = $request->string('date')->trim()->toString()) {
+            $query->where('effective_from', '<=', $date)
+                ->where(function ($q) use ($date) {
+                    $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date);
+                });
+        }
+
+        $rows = $query->orderBy('room_category')
+            ->orderBy('meal_plan')
+            ->orderBy('vehicle_category')
+            ->orderBy('activity_name')
+            ->orderBy('season_name')
+            ->orderBy('effective_from')
+            ->get();
+
+        return response()->json(['data' => $rows]);
+    }
+
+    private function rateValidationRules(bool $forBatch): array
+    {
+        $prefix = $forBatch ? 'rates.*.' : '';
+        return [
+            "{$prefix}rate_type" => ['sometimes', 'nullable', 'in:hotel,transport,activity,general'],
+            "{$prefix}hotel_id" => ['nullable', 'uuid', 'exists:hotels,id'],
+            "{$prefix}room_category" => ['nullable', 'string', 'max:100'],
+            "{$prefix}meal_plan" => ['nullable', 'in:EP,CP,MAP,AP'],
+            "{$prefix}vehicle_category" => ['nullable', 'string', 'max:100'],
+            "{$prefix}activity_name" => ['nullable', 'string', 'max:120'],
+            "{$prefix}season_name" => ['nullable', 'string', 'max:60'],
+            "{$prefix}pricing_unit" => ['nullable', 'in:per_night,per_day,per_trip,per_person,per_unit'],
+            "{$prefix}service" => [
+                $forBatch
+                    ? 'required_without_all:rates.*.room_category,rates.*.vehicle_category,rates.*.activity_name'
+                    : 'required_without_all:room_category,vehicle_category,activity_name',
+                'nullable',
+                'string',
+                'max:120',
+            ],
+            "{$prefix}rate" => ['required', 'numeric', 'min:0', 'max:999999999.99'],
+            "{$prefix}child_rate" => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999.99'],
+            "{$prefix}extra_person_rate" => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999.99'],
+            "{$prefix}child_with_bed_rate" => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999.99'],
+            "{$prefix}child_without_bed_rate" => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999.99'],
+            "{$prefix}effective_from" => ['required', 'date'],
+            "{$prefix}effective_to" => ['nullable', 'date'],
+        ];
+    }
+
+    private function prepareVendorRateAttributes(array $data, Vendor $vendor, $user, ?VendorRate $existing = null): array
+    {
+        $hotelId = array_key_exists('hotel_id', $data) ? $data['hotel_id'] : $existing?->hotel_id;
+        $hotel = null;
+        if (!empty($hotelId)) {
+            $hotel = Hotel::find($hotelId);
+            $this->ensureSameTenant($hotel, $user);
+            if ($hotel && (string) $hotel->vendor_id !== (string) $vendor->id) {
+                throw ValidationException::withMessages([
+                    'hotel_id' => ['Selected hotel does not belong to this vendor.'],
+                ]);
+            }
+        }
+
+        $roomCategory = array_key_exists('room_category', $data)
+            ? (!empty($data['room_category']) ? trim((string) $data['room_category']) : null)
+            : $existing?->room_category;
+        $mealPlan = array_key_exists('meal_plan', $data)
+            ? (!empty($data['meal_plan']) ? strtoupper(trim((string) $data['meal_plan'])) : null)
+            : $existing?->meal_plan;
+        $vehicleCategory = array_key_exists('vehicle_category', $data)
+            ? (!empty($data['vehicle_category']) ? trim((string) $data['vehicle_category']) : null)
+            : $existing?->vehicle_category;
+        $activityName = array_key_exists('activity_name', $data)
+            ? (!empty($data['activity_name']) ? trim((string) $data['activity_name']) : null)
+            : $existing?->activity_name;
+        $seasonName = array_key_exists('season_name', $data)
+            ? (!empty($data['season_name']) ? trim((string) $data['season_name']) : null)
+            : $existing?->season_name;
+
+        $rateType = $data['rate_type'] ?? $existing?->rate_type;
+        if (!$rateType || $rateType === 'general') {
+            if ($roomCategory || $hotelId) {
+                $rateType = 'hotel';
+            } elseif ($vehicleCategory) {
+                $rateType = 'transport';
+            } elseif ($activityName) {
+                $rateType = 'activity';
+            } elseif (in_array($vendor->category, ['hotel', 'transport', 'activity'], true)) {
+                $rateType = $vendor->category;
+            } elseif ($vendor->category === 'guide') {
+                $rateType = 'activity';
+            } else {
+                $rateType = 'general';
+            }
+        }
+
+        $pricingUnit = $data['pricing_unit'] ?? $existing?->pricing_unit ?? match ($rateType) {
+            'hotel' => 'per_night',
+            'transport' => 'per_day',
+            'activity' => 'per_person',
+            default => 'per_unit',
+        };
+
+        $effFrom = $data['effective_from'] ?? $existing?->effective_from?->format('Y-m-d');
+        $effTo = array_key_exists('effective_to', $data)
+            ? $data['effective_to']
+            : $existing?->effective_to?->format('Y-m-d');
+        if ($effTo && $effFrom && $effTo < $effFrom) {
+            throw ValidationException::withMessages([
+                'effective_to' => ['Effective to date must be on or after effective from date.'],
+            ]);
+        }
+
+        $serviceLabel = array_key_exists('service', $data)
+            ? trim((string) ($data['service'] ?? ''))
+            : (string) ($existing?->service ?? '');
+
+        if ($serviceLabel === '') {
+            if ($roomCategory) {
+                $serviceLabel = trim(($hotel ? "{$hotel->name} · " : '') . $roomCategory . ($mealPlan ? " - {$mealPlan}" : '') . ($seasonName ? " ({$seasonName})" : ''));
+            } elseif ($vehicleCategory) {
+                $serviceLabel = trim($vehicleCategory . ($seasonName ? " ({$seasonName})" : ''));
+            } elseif ($activityName) {
+                $serviceLabel = trim($activityName . ($seasonName ? " ({$seasonName})" : ''));
+            }
+            $serviceLabel = Str::limit($serviceLabel, 120, '');
+        }
+
+        return [
+            'rate_type' => $rateType,
+            'hotel_id' => $hotelId,
+            'room_category' => $roomCategory,
+            'meal_plan' => $mealPlan,
+            'vehicle_category' => $vehicleCategory,
+            'activity_name' => $activityName,
+            'season_name' => $seasonName,
+            'pricing_unit' => $pricingUnit,
+            'service' => $serviceLabel,
+            'rate' => $data['rate'] ?? $existing?->rate,
+            'child_rate' => array_key_exists('child_rate', $data) ? ($data['child_rate'] ?? '0.00') : ($existing?->child_rate ?? '0.00'),
+            'extra_person_rate' => array_key_exists('extra_person_rate', $data) ? ($data['extra_person_rate'] ?? '0.00') : ($existing?->extra_person_rate ?? '0.00'),
+            'child_with_bed_rate' => array_key_exists('child_with_bed_rate', $data) ? ($data['child_with_bed_rate'] ?? '0.00') : ($existing?->child_with_bed_rate ?? '0.00'),
+            'child_without_bed_rate' => array_key_exists('child_without_bed_rate', $data) ? ($data['child_without_bed_rate'] ?? '0.00') : ($existing?->child_without_bed_rate ?? '0.00'),
+            'effective_from' => $effFrom,
+            'effective_to' => $effTo,
+        ];
+    }
+
+    private function assertNoRateOverlap(string $vendorId, array $attrs, ?string $ignoreRateId = null): void
+    {
+        $newFrom = $attrs['effective_from'];
+        $effectiveToMax = $attrs['effective_to'] ?? '9999-12-31';
+
+        $query = VendorRate::where('vendor_id', $vendorId)
+            ->where('effective_from', '<=', $effectiveToMax)
+            ->where(function ($q) use ($newFrom) {
+                $q->whereNull('effective_to')->orWhere('effective_to', '>=', $newFrom);
+            });
+
+        if ($ignoreRateId) {
+            $query->where('id', '!=', $ignoreRateId);
+        }
+
+        if (!empty($attrs['room_category'])) {
+            $query->where('room_category', $attrs['room_category']);
+            !empty($attrs['meal_plan']) ? $query->where('meal_plan', $attrs['meal_plan']) : $query->whereNull('meal_plan');
+            !empty($attrs['hotel_id']) ? $query->where('hotel_id', $attrs['hotel_id']) : $query->whereNull('hotel_id');
+            if (!empty($attrs['season_name'])) {
+                $query->where('season_name', $attrs['season_name']);
+            }
+        } elseif (!empty($attrs['vehicle_category'])) {
+            $query->where('vehicle_category', $attrs['vehicle_category']);
+            !empty($attrs['season_name']) ? $query->where('season_name', $attrs['season_name']) : $query->whereNull('season_name');
+        } elseif (!empty($attrs['activity_name'])) {
+            $query->where('activity_name', $attrs['activity_name']);
+            !empty($attrs['season_name']) ? $query->where('season_name', $attrs['season_name']) : $query->whereNull('season_name');
+        } else {
+            $query->where('service', $attrs['service']);
+        }
+
+        if ($query->exists()) {
+            throw ValidationException::withMessages([
+                'effective_from' => ['Rate dates overlap with an existing rate for this vendor and service tier.'],
+            ]);
+        }
     }
 
     public function requestBankChange(Request $request, Vendor $vendor): JsonResponse

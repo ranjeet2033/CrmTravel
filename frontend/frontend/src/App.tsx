@@ -91,12 +91,13 @@ function PageLoader() {
 }
 
 export default function App() {
-  const { isAuthenticated, theme, toasts, removeToast, setUser, can } = useAuthStore();
+  const { isAuthenticated, theme, fontScale, toasts, removeToast, setUser, can } = useAuthStore();
   const meQuery = useMeQuery(isAuthenticated);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-  }, [theme]);
+    document.documentElement.setAttribute('data-font-scale', fontScale);
+  }, [theme, fontScale]);
 
   useEffect(() => {
     if (meQuery.data?.data) {

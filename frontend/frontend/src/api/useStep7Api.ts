@@ -16,10 +16,23 @@ export interface QuotationItemRecord {
   day_no?: number;
   event_date?: string | null;
   hotel_option?: number;
+  vendor_id?: string | null;
+  hotel_id?: string | null;
+  vendor_rate_id?: string | null;
   service_type: string;
   description: string;
   qty: string;
+  rooms?: number;
+  nights?: number;
   net_cost?: string;
+  room_rate?: string;
+  extra_persons?: number;
+  adult_count?: number;
+  extra_person_rate?: string;
+  children_no_bed?: number;
+  child_count?: number;
+  child_without_bed_rate?: string;
+  child_rate?: string;
   markup_percent?: string;
   unit_rate: string;
   discount: string;
@@ -30,12 +43,16 @@ export interface QuotationItemRecord {
   cost_snapshot?: string;
   meal_plan?: string | null;
   room_type?: string | null;
+  vehicle_category?: string | null;
+  season_name?: string | null;
   star_rating?: number | null;
   check_in?: string | null;
   check_out?: string | null;
   start_time?: string | null;
   end_time?: string | null;
   notes?: string | null;
+  vendor?: { id: string; name: string } | null;
+  hotel?: { id: string; name: string; category?: string } | null;
 }
 
 export interface QuotationOptionSummary {
