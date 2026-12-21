@@ -16,6 +16,9 @@ export interface PackageRecord {
   commission?: string;
   selling_price: string;
   approval_status: string;
+  days_count?: number;
+  services_count?: number;
+  destinations?: Array<{ id: string; name: string }>;
   created_at: string;
 }
 

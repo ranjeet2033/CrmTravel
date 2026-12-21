@@ -19,6 +19,7 @@ import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
 import EmptyState from '../common/EmptyState';
 import {
+  UNLINKED_AGENT_MESSAGE,
   useAcceptB2bQuotationMutation,
   useB2bBookingsQuery,
   useB2bDashboardQuery,
@@ -169,7 +170,8 @@ export function B2bLoginPage() {
 
 export function B2bDashboardPage() {
   const ui = useThemeClasses();
-  const { data, isLoading } = useB2bDashboardQuery();
+  const { data, isLoading, isError, error } = useB2bDashboardQuery();
+  const isUnlinked = isError && (error as { status?: number })?.status === 403;
   const { data: quotesRes } = useB2bQuotationsQuery();
   const { data: bookingsRes } = useB2bBookingsQuery();
   const d = data?.data;
@@ -195,6 +197,12 @@ export function B2bDashboardPage() {
       </div>
 
       {isLoading && <div className={`text-sm ${ui.muted}`}>Loading partner overview...</div>}
+
+      {isUnlinked && (
+        <div role="alert" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 text-sm">
+          {UNLINKED_AGENT_MESSAGE}
+        </div>
+      )}
 
       {d && (
         <>
@@ -338,6 +346,8 @@ export function B2bNewEnquiryPage() {
   const ui = useThemeClasses();
   const { addToast } = useAuthStore();
   const navigate = useNavigate();
+  const profileQuery = useB2bProfileQuery();
+  const isUnlinked = profileQuery.isError && (profileQuery.error as { status?: number })?.status === 403;
   const createMut = useCreateB2bEnquiryMutation();
 
   const [contactName, setContactName] = useState('');
@@ -354,6 +364,10 @@ export function B2bNewEnquiryPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUnlinked) {
+      setFormError(UNLINKED_AGENT_MESSAGE);
+      return;
+    }
     setFormError(null);
     if (travelStart && travelEnd && travelEnd < travelStart) {
       setFormError('Travel end date cannot be before travel start date.');
@@ -371,11 +385,17 @@ export function B2bNewEnquiryPage() {
         infants,
         budget: budget ? Number(budget) : undefined,
         special_requirements: notes.trim() || undefined,
-      } as never);
+      });
       addToast('Enquiry submitted successfully', 'success');
       navigate('/agent/enquiries');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to submit enquiry';
+      const status = (err as { status?: number })?.status;
+      const msg =
+        status === 403
+          ? UNLINKED_AGENT_MESSAGE
+          : err instanceof Error
+          ? err.message
+          : 'Failed to submit enquiry';
       setFormError(msg);
       addToast(msg, 'error');
     }
@@ -388,8 +408,14 @@ export function B2bNewEnquiryPage() {
         <p className={`text-sm ${ui.muted}`}>Submit a new FIT or group travel request for your clients.</p>
       </div>
 
+      {isUnlinked && (
+        <div role="alert" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 text-sm">
+          {UNLINKED_AGENT_MESSAGE}
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className={`${ui.card} rounded-xl p-6 space-y-4`}>
-        {formError && (
+        {formError && !isUnlinked && (
           <div role="alert" className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs">
             {formError}
           </div>
@@ -458,8 +484,8 @@ export function B2bNewEnquiryPage() {
           </Link>
           <button
             type="submit"
-            disabled={createMut.isPending}
-            className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
+            disabled={createMut.isPending || isUnlinked}
+            className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {createMut.isPending ? 'Submitting...' : 'Submit Enquiry'}
           </button>

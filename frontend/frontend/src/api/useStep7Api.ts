@@ -297,6 +297,22 @@ export function useUpdateQuotationBuilderMutation() {
   });
 }
 
+export function useInsertPackageIntoQuotationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, package_id, mode = 'replace' }: { id: string; package_id: string; mode?: 'replace' | 'append' }) =>
+      apiRequest<{ data: QuotationDetailRecord }>(`/quotations/${id}/insert-package`, {
+        method: 'POST',
+        body: JSON.stringify({ package_id, mode }),
+      }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ['quotations'] });
+      qc.invalidateQueries({ queryKey: ['quotations', vars.id] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
+  });
+}
+
 export function useAddQuotationItemMutation() {
   const qc = useQueryClient();
   return useMutation({

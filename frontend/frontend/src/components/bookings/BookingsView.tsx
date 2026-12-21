@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { generateBookingVoucherPdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
+import {
+  classifyVoucherCategory,
+  generateBookingVoucherPdf,
+  generateCategorizedBookingVoucherPdf,
+  toPdfCompanyMeta,
+  type VoucherCategory,
+} from '../../utils/pdfDocuments';
 import { useCompanyQuery } from '../../api/useFoundationApi';
 import { Briefcase, Plus, Search, Download, Printer, FileText, Eye, CheckCircle2, ShieldCheck, Send, Edit3, Ban, X, UserPlus, ExternalLink, XCircle } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
@@ -17,6 +23,7 @@ import {
   useBookingsQuery,
   useCancelBookingMutation,
   useCreateBookingMutation,
+  useDeletePaymentScheduleMutation,
   useSavePaymentScheduleMutation,
 } from '../../api/useStep8Api';
 import { useQuotationsQuery } from '../../api/useStep7Api';
@@ -87,6 +94,7 @@ export default function BookingsView() {
   const addTravMut = useAddBookingTravellerMutation();
   const cancelMut = useCancelBookingMutation();
   const schedMut = useSavePaymentScheduleMutation();
+  const deleteSchedMut = useDeletePaymentScheduleMutation();
 
   const bookings = listRes?.data || [];
   const meta = listRes?.meta;
@@ -493,17 +501,25 @@ export default function BookingsView() {
                 </div>
               )}
 
-              {activeTab === 'payments' && (
+              {activeTab === 'payments' && (() => {
+                const scheduledTotal = detail.payment_schedules.reduce((sum, ps) => sum + Number(ps.amount || 0), 0);
+                const unscheduledBalance = Math.max(0, Number(detail.balance || 0) - scheduledTotal);
+                const sortedSchedules = [...detail.payment_schedules].sort((a, b) => a.due_date.localeCompare(b.due_date));
+                return (
                 <div className="space-y-3">
                   {!isCancelled && (
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
                         try {
-                          await schedMut.mutateAsync({ id: detail.id, items: [{ due_date: schedDate, amount: schedAmt }] });
+                          await schedMut.mutateAsync({
+                            id: detail.id,
+                            mode: 'append',
+                            items: [{ due_date: schedDate, amount: schedAmt }],
+                          });
                           setSchedDate('');
                           setSchedAmt('');
-                          addToast('Payment schedule updated.', 'success');
+                          addToast('Payment installment scheduled.', 'success');
                         } catch (err: unknown) {
                           addToast(err instanceof Error ? err.message : 'Failed to schedule payment', 'error');
                         }
@@ -511,26 +527,65 @@ export default function BookingsView() {
                       className="flex flex-wrap gap-2"
                     >
                       <input required type="date" value={schedDate} onChange={(e) => setSchedDate(e.target.value)} className={`px-3 py-1.5 rounded-lg border ${inputBg}`} />
-                      <input required type="number" step="0.01" placeholder="Amount INR" value={schedAmt} onChange={(e) => setSchedAmt(e.target.value)} className={`px-3 py-1.5 rounded-lg border font-mono ${inputBg}`} />
-                      <button type="submit" disabled={schedMut.isPending} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer">Schedule Payment</button>
+                      <input required type="number" step="0.01" min="0.01" placeholder="Amount INR" value={schedAmt} onChange={(e) => setSchedAmt(e.target.value)} className={`px-3 py-1.5 rounded-lg border font-mono ${inputBg}`} />
+                      <button type="submit" disabled={schedMut.isPending} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer">+ Schedule Payment</button>
                       <button type="button" onClick={() => navigate('/accounting')} className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}>
                         <ExternalLink className="h-3.5 w-3.5" /> Record Receipt
                       </button>
                     </form>
                   )}
-                  {detail.payment_schedules.length === 0 ? (
+
+                  {detail.payment_schedules.length > 0 && (
+                    <div className={`px-3 py-2 rounded-xl border ${borderCls} flex flex-wrap items-center justify-between gap-2 text-[11px]`}>
+                      <span>
+                        Scheduled ({detail.payment_schedules.length} installment{detail.payment_schedules.length > 1 ? 's' : ''}):{' '}
+                        <MoneyText value={scheduledTotal.toFixed(2)} className="font-bold text-blue-600 dark:text-blue-400" />
+                      </span>
+                      <span>
+                        Unscheduled Balance:{' '}
+                        <MoneyText value={unscheduledBalance.toFixed(2)} className="font-bold text-amber-600 dark:text-amber-400" />
+                      </span>
+                    </div>
+                  )}
+
+                  {sortedSchedules.length === 0 ? (
                     <p className="text-slate-500 dark:text-slate-400">No payment schedule installments added yet.</p>
                   ) : (
-                    detail.payment_schedules.map((ps) => (
-                      <div key={ps.id} className={`p-3 rounded-xl border ${borderCls} flex justify-between items-center`}>
-                        <span className="font-mono">{formatDate(ps.due_date)}</span>
-                        <MoneyText value={ps.amount} />
-                        <StatusBadge status={ps.status} />
+                    sortedSchedules.map((ps, idx) => (
+                      <div key={ps.id} className={`p-3 rounded-xl border ${borderCls} flex flex-wrap justify-between items-center gap-2`}>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            #{idx + 1}
+                          </span>
+                          <span className="font-mono">{formatDate(ps.due_date)}</span>
+                        </div>
+                        <MoneyText value={ps.amount} className="font-semibold" />
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={ps.status} />
+                          {!isCancelled && ps.status !== 'paid' && can('bookings', 'edit') && (
+                            <button
+                              type="button"
+                              disabled={deleteSchedMut.isPending}
+                              onClick={async () => {
+                                try {
+                                  await deleteSchedMut.mutateAsync({ bookingId: detail.id, scheduleId: ps.id });
+                                  addToast('Scheduled installment removed.', 'info');
+                                } catch (err: unknown) {
+                                  addToast(err instanceof Error ? err.message : 'Failed to remove installment', 'error');
+                                }
+                              }}
+                              className="text-[11px] text-rose-500 hover:underline cursor-pointer disabled:opacity-50"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'amendments' && (
                 <div className="space-y-2">
@@ -617,19 +672,85 @@ export default function BookingsView() {
                 </div>
               )}
 
-              {activeTab === 'documents' && (
+              {activeTab === 'documents' && (() => {
+                const voucherCards: Array<{
+                  cat: VoucherCategory;
+                  title: string;
+                  subtitle: string;
+                  btnClass: string;
+                  badgeClass: string;
+                }> = [
+                  {
+                    cat: 'flight',
+                    title: 'Flight / Air Ticket Voucher',
+                    subtitle: 'PNR, flight segments, baggage & airport check-in instructions.',
+                    btnClass: 'bg-blue-700 hover:bg-blue-600 text-white',
+                    badgeClass: 'bg-blue-500/15 text-blue-600 dark:text-blue-300',
+                  },
+                  {
+                    cat: 'hotel',
+                    title: 'Hotel Reservation Voucher',
+                    subtitle: 'Property, room plan, check-in/out times & guest manifest.',
+                    btnClass: 'bg-emerald-700 hover:bg-emerald-600 text-white',
+                    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+                  },
+                  {
+                    cat: 'vehicle',
+                    title: 'Vehicle / Transfer Voucher',
+                    subtitle: 'Assigned cab/coach, pickup instructions & driver coordination.',
+                    btnClass: 'bg-amber-700 hover:bg-amber-600 text-white',
+                    badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                  },
+                  {
+                    cat: 'activity',
+                    title: 'Activity / Excursion Voucher',
+                    subtitle: 'Sightseeing, events, reporting time & venue instructions.',
+                    btnClass: 'bg-violet-700 hover:bg-violet-600 text-white',
+                    badgeClass: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+                  },
+                ];
+                const counts = voucherCards.reduce<Record<VoucherCategory, number>>(
+                  (acc, vc) => {
+                    acc[vc.cat] = detail.services.filter(
+                      (s) => classifyVoucherCategory(s.service_type, s.description) === vc.cat
+                    ).length;
+                    return acc;
+                  },
+                  { flight: 0, hotel: 0, vehicle: 0, activity: 0 }
+                );
+                const availableCards = voucherCards.filter((vc) => counts[vc.cat] > 0);
+                const companyMeta = toPdfCompanyMeta(companyRes?.data);
+
+                return (
                 <div className={`p-3 rounded-xl border ${borderCls} space-y-3`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-slate-600 dark:text-slate-400">
-                      Generate server-side confirmation documents or download a client Confirmation Voucher PDF.
-                    </span>
-                    <div className="flex gap-2">
+                    <div>
+                      <div className="font-semibold text-xs">Service-Wise Confirmation Vouchers</div>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Separate vouchers per service type (Flight, Hotel, Vehicle, Activity) · <strong>Zero pricing displayed</strong>.
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {availableCards.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            availableCards.forEach((vc) =>
+                              generateCategorizedBookingVoucherPdf(detail, vc.cat, companyMeta)
+                            );
+                            addToast(`Downloaded ${availableCards.length} separate service vouchers.`, 'success');
+                          }}
+                          className="no-print px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Download All ({availableCards.length})
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={downloadBookingVoucherPdf}
                         className="no-print px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <Download className="h-3.5 w-3.5" /> Download Voucher PDF
+                        <Download className="h-3.5 w-3.5" /> Summary Voucher
                       </button>
                       <button
                         type="button"
@@ -640,6 +761,39 @@ export default function BookingsView() {
                       </button>
                     </div>
                   </div>
+
+                  {availableCards.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {availableCards.map((vc) => (
+                        <div key={vc.cat} className={`p-3 rounded-xl border ${borderCls} flex flex-col justify-between gap-2.5`}>
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-xs">{vc.title}</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${vc.badgeClass}`}>
+                                {counts[vc.cat]} item{counts[vc.cat] > 1 ? 's' : ''}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">{vc.subtitle}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              generateCategorizedBookingVoucherPdf(detail, vc.cat, companyMeta);
+                              addToast(`${vc.title} downloaded (no pricing shown).`, 'success');
+                            }}
+                            className={`no-print w-full px-3 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${vc.btnClass}`}
+                          >
+                            <Download className="h-3.5 w-3.5" /> Download {vc.cat.charAt(0).toUpperCase() + vc.cat.slice(1)} Voucher
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      No booked services attached yet. Add services to generate separate Flight, Hotel, Vehicle, or Activity vouchers.
+                    </p>
+                  )}
+
                   {generatedDocs.length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {generatedDocs.map((docName) => (
@@ -650,7 +804,8 @@ export default function BookingsView() {
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'timeline' && (
                 <div className="space-y-2">

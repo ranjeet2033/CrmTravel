@@ -40,6 +40,7 @@ import {
   Bell,
   Plus,
   Check,
+  Sparkles,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useLogoutMutation } from '../../api/useFoundationApi';
@@ -81,6 +82,11 @@ const MAIN_NAV: NavLeaf[] = [
   { to: '/reports', label: 'Reports', module: 'reports', action: 'view', icon: BarChart3 },
 ];
 
+const AI_TOOLS_NAV: NavLeaf[] = [
+  { to: '/ai/itinerary-generator', label: 'AI Itinerary Generator', module: 'quotations', action: 'create', icon: Sparkles },
+  { to: '/ai/card-scanner', label: 'AI Business Card Scanner', module: 'leads', action: 'create', icon: CreditCard },
+];
+
 const SETTINGS_NAV: NavLeaf[] = [
   { to: '/users', label: 'Users', module: 'users', action: 'view', icon: Users },
   { to: '/roles', label: 'Roles & Matrix', module: 'roles', action: 'view', icon: Shield },
@@ -117,8 +123,10 @@ export default function AppShell() {
   const routeToPlanModule: Record<string, string> = {
     '/dashboard': 'dashboard',
     '/leads': 'leads',
+    '/ai/card-scanner': 'leads',
     '/packages': 'packages',
     '/quotations': 'quotations',
+    '/ai/itinerary-generator': 'quotations',
     '/bookings': 'bookings',
     '/operations': 'operations',
     '/agents': 'agents',
@@ -139,6 +147,19 @@ export default function AppShell() {
     if (!user?.is_platform_admin && planModules && planModules.length > 0) {
       const planKey = routeToPlanModule[item.to];
       if (planKey && planKey !== 'dashboard' && !planModules.includes(planKey)) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const visibleAiTools = AI_TOOLS_NAV.filter((item) => {
+    if (!can(item.module, item.action)) return false;
+    if (!user?.is_platform_admin && planModules && planModules.length > 0) {
+      const fallbackPlanKey = routeToPlanModule[item.to];
+      const allowedByPlan =
+        planModules.includes('ai_tools') ||
+        (fallbackPlanKey ? planModules.includes(fallbackPlanKey) : true);
+      if (!allowedByPlan) {
         return false;
       }
     }
@@ -269,6 +290,39 @@ export default function AppShell() {
             );
           })}
 
+          {visibleAiTools.length > 0 && (
+            <div className="pt-2 mt-2 border-t border-inherit space-y-1">
+              {sidebarExpanded && (
+                <div className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  AI Tools
+                </div>
+              )}
+              {visibleAiTools.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={() => setMobileOpen(false)}
+                    title={item.label}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : isDark
+                          ? 'text-slate-300 hover:bg-slate-800/70'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`
+                    }
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {sidebarExpanded && <span className="truncate">{item.label}</span>}
+                  </NavLink>
+                );
+              })}
+            </div>
+          )}
+
           {visibleSettings.length > 0 && (
             <div className="pt-2 mt-2 border-t border-inherit">
               <NavLink
@@ -296,7 +350,7 @@ export default function AppShell() {
       {/* Main Container */}
       <div className="flex-1 flex flex-col min-w-0">
         <header
-          className={`h-16 px-4 sm:px-6 border-b flex items-center justify-between gap-3 sticky top-0 z-20 backdrop-blur-md ${
+          className={`h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-20 backdrop-blur-md ${
             isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white/90 border-slate-200'
           }`}
         >
@@ -326,7 +380,7 @@ export default function AppShell() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 relative">
+          <div className="flex items-center gap-1.5 sm:gap-2 relative shrink-0">
             {/* Quick Add */}
             {quickAddItems.length > 0 && (
               <div className="relative">
@@ -383,7 +437,7 @@ export default function AppShell() {
             <div
               role="group"
               aria-label="Font size"
-              className={`inline-flex items-center rounded-xl border p-0.5 text-[11px] font-bold ${
+              className={`hidden sm:inline-flex items-center rounded-xl border p-0.5 text-[11px] font-bold ${
                 isDark ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'
               }`}
             >
@@ -446,6 +500,37 @@ export default function AppShell() {
                   <div className="text-[11px] text-slate-400 truncate">{user?.email}</div>
                   <div className="text-[10px] font-mono text-blue-400">
                     {user?.roles.map((r) => r.name).join(', ')}
+                  </div>
+                  <div className="sm:hidden pt-1 border-t border-inherit">
+                    <div className="text-[10px] text-slate-400 mb-1.5">Font Size</div>
+                    <div
+                      role="group"
+                      aria-label="Mobile font size"
+                      className={`grid grid-cols-3 gap-1 rounded-lg border p-0.5 text-[11px] font-bold ${
+                        isDark ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      {([
+                        { id: 'normal', label: 'A' },
+                        { id: 'large', label: 'A+' },
+                        { id: 'xlarge', label: 'A++' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setFontScale(opt.id)}
+                          className={`py-1 rounded-md transition cursor-pointer ${
+                            fontScale === opt.id
+                              ? 'bg-blue-600 text-white shadow-xs'
+                              : isDark
+                              ? 'text-slate-400 hover:text-slate-200'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <button
                     type="button"

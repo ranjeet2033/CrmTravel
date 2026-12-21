@@ -16,9 +16,11 @@ import {
   useCreateAgentLoginMutation,
   useCreateAgentMutation,
   useDeleteAgentMutation,
+  useLinkAgentUserMutation,
+  useUnlinkAgentUserMutation,
   useUpdateAgentMutation,
 } from '../../api/useStep3Api';
-import { useUploadFileMutation } from '../../api/useFoundationApi';
+import { useUploadFileMutation, useUsersQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
@@ -64,6 +66,8 @@ export default function AgentsView() {
   const [activeTab, setActiveTab] = useState<DetailTab>('profile');
   const [docType, setDocType] = useState('kyc_document');
   const [loginPass, setLoginPass] = useState('');
+  const [linkUserId, setLinkUserId] = useState('');
+  const [linkPortalRole, setLinkPortalRole] = useState('agent_admin');
   const [rateFrom, setRateFrom] = useState('');
   const [rateMarkup, setRateMarkup] = useState('5');
 
@@ -90,6 +94,10 @@ export default function AgentsView() {
 
   const { data: detailRes } = useAgentDetailQuery(selectedId);
   const { data: ledgerRes } = useAgentLedgerQuery(activeTab === 'ledger' ? selectedId : null);
+  const { data: usersRes } = useUsersQuery(
+    { page_size: 100, status: 'active' },
+    Boolean(selectedId) && activeTab === 'login' && can('agents', 'administer') && can('users', 'view')
+  );
 
   const createMut = useCreateAgentMutation();
   const updateMut = useUpdateAgentMutation();
@@ -99,6 +107,8 @@ export default function AgentsView() {
   const rejectMut = useAgentActionMutation('reject');
   const blockMut = useAgentActionMutation('block');
   const createLoginMut = useCreateAgentLoginMutation();
+  const linkUserMut = useLinkAgentUserMutation();
+  const unlinkUserMut = useUnlinkAgentUserMutation();
   const addRateMut = useAddAgentRateMutation();
   const addDocMut = useAddAgentDocumentMutation();
   const uploadMut = useUploadFileMutation();
@@ -655,7 +665,7 @@ export default function AgentsView() {
               )}
 
               {activeTab === 'login' && (
-                <div className="space-y-3">
+                <div className="space-y-4">
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -668,7 +678,7 @@ export default function AgentsView() {
                         addToast(err instanceof Error ? err.message : 'Failed to create login', 'error');
                       }
                     }}
-                    className="flex items-end gap-2"
+                    className="flex flex-wrap items-end gap-2"
                   >
                     <FormField label="Portal Password (min 8 chars)" required>
                       <input type="password" minLength={8} required value={loginPass} onChange={(e) => setLoginPass(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`} />
@@ -677,12 +687,109 @@ export default function AgentsView() {
                       <KeyRound className="h-3.5 w-3.5" /> Create Login
                     </button>
                   </form>
-                  {detail.user_links?.map((l) => (
-                    <div key={l.id} className={`p-3 rounded-xl border ${subCardBg} flex items-center justify-between`}>
-                      <span>{l.user?.email} ({l.portal_role})</span>
-                      <StatusBadge status={l.user?.status} />
+
+                  {can('agents', 'administer') && can('users', 'view') && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!linkUserId) return;
+                        try {
+                          await linkUserMut.mutateAsync({
+                            id: detail.id,
+                            payload: { user_id: linkUserId, portal_role: linkPortalRole },
+                          });
+                          setLinkUserId('');
+                          addToast('Existing user linked to this B2B agency.', 'success');
+                        } catch (err: unknown) {
+                          addToast(err instanceof Error ? err.message : 'Failed to link user', 'error');
+                        }
+                      }}
+                      className={`p-3 rounded-xl border ${subCardBg} space-y-2`}
+                    >
+                      <div className="font-semibold text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Link Existing User Account
+                      </div>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <FormField label="Existing Active User">
+                          <select
+                            required
+                            value={linkUserId}
+                            onChange={(e) => setLinkUserId(e.target.value)}
+                            className={`px-3 py-1.5 rounded-xl border text-xs min-w-[220px] ${inputBg}`}
+                          >
+                            <option value="">Select verified user...</option>
+                            {(usersRes?.data || [])
+                              .filter((u) => !(detail.user_links || []).some((l) => l.user?.id === u.id))
+                              .map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.name} ({u.email})
+                                </option>
+                              ))}
+                          </select>
+                        </FormField>
+                        <FormField label="Portal Role">
+                          <select
+                            value={linkPortalRole}
+                            onChange={(e) => setLinkPortalRole(e.target.value)}
+                            className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}
+                          >
+                            <option value="agent_admin">Agent Admin</option>
+                            <option value="agent_user">Agent Staff</option>
+                          </select>
+                        </FormField>
+                        <button
+                          type="submit"
+                          disabled={linkUserMut.isPending || !linkUserId || detail.status !== 'active'}
+                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Link User
+                        </button>
+                      </div>
+                      {detail.status !== 'active' && (
+                        <p className="text-[11px] text-amber-500">Activate this agency before linking portal users.</p>
+                      )}
+                    </form>
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="font-semibold text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Linked Portal Accounts ({detail.user_links?.length || 0})
                     </div>
-                  ))}
+                    {(detail.user_links || []).length === 0 ? (
+                      <EmptyState title="No portal accounts linked" theme={theme} />
+                    ) : (
+                      detail.user_links?.map((l) => (
+                        <div key={l.id} className={`p-3 rounded-xl border ${subCardBg} flex items-center justify-between gap-2`}>
+                          <div className="min-w-0">
+                            <div className="font-semibold truncate">{l.user?.name || 'User'}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {l.user?.email} ({l.portal_role})
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <StatusBadge status={l.user?.status} />
+                            {can('agents', 'administer') && (
+                              <button
+                                type="button"
+                                disabled={unlinkUserMut.isPending}
+                                onClick={async () => {
+                                  try {
+                                    await unlinkUserMut.mutateAsync({ agentId: detail.id, linkId: l.id });
+                                    addToast('User unlinked from agency.', 'info');
+                                  } catch (err: unknown) {
+                                    addToast(err instanceof Error ? err.message : 'Unlink failed', 'error');
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-rose-600/15 text-rose-500 hover:bg-rose-600/25 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Unlink
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               )}
 

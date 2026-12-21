@@ -246,6 +246,92 @@ class AgentController extends Controller
         return response()->json(['data' => $link], 201);
     }
 
+    public function linkUser(Request $request, Agent $agent): JsonResponse
+    {
+        $this->authorizeAgentAccess($request->user(), $agent);
+        if ($agent->status !== 'active') {
+            throw ValidationException::withMessages([
+                'agent' => ['Cannot link portal users to an inactive or blocked agent organisation.'],
+            ]);
+        }
+
+        $validated = $request->validate([
+            'user_id' => ['required', 'uuid'],
+            'portal_role' => ['sometimes', 'string', 'max:40'],
+        ]);
+
+        $targetUser = User::where('id', $validated['user_id'])
+            ->where('company_id', $agent->company_id)
+            ->first();
+
+        if (!$targetUser || !$targetUser->isActive()) {
+            throw ValidationException::withMessages([
+                'user_id' => ['Selected user must be an active user in the same company.'],
+            ]);
+        }
+
+        if (AgentUserLink::where('user_id', $targetUser->id)->where('agent_id', $agent->id)->exists()) {
+            throw ValidationException::withMessages([
+                'user_id' => ['This user is already linked to this agent organisation.'],
+            ]);
+        }
+
+        $otherActiveLink = AgentUserLink::where('user_id', $targetUser->id)
+            ->where('company_id', $agent->company_id)
+            ->where('agent_id', '!=', $agent->id)
+            ->with('agent')
+            ->get()
+            ->first(fn (AgentUserLink $l) => $l->agent && !$l->agent->trashed() && $l->agent->status === 'active');
+
+        if ($otherActiveLink) {
+            throw ValidationException::withMessages([
+                'user_id' => ["This user is already linked to active agency {$otherActiveLink->agent->agent_code}. Unlink first before reassigning."],
+            ]);
+        }
+
+        $b2bRole = Role::where('company_id', $agent->company_id)->where('slug', 'b2b_agent')->first()
+            ?? Role::where('slug', 'b2b_agent')->firstOrFail();
+
+        $link = DB::transaction(function () use ($agent, $targetUser, $b2bRole, $validated) {
+            if (!$targetUser->roles()->where('roles.id', $b2bRole->id)->exists()) {
+                $targetUser->roles()->attach($b2bRole->id, [
+                    'is_primary' => !$targetUser->roles()->exists(),
+                ]);
+            }
+
+            $link = AgentUserLink::create([
+                'company_id' => $agent->company_id,
+                'user_id' => $targetUser->id,
+                'agent_id' => $agent->id,
+                'portal_role' => $validated['portal_role'] ?? 'agent_admin',
+            ]);
+
+            $this->auditService->log('agent.link_user', 'agent', $agent->id, null, [
+                'user_id' => $targetUser->id,
+                'email' => $targetUser->email,
+                'portal_role' => $link->portal_role,
+            ]);
+
+            return $link->load('user:id,name,email,status');
+        });
+
+        return response()->json(['data' => $link], 201);
+    }
+
+    public function unlinkUser(Request $request, Agent $agent, AgentUserLink $link): JsonResponse
+    {
+        $this->authorizeAgentAccess($request->user(), $agent);
+        if ($link->agent_id !== $agent->id || (string) $link->company_id !== (string) $agent->company_id) {
+            throw new HttpException(404, 'User link not found for this agent organisation.');
+        }
+
+        $before = $link->toArray();
+        $link->delete();
+        $this->auditService->log('agent.unlink_user', 'agent', $agent->id, $before, null);
+
+        return response()->json(['data' => ['message' => 'User unlinked from agent organisation.']]);
+    }
+
     public function addRate(Request $request, Agent $agent): JsonResponse
     {
         $this->authorizeAgentAccess($request->user(), $agent);

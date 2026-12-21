@@ -497,13 +497,18 @@ class BookingController extends Controller
         }
 
         $data = $request->validate([
+            'mode' => ['sometimes', 'in:replace,append'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.due_date' => ['required', 'date'],
             'items.*.amount' => ['required', 'numeric', 'min:0.01'],
         ]);
 
-        DB::transaction(function () use ($booking, $data) {
-            $booking->paymentSchedules()->delete();
+        $mode = $data['mode'] ?? 'replace';
+
+        DB::transaction(function () use ($booking, $data, $mode) {
+            if ($mode === 'replace') {
+                $booking->paymentSchedules()->delete();
+            }
             foreach ($data['items'] as $item) {
                 BookingPaymentSchedule::create([
                     'booking_id' => $booking->id,
@@ -514,7 +519,32 @@ class BookingController extends Controller
             }
         });
 
-        return response()->json(['data' => $booking->paymentSchedules()->get()]);
+        $this->auditService->log('booking.payment_schedule_' . $mode, 'booking', $booking->id, null, [
+            'mode' => $mode,
+            'added_count' => count($data['items']),
+        ]);
+
+        return response()->json(['data' => $booking->paymentSchedules()->orderBy('due_date')->get()]);
+    }
+
+    public function deletePaymentSchedule(Request $request, Booking $booking, BookingPaymentSchedule $schedule): JsonResponse
+    {
+        $this->authorizeBookingAccess($request->user(), $booking);
+        if ($booking->operations_status === 'cancelled') {
+            throw new HttpException(400, 'Cancelled booking cannot be modified.');
+        }
+        if ((string) $schedule->booking_id !== (string) $booking->id) {
+            throw new HttpException(404, 'Payment schedule installment not found for this booking.');
+        }
+        if ($schedule->status === 'paid') {
+            throw new HttpException(409, 'Paid payment schedule installment cannot be deleted.');
+        }
+
+        $before = $schedule->toArray();
+        $schedule->delete();
+        $this->auditService->log('booking.payment_schedule_delete', 'booking', $booking->id, $before, null);
+
+        return response()->json(['data' => $booking->paymentSchedules()->orderBy('due_date')->get()]);
     }
 
     public function complete(Request $request, Booking $booking): JsonResponse
@@ -562,11 +592,43 @@ class BookingController extends Controller
     public function generateDocuments(Request $request, Booking $booking): JsonResponse
     {
         $this->authorizeBookingAccess($request->user(), $booking);
-        $this->auditService->log('booking.generate_documents', 'booking', $booking->id);
+        $services = $booking->services()->get(['service_type', 'description']);
+        $docs = ['confirmation_voucher', 'itinerary_summary'];
+        $seen = [];
+        foreach ($services as $svc) {
+            $type = strtolower($svc->service_type ?? '');
+            $hay = $type . ' ' . strtolower($svc->description ?? '');
+            if (preg_match('/\b(flight|air|airline|airfare)\b/', $type)) {
+                $seen['flight_voucher'] = true;
+            } elseif (preg_match('/\b(hotel|accommodation)\b/', $type)) {
+                $seen['hotel_voucher'] = true;
+            } elseif (preg_match('/\b(transport|transportation|vehicle|cab|transfer)\b/', $type)) {
+                $seen['vehicle_voucher'] = true;
+            } elseif (preg_match('/\b(activity|excursion|sightseeing|guide|event)\b/', $type)) {
+                $seen['activity_voucher'] = true;
+            } elseif (preg_match('/\b(flight|airfare|airline|pnr|boarding|aviation)\b/', $hay)) {
+                $seen['flight_voucher'] = true;
+            } elseif (preg_match('/\b(candle\s*light|room\s*decoration|bed\s*decoration|conference|musical\s*concert|concert|gala\s*dinner|bonfire|gondola|shikara|rafting|safari|sightseeing|excursion)\b/', $hay)) {
+                $seen['activity_voucher'] = true;
+            } elseif (preg_match('/\b(hotel|accommodation|room|resort|stay|houseboat|villa|lodge|camp)\b/', $hay)) {
+                $seen['hotel_voucher'] = true;
+            } elseif (preg_match('/\b(transport|vehicle|cab|car|transfer|bus|coach|tempo|innova|ertiga|dzire|driver|sedan|suv|urbania)\b/', $hay)) {
+                $seen['vehicle_voucher'] = true;
+            } else {
+                $seen['activity_voucher'] = true;
+            }
+        }
+        foreach (['flight_voucher', 'hotel_voucher', 'vehicle_voucher', 'activity_voucher'] as $key) {
+            if (!empty($seen[$key])) {
+                $docs[] = $key;
+            }
+        }
+
+        $this->auditService->log('booking.generate_documents', 'booking', $booking->id, null, ['documents' => $docs]);
         return response()->json([
             'data' => [
                 'booking_no' => $booking->booking_no,
-                'documents' => ['confirmation_voucher', 'itinerary_summary'],
+                'documents' => $docs,
             ],
         ]);
     }

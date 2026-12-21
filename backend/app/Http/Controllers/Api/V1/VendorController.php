@@ -300,7 +300,11 @@ class VendorController extends Controller
             $query->where(function ($q) {
                 $q->where('rate_type', 'hotel')
                     ->orWhereNotNull('room_category')
-                    ->orWhereHas('vendor', fn ($vq) => $vq->where('category', 'hotel'));
+                    ->orWhere(function ($vq) {
+                        $vq->where('rate_type', '!=', 'activity')
+                            ->whereNull('activity_name')
+                            ->whereHas('vendor', fn ($hvq) => $hvq->where('category', 'hotel'));
+                    });
             });
         } elseif ($type === 'transport') {
             $query->where(function ($q) {
@@ -357,7 +361,7 @@ class VendorController extends Controller
             "{$prefix}vehicle_category" => ['nullable', 'string', 'max:100'],
             "{$prefix}activity_name" => ['nullable', 'string', 'max:120'],
             "{$prefix}season_name" => ['nullable', 'string', 'max:60'],
-            "{$prefix}pricing_unit" => ['nullable', 'in:per_night,per_day,per_trip,per_person,per_unit'],
+            "{$prefix}pricing_unit" => ['nullable', 'in:per_night,per_day,per_trip,per_person,per_unit,per_couple,per_event,per_ticket'],
             "{$prefix}service" => [
                 $forBatch
                     ? 'required_without_all:rates.*.room_category,rates.*.vehicle_category,rates.*.activity_name'
@@ -450,7 +454,7 @@ class VendorController extends Controller
             } elseif ($vehicleCategory) {
                 $serviceLabel = trim($vehicleCategory . ($seasonName ? " ({$seasonName})" : ''));
             } elseif ($activityName) {
-                $serviceLabel = trim($activityName . ($seasonName ? " ({$seasonName})" : ''));
+                $serviceLabel = trim(($hotel ? "{$hotel->name} · " : '') . $activityName . ($seasonName ? " ({$seasonName})" : ''));
             }
             $serviceLabel = Str::limit($serviceLabel, 120, '');
         }
@@ -502,6 +506,7 @@ class VendorController extends Controller
             !empty($attrs['season_name']) ? $query->where('season_name', $attrs['season_name']) : $query->whereNull('season_name');
         } elseif (!empty($attrs['activity_name'])) {
             $query->where('activity_name', $attrs['activity_name']);
+            !empty($attrs['hotel_id']) ? $query->where('hotel_id', $attrs['hotel_id']) : $query->whereNull('hotel_id');
             !empty($attrs['season_name']) ? $query->where('season_name', $attrs['season_name']) : $query->whereNull('season_name');
         } else {
             $query->where('service', $attrs['service']);

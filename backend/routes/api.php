@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\V1\AccountingController;
 use App\Http\Controllers\Api\V1\AgentController;
+use App\Http\Controllers\Api\V1\AiSettingsController;
+use App\Http\Controllers\Api\V1\AiToolsController;
 use App\Http\Controllers\Api\V1\ApprovalLimitController;
 use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
@@ -149,6 +151,8 @@ Route::prefix('v1')->group(function () {
         Route::post('agents/{agent}/reject', [AgentController::class, 'reject'])->middleware('permission:agents,approve');
         Route::post('agents/{agent}/block', [AgentController::class, 'block'])->middleware('permission:agents,administer');
         Route::post('agents/{agent}/create-login', [AgentController::class, 'createLogin'])->middleware('permission:agents,administer');
+        Route::post('agents/{agent}/link-user', [AgentController::class, 'linkUser'])->middleware('permission:agents,administer');
+        Route::delete('agents/{agent}/user-links/{link}', [AgentController::class, 'unlinkUser'])->middleware('permission:agents,administer');
         Route::post('agents/{agent}/rates', [AgentController::class, 'addRate'])->middleware('permission:agents,edit');
         Route::post('agents/{agent}/documents', [AgentController::class, 'addDocument'])->middleware('permission:agents,edit');
         Route::get('agents/{agent}/ledger', [AgentController::class, 'ledger'])->middleware('permission:agents,view');
@@ -341,6 +345,7 @@ Route::prefix('v1')->group(function () {
         Route::patch('quotations/{quotation}/builder', [QuotationController::class, 'updateBuilder'])->middleware('permission:quotations,edit');
         Route::patch('quotations/{quotation}/pricing', [QuotationController::class, 'updatePricing'])->middleware('permission:quotations,edit');
         Route::post('quotations/{quotation}/items', [QuotationController::class, 'storeItem'])->middleware('permission:quotations,edit');
+        Route::post('quotations/{quotation}/insert-package', [QuotationController::class, 'insertPackage'])->middleware('permission:quotations,edit');
         Route::patch('quotation-items/{item}', [QuotationController::class, 'updateItem'])->middleware('permission:quotations,edit');
         Route::delete('quotation-items/{item}', [QuotationController::class, 'destroyItem'])->middleware('permission:quotations,edit');
         Route::post('quotations/{quotation}/calculate', [QuotationController::class, 'calculate'])->middleware('permission:quotations,edit');
@@ -366,6 +371,7 @@ Route::prefix('v1')->group(function () {
         Route::post('booking-amendments/{amendment}/reject', [BookingController::class, 'rejectAmendment'])->middleware('permission:bookings,approve');
         Route::post('bookings/{booking}/cancel', [BookingController::class, 'cancel'])->middleware('permission:bookings,cancel');
         Route::post('bookings/{booking}/payment-schedule', [BookingController::class, 'paymentSchedule'])->middleware('permission:bookings,edit');
+        Route::delete('bookings/{booking}/payment-schedule/{schedule}', [BookingController::class, 'deletePaymentSchedule'])->middleware('permission:bookings,edit');
         Route::post('bookings/{booking}/send-confirmation', [BookingController::class, 'sendConfirmation'])->middleware('permission:bookings,edit');
         Route::post('bookings/{booking}/generate-documents', [BookingController::class, 'generateDocuments'])->middleware('permission:bookings,view');
         Route::post('bookings/{booking}/generate-invoice', [BookingController::class, 'generateInvoice'])->middleware('permission:bookings,edit');
@@ -489,6 +495,36 @@ Route::prefix('v1')->group(function () {
         Route::get('integrations/settings', [IntegrationSettingsController::class, 'show'])->middleware('permission:company,view');
         Route::put('integrations/settings', [IntegrationSettingsController::class, 'update'])->middleware('permission:company,edit');
         Route::post('integrations/settings/test-email', [IntegrationSettingsController::class, 'testEmail'])->middleware('permission:company,edit');
+
+        // Phase 3: Shared AI Infrastructure Settings & Usage
+        Route::get('ai/settings', [AiSettingsController::class, 'show'])->middleware('permission:company,edit');
+        Route::put('ai/settings', [AiSettingsController::class, 'update'])->middleware('permission:company,edit');
+        Route::post('ai/settings/test', [AiSettingsController::class, 'test'])->middleware(['permission:company,edit', 'throttle:10,1']);
+        Route::get('ai/usage', [AiSettingsController::class, 'usage'])->middleware('permission:company,edit');
+
+        // Phase 4: AI Document Analyzer & Itinerary Generator
+        Route::get('ai/documents', [AiToolsController::class, 'listDocuments'])->middleware('permission:quotations,view');
+        Route::post('ai/documents/upload', [AiToolsController::class, 'uploadDocument'])->middleware(['permission:quotations,create', 'permission:files,create']);
+        Route::post('ai/documents/analyze', [AiToolsController::class, 'uploadAndAnalyzeDocument'])->middleware(['permission:quotations,create', 'permission:files,create', 'idempotent', 'throttle:20,1']);
+        Route::get('ai/documents/{job}', [AiToolsController::class, 'showDocument'])->middleware('permission:quotations,view');
+        Route::patch('ai/documents/{job}', [AiToolsController::class, 'updateDocument'])->middleware('permission:quotations,edit');
+        Route::post('ai/documents/{job}/analyze', [AiToolsController::class, 'analyzeDocument'])->middleware(['permission:quotations,create', 'throttle:20,1']);
+        Route::get('ai/documents/{job}/itinerary-preview', [AiToolsController::class, 'itineraryPreview'])->middleware('permission:quotations,view');
+        Route::post('ai/documents/{job}/commit-quotation', [AiToolsController::class, 'commitQuotation'])->middleware(['permission:quotations,create', 'idempotent']);
+        Route::post('ai/documents/{job}/commit-package', [AiToolsController::class, 'commitPackage'])->middleware(['permission:packages,create', 'idempotent']);
+
+        // Phase 6: AI Business Card Scanner & Lead Capture
+        Route::get('ai/business-cards', [AiToolsController::class, 'listCards'])->middleware('permission:leads,view');
+        Route::post('ai/business-cards/upload', [AiToolsController::class, 'uploadCard'])->middleware(['permission:leads,create', 'permission:files,create']);
+        Route::post('ai/business-cards/scan', [AiToolsController::class, 'uploadAndScanCard'])->middleware(['permission:leads,create', 'permission:files,create', 'idempotent', 'throttle:30,1']);
+        Route::get('ai/business-cards/{scan}', [AiToolsController::class, 'showCard'])->middleware('permission:leads,view');
+        Route::patch('ai/business-cards/{scan}', [AiToolsController::class, 'updateCard'])->middleware('permission:leads,edit');
+        Route::post('ai/business-cards/{scan}/scan', [AiToolsController::class, 'scanCard'])->middleware(['permission:leads,create', 'throttle:30,1']);
+        Route::post('ai/business-cards/{scan}/check-duplicates', [AiToolsController::class, 'checkCardDuplicates'])->middleware('permission:leads,view');
+        Route::post('ai/business-cards/{scan}/commit-lead', [AiToolsController::class, 'commitCardLead'])->middleware(['permission:leads,create', 'idempotent']);
+        Route::post('ai/business-cards/{scan}/link-customer', [AiToolsController::class, 'linkCardCustomer'])->middleware(['permission:customers,view', 'idempotent']);
+        Route::post('ai/business-cards/{scan}/link-agent', [AiToolsController::class, 'linkCardAgent'])->middleware(['permission:agents,view', 'idempotent']);
+        Route::post('ai/business-cards/{scan}/discard', [AiToolsController::class, 'discardCard'])->middleware('permission:leads,edit');
 
         // Step 15: HR (SCR-110..115)
         Route::get('employees', [HrController::class, 'employees'])->middleware('permission:users,view');

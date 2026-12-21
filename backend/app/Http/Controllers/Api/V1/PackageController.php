@@ -26,12 +26,15 @@ class PackageController extends Controller
     {
         $user = $request->user();
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
-        $query = $this->scopeCompany(Package::query(), $user);
+        $query = $this->scopeCompany(Package::query(), $user)
+            ->withCount(['days', 'services'])
+            ->with('destinations:id,name');
 
         if ($search = $request->string('search')->trim()->toString()) {
             $query->where(function ($q) use ($search) {
                 $q->where('package_code', 'like', "%{$search}%")
-                    ->orWhere('name', 'like', "%{$search}%");
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhereHas('destinations', fn ($dq) => $dq->where('name', 'like', "%{$search}%"));
             });
         }
         if ($cat = $request->string('category')->trim()->toString()) {
@@ -483,6 +486,16 @@ class PackageController extends Controller
             'approval_status' => $p->approval_status,
             'created_at' => $p->created_at?->toIso8601String(),
         ];
+
+        if (isset($p->days_count)) {
+            $base['days_count'] = (int) $p->days_count;
+        }
+        if (isset($p->services_count)) {
+            $base['services_count'] = (int) $p->services_count;
+        }
+        if ($p->relationLoaded('destinations')) {
+            $base['destinations'] = $p->destinations->map(fn ($d) => ['id' => $d->id, 'name' => $d->name])->values()->all();
+        }
 
         if ($canSeeCosts) {
             $base['markup'] = $p->markup;

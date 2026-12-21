@@ -129,12 +129,31 @@ export function useCancelBookingMutation() {
 export function useSavePaymentScheduleMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, items }: { id: string; items: Array<{ due_date: string; amount: string }> }) =>
+    mutationFn: ({
+      id,
+      items,
+      mode = 'append',
+    }: {
+      id: string;
+      items: Array<{ due_date: string; amount: string }>;
+      mode?: 'replace' | 'append';
+    }) =>
       apiRequest(`/bookings/${id}/payment-schedule`, {
         method: 'POST',
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ mode, items }),
       }),
     onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['bookings', vars.id] }),
+  });
+}
+
+export function useDeletePaymentScheduleMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ bookingId, scheduleId }: { bookingId: string; scheduleId: string }) =>
+      apiRequest(`/bookings/${bookingId}/payment-schedule/${scheduleId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['bookings', vars.bookingId] }),
   });
 }
 

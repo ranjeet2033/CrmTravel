@@ -319,4 +319,92 @@ class Step7QuotationsGateTest extends TestCase
             'markup_percent' => 10,
         ], $headers)->assertStatus(200)->assertJsonPath('data.unit_rate', '4400.00');
     }
+
+    public function test_package_suggestions_and_insert_package_into_draft_quotation(): void
+    {
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+
+        $pkg = $this->postJson('/api/v1/packages', [
+            'package_code' => 'PKG-KSH-SUG',
+            'name' => 'Kashmir Classic 2N/3D',
+            'category' => 'domestic',
+            'duration_days' => 3,
+            'duration_nights' => 2,
+            'meal_plan' => 'MAP',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $this->postJson("/api/v1/packages/{$pkg['id']}/days", [
+            'day_no' => 1,
+            'title' => 'Srinagar Arrival',
+            'description' => 'Check in and shikara ride.',
+        ], $headers)->assertStatus(201);
+
+        $this->postJson("/api/v1/packages/{$pkg['id']}/days", [
+            'day_no' => 2,
+            'title' => 'Gulmarg Day Trip',
+            'description' => 'Gondola sightseeing.',
+        ], $headers)->assertStatus(201);
+
+        $this->postJson("/api/v1/packages/{$pkg['id']}/costs", [
+            'service_type' => 'hotel',
+            'description' => 'Deluxe Room MAP',
+            'quantity' => 1,
+            'unit' => 'room',
+            'nights_days' => 2,
+            'unit_cost' => 4000,
+        ], $headers)->assertStatus(201);
+
+        // Package listing exposes days_count, services_count, destinations for smart suggestions
+        $list = $this->getJson('/api/v1/packages?search=Kashmir', $headers)->assertOk()->json('data');
+        $found = collect($list)->firstWhere('id', $pkg['id']);
+        $this->assertNotNull($found);
+        $this->assertSame(2, $found['days_count']);
+        $this->assertSame(1, $found['services_count']);
+        $this->assertArrayHasKey('destinations', $found);
+
+        $lead = $this->postJson('/api/v1/leads', [
+            'lead_type' => 'B2C',
+            'contact_name' => 'Rohan Kashmir',
+            'mobile' => '+919844455566',
+            'destination_name' => 'Kashmir',
+            'travel_start' => '2026-12-20',
+            'travel_end' => '2026-12-22',
+            'adults' => 2,
+        ], $headers)->assertStatus(201)->json('data');
+
+        $q = $this->postJson('/api/v1/quotations', [
+            'lead_id' => $lead['id'],
+            'issue_date' => '2026-12-15',
+            'valid_until' => '2026-12-30',
+        ], $headers)->assertStatus(201)->json('data');
+
+        // Replace mode inserts package days (with day_date populated) + services
+        $afterReplace = $this->postJson("/api/v1/quotations/{$q['id']}/insert-package", [
+            'package_id' => $pkg['id'],
+            'mode' => 'replace',
+        ], $headers)->assertOk()->json('data');
+
+        $this->assertSame($pkg['id'], $afterReplace['package_id']);
+        $this->assertCount(2, $afterReplace['days']);
+        $this->assertSame('2026-12-20', substr((string) $afterReplace['days'][0]['day_date'], 0, 10));
+        $this->assertCount(1, $afterReplace['items']);
+
+        // Append mode adds days after existing max day_no
+        $afterAppend = $this->postJson("/api/v1/quotations/{$q['id']}/insert-package", [
+            'package_id' => $pkg['id'],
+            'mode' => 'append',
+        ], $headers)->assertOk()->json('data');
+
+        $this->assertCount(4, $afterAppend['days']);
+        $this->assertSame(3, $afterAppend['days'][2]['day_no']);
+        $this->assertCount(2, $afterAppend['items']);
+
+        // Immutable accepted quotation rejects insert-package with 409
+        Quotation::where('id', $q['id'])->update(['status' => 'accepted']);
+        $this->postJson("/api/v1/quotations/{$q['id']}/insert-package", [
+            'package_id' => $pkg['id'],
+            'mode' => 'replace',
+        ], $headers)->assertStatus(409);
+    }
 }

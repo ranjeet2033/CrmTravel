@@ -222,7 +222,7 @@ export interface VendorRatePayload {
   vehicle_category?: string | null;
   activity_name?: string | null;
   season_name?: string | null;
-  pricing_unit?: 'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_unit' | null;
+  pricing_unit?: 'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_unit' | 'per_couple' | 'per_event' | 'per_ticket' | null;
   service?: string;
   rate: string;
   child_rate?: string;

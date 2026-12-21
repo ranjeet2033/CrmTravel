@@ -79,10 +79,11 @@ export function useMeQuery(enabled = true) {
 }
 
 // Users (SCR-141)
-export function useUsersQuery(params: { search?: string; status?: string; role_id?: string; page?: number; page_size?: number; sort_by?: string; sort_dir?: string }) {
+export function useUsersQuery(params: { search?: string; status?: string; role_id?: string; page?: number; page_size?: number; sort_by?: string; sort_dir?: string }, enabled = true) {
   return useQuery({
     queryKey: ['users', params],
     queryFn: () => apiRequest<PaginatedResponse<UserRecord>>(`/users${buildQuery(params)}`),
+    enabled,
   });
 }
 

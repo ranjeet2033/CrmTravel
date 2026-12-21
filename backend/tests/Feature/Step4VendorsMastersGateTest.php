@@ -185,4 +185,89 @@ class Step4VendorsMastersGateTest extends TestCase
         $this->getJson("/api/v1/drivers/{$driver['id']}/reveal", $salesHeaders)->assertStatus(403);
         $this->getJson("/api/v1/vendors/{$vendor['id']}/reveal-bank", $salesHeaders)->assertStatus(403);
     }
+
+    public function test_hotel_specific_service_rates_isolated_per_hotel_and_excluded_from_room_rates(): void
+    {
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+
+        $vendor = $this->postJson('/api/v1/vendors', [
+            'vendor_code' => 'VND-HSVC',
+            'name' => 'Pahalgam Retreat Group',
+            'category' => 'hotel',
+            'contact' => 'Tariq',
+            'mobile' => '+919866666666',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $hotelA = $this->postJson('/api/v1/hotels', [
+            'vendor_id' => $vendor['id'],
+            'name' => 'Elaf Residency',
+            'category' => '3_star',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $hotelB = $this->postJson('/api/v1/hotels', [
+            'vendor_id' => $vendor['id'],
+            'name' => 'Pineview Heritage',
+            'category' => '4_star',
+        ], $headers)->assertStatus(201)->json('data');
+
+        // Room rate on Hotel A
+        $this->postJson("/api/v1/vendors/{$vendor['id']}/rates", [
+            'rate_type' => 'hotel',
+            'hotel_id' => $hotelA['id'],
+            'room_category' => 'Deluxe Room',
+            'meal_plan' => 'CP',
+            'pricing_unit' => 'per_night',
+            'rate' => '3000.00',
+            'effective_from' => '2026-12-01',
+        ], $headers)->assertStatus(201);
+
+        // Service/event rates on Hotel A
+        foreach ([
+            ['Candle Light Dinner', 'per_couple', '2500.00'],
+            ['Room Decoration', 'per_unit', '1800.00'],
+            ['Conference Arrangements', 'per_event', '15000.00'],
+            ['Musical Concert', 'per_event', '25000.00'],
+        ] as [$name, $unit, $amt]) {
+            $res = $this->postJson("/api/v1/vendors/{$vendor['id']}/rates", [
+                'rate_type' => 'activity',
+                'hotel_id' => $hotelA['id'],
+                'activity_name' => $name,
+                'pricing_unit' => $unit,
+                'rate' => $amt,
+                'effective_from' => '2026-12-01',
+            ], $headers)->assertStatus(201);
+            $this->assertStringContainsString('Elaf Residency', $res->json('data.service'));
+            $this->assertSame($unit, $res->json('data.pricing_unit'));
+        }
+
+        // Same service name on Hotel B under SAME vendor succeeds (no false overlap)
+        $this->postJson("/api/v1/vendors/{$vendor['id']}/rates", [
+            'rate_type' => 'activity',
+            'hotel_id' => $hotelB['id'],
+            'activity_name' => 'Candle Light Dinner',
+            'pricing_unit' => 'per_couple',
+            'rate' => '3200.00',
+            'effective_from' => '2026-12-01',
+        ], $headers)->assertStatus(201);
+
+        // Overlapping duplicate on Hotel A is rejected
+        $this->postJson("/api/v1/vendors/{$vendor['id']}/rates", [
+            'rate_type' => 'activity',
+            'hotel_id' => $hotelA['id'],
+            'activity_name' => 'Candle Light Dinner',
+            'pricing_unit' => 'per_couple',
+            'rate' => '2700.00',
+            'effective_from' => '2026-12-15',
+        ], $headers)->assertStatus(422);
+
+        // /vendor-rates/hotels returns room rate ONLY; /vendor-rates/activities returns the 5 service rates
+        $this->getJson("/api/v1/vendor-rates/hotels?vendor_id={$vendor['id']}", $headers)
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        $this->getJson("/api/v1/vendor-rates/activities?vendor_id={$vendor['id']}", $headers)
+            ->assertOk()
+            ->assertJsonCount(5, 'data');
+    }
 }

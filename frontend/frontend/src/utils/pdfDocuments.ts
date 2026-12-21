@@ -477,6 +477,304 @@ export function generateInvoicePdf(
   doc.save(`${(inv.invoice_no || 'draft-invoice').replace(/\//g, '-')}.pdf`);
 }
 
+export type VoucherCategory = 'flight' | 'hotel' | 'vehicle' | 'activity';
+
+export function classifyVoucherCategory(serviceType: string, description = ''): VoucherCategory {
+  const type = (serviceType || '').toLowerCase();
+  const desc = (description || '').toLowerCase();
+
+  // Check explicit service_type first
+  if (/\b(flight|air|airline|airfare)\b/.test(type)) return 'flight';
+  if (/\b(hotel|accommodation)\b/.test(type)) return 'hotel';
+  if (/\b(transport|transportation|vehicle|cab|transfer)\b/.test(type)) return 'vehicle';
+  if (/\b(activity|excursion|sightseeing|guide|event)\b/.test(type)) return 'activity';
+
+  // Fallback to description heuristics (events before generic "room")
+  const hay = `${type} ${desc}`;
+  if (/\b(flight|airfare|airline|pnr|boarding|aviation)\b/.test(hay)) return 'flight';
+  if (/\b(candle\s*light|room\s*decoration|bed\s*decoration|conference|musical\s*concert|concert|gala\s*dinner|bonfire|gondola|shikara|rafting|safari|sightseeing|excursion)\b/.test(hay)) return 'activity';
+  if (/\b(hotel|accommodation|room|resort|stay|houseboat|villa|lodge|camp)\b/.test(hay)) return 'hotel';
+  if (/\b(transport|vehicle|cab|car|transfer|bus|coach|tempo|innova|ertiga|dzire|driver|sedan|suv|urbania)\b/.test(hay)) return 'vehicle';
+  return 'activity';
+}
+
+interface VoucherThemeConfig {
+  label: string;
+  fileSlug: string;
+  badgeText: string;
+  primaryRgb: [number, number, number];
+  bgRgb: [number, number, number];
+  borderRgb: [number, number, number];
+  textRgb: [number, number, number];
+  rightBoxTitle: string;
+  tableHeading: string;
+  instructions: string[];
+}
+
+const VOUCHER_THEMES: Record<VoucherCategory, VoucherThemeConfig> = {
+  flight: {
+    label: 'FLIGHT / AIR TICKET VOUCHER',
+    fileSlug: 'Flight-Voucher',
+    badgeText: 'CONFIRMED AIR TRAVEL · NO FARE DISPLAYED',
+    primaryRgb: [30, 64, 175],
+    bgRgb: [239, 246, 255],
+    borderRgb: [147, 197, 253],
+    textRgb: [30, 58, 138],
+    rightBoxTitle: 'FLIGHT / SECTOR DETAILS',
+    tableHeading: 'FLIGHT SEGMENTS & TICKET DETAILS',
+    instructions: [
+      '1. Carry valid government photo ID (or Passport + Visa for international flights) matching passenger name exactly.',
+      '2. Report at the airport at least 2 hours prior (Domestic) / 3 hours prior (International) before departure.',
+      '3. Complete web check-in 24-48 hours prior and verify baggage allowance, terminal, and PNR status with the airline.',
+    ],
+  },
+  hotel: {
+    label: 'HOTEL RESERVATION VOUCHER',
+    fileSlug: 'Hotel-Voucher',
+    badgeText: 'CONFIRMED & PREPAID STAY · NO PRICING DISPLAYED',
+    primaryRgb: [6, 95, 70],
+    bgRgb: [236, 253, 245],
+    borderRgb: [110, 231, 183],
+    textRgb: [6, 78, 59],
+    rightBoxTitle: 'RESERVATION & STAY DETAILS',
+    tableHeading: 'RESERVED ACCOMMODATION & ROOM DETAILS',
+    instructions: [
+      '1. Present this voucher with valid photo ID / passport for all adult guests at reception during check-in.',
+      '2. Standard hotel check-in is 14:00 hrs and check-out is 12:00 hrs (early check-in / late check-out subject to availability).',
+      '3. Room & booked meal plan are prepaid. Extras (minibar, laundry, room service, damages) settle directly at checkout.',
+    ],
+  },
+  vehicle: {
+    label: 'VEHICLE / TRANSFER VOUCHER',
+    fileSlug: 'Vehicle-Voucher',
+    badgeText: 'CONFIRMED & PREPAID TRANSPORT · NO PRICING DISPLAYED',
+    primaryRgb: [146, 64, 14],
+    bgRgb: [255, 251, 235],
+    borderRgb: [252, 211, 77],
+    textRgb: [120, 53, 15],
+    rightBoxTitle: 'VEHICLE & DISPATCH DETAILS',
+    tableHeading: 'ASSIGNED VEHICLES & TRANSFERS',
+    instructions: [
+      '1. Driver details and vehicle number will be shared prior to pickup. Please stay reachable on your contact mobile.',
+      '2. Be ready at the pickup point 10 minutes before scheduled departure. Waiting/detour charges follow operator terms.',
+      '3. Personal expenses, extra mileage beyond itinerary, or unplanned excursions settle directly unless included.',
+    ],
+  },
+  activity: {
+    label: 'ACTIVITY / EXCURSION VOUCHER',
+    fileSlug: 'Activity-Voucher',
+    badgeText: 'CONFIRMED ACTIVITY & EVENT · NO PRICING DISPLAYED',
+    primaryRgb: [91, 33, 182],
+    bgRgb: [245, 243, 255],
+    borderRgb: [196, 181, 253],
+    textRgb: [76, 29, 149],
+    rightBoxTitle: 'ACTIVITY & REPORTING INFO',
+    tableHeading: 'CONFIRMED ACTIVITIES, EVENTS & SIGHTSEEING',
+    instructions: [
+      '1. Present this voucher along with valid photo ID at the activity counter / venue entrance 20 minutes before reporting time.',
+      '2. Outdoor excursions (gondola, shikara, rafting, safaris, concerts) remain subject to weather and local authority clearances.',
+      '3. Optional add-ons, camera fees, tips, or personal purchases are payable directly at the venue.',
+    ],
+  },
+};
+
+export function generateCategorizedBookingVoucherPdf(
+  detail: {
+    booking_no: string;
+    booking_type: string;
+    booking_date?: string;
+    travel_start?: string | null;
+    travel_end?: string | null;
+    operations_status?: string;
+    special_instructions?: string | null;
+    customer?: { name?: string; mobile?: string | null } | null;
+    agent?: { trading_name?: string } | null;
+    lead?: { contact_name?: string; mobile?: string | null } | null;
+    travellers: Array<{ full_name: string; nationality: string; document_ref_masked?: string | null }>;
+    services: Array<{ description: string; service_type: string; supplier?: { name?: string } | null }>;
+  },
+  category: VoucherCategory,
+  company?: PdfCompanyMeta
+): void {
+  const theme = VOUCHER_THEMES[category];
+  const filteredServices = detail.services.filter((s) => classifyVoucherCategory(s.service_type, s.description) === category);
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const usableW = pageWidth - margin * 2;
+  const co = { ...DEFAULT_COMPANY, ...company };
+
+  let y = drawDocumentHeader(
+    doc,
+    theme.label,
+    detail.booking_no,
+    co,
+    `${detail.booking_type.toUpperCase()}  |  ${(detail.operations_status || 'CONFIRMED').toUpperCase()}  |  PREPAID`
+  );
+
+  // Colored confirmation strip (strictly ZERO pricing)
+  doc.setFillColor(...theme.bgRgb);
+  doc.setDrawColor(...theme.borderRgb);
+  doc.roundedRect(margin, y, usableW, 11, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...theme.textRgb);
+  doc.text(theme.badgeText, margin + 4, y + 6.8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.text(`Issued: ${formatDate(detail.booking_date || new Date())}`, pageWidth - margin - 4, y + 6.8, { align: 'right' });
+  y += 16;
+
+  const guestName = detail.customer?.name || detail.agent?.trading_name || detail.lead?.contact_name || 'Confirmed Guest';
+  const guestMobile = detail.customer?.mobile || detail.lead?.mobile || null;
+  const supplierNames = Array.from(new Set(filteredServices.map((s) => s.supplier?.name).filter(Boolean) as string[]));
+
+  y = drawKeyValueGrid(
+    doc,
+    y,
+    'GUEST & BOOKING REFERENCE',
+    [
+      `Lead Guest / Agency: ${guestName}`,
+      ...(guestMobile ? [`Contact Mobile: ${guestMobile}`] : []),
+      `Booking Ref: ${detail.booking_no}`,
+      `Total Travellers: ${detail.travellers.length || 'As Booked'}`,
+    ],
+    theme.rightBoxTitle,
+    [
+      `Service Type: ${category.toUpperCase()}`,
+      `Travel Window: ${formatDate(detail.travel_start)} to ${formatDate(detail.travel_end)}`,
+      `Supplier / Partner: ${supplierNames.length > 0 ? supplierNames.join(', ') : 'Assigned by Operations'}`,
+      `Payment Status: PREPAID (No fare shown)`,
+    ]
+  );
+
+  if (detail.travellers.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...theme.primaryRgb);
+    doc.text(`PASSENGER / GUEST MANIFEST (${detail.travellers.length})`, margin, y);
+    y += 4;
+
+    doc.setFillColor(...theme.primaryRgb);
+    doc.rect(margin, y, usableW, 6.8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(7.8);
+    doc.text('#', margin + 2, y + 4.7);
+    doc.text('Full Name', margin + 12, y + 4.7);
+    doc.text('Nationality', margin + 106, y + 4.7);
+    doc.text('ID / Passport Ref', margin + 144, y + 4.7);
+    y += 6.8;
+
+    detail.travellers.forEach((t, idx) => {
+      if (y > pageHeight - 34) { doc.addPage(); y = 20; }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, usableW, 6.2, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin, y + 6.2, margin + usableW, y + 6.2);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(idx + 1), margin + 2, y + 4.3);
+      doc.text(pdfSafeText(t.full_name), margin + 12, y + 4.3);
+      doc.text(pdfSafeText(t.nationality || 'Indian'), margin + 106, y + 4.3);
+      doc.text(pdfSafeText(t.document_ref_masked || 'Carry Govt ID'), margin + 144, y + 4.3);
+      y += 6.2;
+    });
+    y += 7;
+  }
+
+  if (y > pageHeight - 40) { doc.addPage(); y = 20; }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...theme.primaryRgb);
+  doc.text(`${theme.tableHeading} (${filteredServices.length})`, margin, y);
+  y += 4;
+
+  doc.setFillColor(...theme.primaryRgb);
+  doc.rect(margin, y, usableW, 7, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(8);
+  doc.text('#', margin + 2, y + 4.8);
+  doc.text('Service Details', margin + 12, y + 4.8);
+  doc.text('Category / Supplier', margin + 128, y + 4.8);
+  y += 7;
+
+  if (filteredServices.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text('No line items attached under this service category yet.', margin + 3, y + 5);
+    y += 9;
+  } else {
+    filteredServices.forEach((s, idx) => {
+      const descLines = doc.splitTextToSize(pdfSafeText(s.description), 110) as string[];
+      const metaText = pdfSafeText(s.supplier?.name ? `${s.service_type} · ${s.supplier.name}` : s.service_type);
+      const rowH = Math.max(6.8, descLines.length * 4.2 + 2.6);
+      if (y + rowH > pageHeight - 36) { doc.addPage(); y = 20; }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, usableW, rowH, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin, y + rowH, margin + usableW, y + rowH);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(idx + 1), margin + 2, y + 4.5);
+      doc.text(descLines, margin + 12, y + 4.5);
+      doc.setTextColor(...theme.textRgb);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.text(doc.splitTextToSize(metaText, usableW - 130) as string[], margin + 128, y + 4.5);
+      y += rowH;
+    });
+  }
+  y += 7;
+
+  if (detail.special_instructions) {
+    if (y > pageHeight - 28) { doc.addPage(); y = 20; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(...theme.textRgb);
+    doc.text('SPECIAL INSTRUCTIONS:', margin, y);
+    y += 4;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(51, 65, 85);
+    const noteLines = doc.splitTextToSize(pdfSafeText(detail.special_instructions), usableW) as string[];
+    doc.text(noteLines, margin, y);
+    y += noteLines.length * 3.8 + 4;
+  }
+
+  if (y > pageHeight - 34) { doc.addPage(); y = 20; }
+  doc.setFillColor(...theme.bgRgb);
+  doc.setDrawColor(...theme.borderRgb);
+  doc.roundedRect(margin, y, usableW, 29, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...theme.textRgb);
+  doc.text(`IMPORTANT ${category.toUpperCase()} INSTRUCTIONS`, margin + 4, y + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(30, 41, 59);
+  let iy = y + 11.5;
+  theme.instructions.forEach((line) => {
+    doc.text(pdfSafeText(line), margin + 4, iy);
+    iy += 4.5;
+  });
+  doc.text(
+    pdfSafeText(`24x7 Support: ${co.phone || '+91 22 4000 1234'}  |  ${co.email || 'accounts@justtours.in'}`),
+    margin + 4,
+    iy + 1
+  );
+
+  addDocumentFooters(doc, `Issued by ${co.name || 'JUST Tours & Travels'} · Service Voucher (Zero Pricing Displayed)`);
+  doc.save(`${detail.booking_no.replace(/\//g, '-')}-${theme.fileSlug}.pdf`);
+}
+
 export function generateBookingVoucherPdf(
   detail: {
     booking_no: string;
@@ -484,16 +782,16 @@ export function generateBookingVoucherPdf(
     booking_date?: string;
     travel_start?: string | null;
     travel_end?: string | null;
-    total: string | number;
-    advance_received: string | number;
-    balance: string | number;
+    total?: string | number;
+    advance_received?: string | number;
+    balance?: string | number;
     financial_status?: string;
     operations_status?: string;
     customer?: { name?: string } | null;
     agent?: { trading_name?: string } | null;
     lead?: { contact_name?: string } | null;
     travellers: Array<{ full_name: string; nationality: string; document_ref_masked?: string | null }>;
-    services: Array<{ description: string; service_type: string; selling_value: string | number }>;
+    services: Array<{ description: string; service_type: string; selling_value?: string | number; supplier?: { name?: string } | null }>;
   },
   company?: PdfCompanyMeta
 ): void {
@@ -505,13 +803,14 @@ export function generateBookingVoucherPdf(
 
   let y = drawDocumentHeader(
     doc,
-    'BOOKING CONFIRMATION',
+    'BOOKING CONFIRMATION VOUCHER',
     detail.booking_no,
     company,
-    `${detail.booking_type.toUpperCase()}  |  ${(detail.operations_status || 'confirmed').toUpperCase()}`
+    `${detail.booking_type.toUpperCase()}  |  ${(detail.operations_status || 'CONFIRMED').toUpperCase()}  |  PREPAID`
   );
 
   const clientName = detail.customer?.name || detail.agent?.trading_name || detail.lead?.contact_name || '—';
+  // Strictly ZERO pricing shown on guest/supplier confirmation vouchers
   y = drawKeyValueGrid(
     doc,
     y,
@@ -521,11 +820,11 @@ export function generateBookingVoucherPdf(
       `Travel Dates: ${formatDate(detail.travel_start)} to ${formatDate(detail.travel_end)}`,
       `Booking Date: ${detail.booking_date ? formatDate(detail.booking_date) : '—'}`,
     ],
-    'PAYMENT SUMMARY',
+    'CONFIRMATION SUMMARY',
     [
-      `Total Package Value: ${moneyPdf(detail.total)}`,
-      `Advance Received: ${moneyPdf(detail.advance_received)}`,
-      `Balance Due: ${moneyPdf(detail.balance)} (${detail.financial_status || 'unpaid'})`,
+      `Status: ${(detail.operations_status || 'confirmed').toUpperCase()} (PREPAID)`,
+      `Travellers: ${detail.travellers.length || 'As Booked'}`,
+      `Total Confirmed Services: ${detail.services.length}`,
     ]
   );
 
@@ -566,27 +865,30 @@ export function generateBookingVoucherPdf(
     y += 7;
   }
 
-  if (detail.services.length > 0) {
-    if (y > pageHeight - 40) { doc.addPage(); y = 20; }
+  const categories: VoucherCategory[] = ['flight', 'hotel', 'vehicle', 'activity'];
+  categories.forEach((cat) => {
+    const items = detail.services.filter((s) => classifyVoucherCategory(s.service_type, s.description) === cat);
+    if (items.length === 0) return;
+    const t = VOUCHER_THEMES[cat];
+    if (y > pageHeight - 36) { doc.addPage(); y = 20; }
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(30, 58, 138);
-    doc.text(`CONFIRMED SERVICES (${detail.services.length})`, margin, y);
-    y += 4;
+    doc.setFontSize(9.2);
+    doc.setTextColor(...t.primaryRgb);
+    doc.text(`${t.tableHeading} (${items.length})`, margin, y);
+    y += 3.5;
 
-    doc.setFillColor(30, 58, 138);
-    doc.rect(margin, y, usableW, 7, 'F');
+    doc.setFillColor(...t.primaryRgb);
+    doc.rect(margin, y, usableW, 6.5, 'F');
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(8);
-    doc.text('#', margin + 2, y + 4.8);
-    doc.text('Service Description', margin + 12, y + 4.8);
-    doc.text('Type', margin + 120, y + 4.8);
-    doc.text('Amount', pageWidth - margin - 2, y + 4.8, { align: 'right' });
-    y += 7;
+    doc.setFontSize(7.8);
+    doc.text('#', margin + 2, y + 4.5);
+    doc.text('Service Description', margin + 12, y + 4.5);
+    doc.text('Type / Supplier', margin + 128, y + 4.5);
+    y += 6.5;
 
-    detail.services.forEach((s, idx) => {
-      const descLines = doc.splitTextToSize(pdfSafeText(s.description), 102) as string[];
-      const rowH = Math.max(6.5, descLines.length * 4.2 + 2.5);
+    items.forEach((s, idx) => {
+      const descLines = doc.splitTextToSize(pdfSafeText(s.description), 110) as string[];
+      const rowH = Math.max(6.2, descLines.length * 4 + 2.4);
       if (y + rowH > pageHeight - 20) { doc.addPage(); y = 20; }
       if (idx % 2 === 1) {
         doc.setFillColor(248, 250, 252);
@@ -597,16 +899,16 @@ export function generateBookingVoucherPdf(
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
       doc.setTextColor(15, 23, 42);
-      doc.text(String(idx + 1), margin + 2, y + 4.5);
-      doc.text(descLines, margin + 12, y + 4.5);
-      doc.text(pdfSafeText(s.service_type), margin + 120, y + 4.5);
-      doc.text(moneyPdf(s.selling_value), pageWidth - margin - 2, y + 4.5, { align: 'right' });
+      doc.text(String(idx + 1), margin + 2, y + 4.3);
+      doc.text(descLines, margin + 12, y + 4.3);
+      doc.text(pdfSafeText(s.supplier?.name ? `${s.service_type} · ${s.supplier.name}` : s.service_type), margin + 128, y + 4.3);
       y += rowH;
     });
-  }
+    y += 6;
+  });
 
-  addDocumentFooters(doc, 'Please carry a valid government photo ID / passport during travel.');
-  doc.save(`${detail.booking_no.replace(/\//g, '-')}-Voucher.pdf`);
+  addDocumentFooters(doc, 'Please carry a valid government photo ID / passport during travel. Zero pricing displayed.');
+  doc.save(`${detail.booking_no.replace(/\//g, '-')}-Confirmation-Voucher.pdf`);
 }
 
 export function generateServiceVoucherPdf(
@@ -643,23 +945,24 @@ export function generateServiceVoucherPdf(
   const pageHeight = doc.internal.pageSize.getHeight();
   const usableW = pageWidth - margin * 2;
   const co = { ...DEFAULT_COMPANY, ...company };
+  const svcTheme = VOUCHER_THEMES[classifyVoucherCategory(v.voucher_type)];
 
   let y = drawDocumentHeader(
     doc,
-    `${v.voucher_type.toUpperCase()} SERVICE VOUCHER`,
+    svcTheme.label,
     v.voucher_no,
     co,
     `STATUS: ${(v.status || 'ISSUED').toUpperCase()}  |  PREPAID`
   );
 
-  // Top confirmation banner strip
-  doc.setFillColor(236, 253, 245);
-  doc.setDrawColor(167, 243, 208);
+  // Top confirmation banner strip (zero pricing)
+  doc.setFillColor(...svcTheme.bgRgb);
+  doc.setDrawColor(...svcTheme.borderRgb);
   doc.roundedRect(margin, y, usableW, 11, 2, 2, 'FD');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.8);
-  doc.setTextColor(6, 95, 70);
-  doc.text('CONFIRMED & PREPAID TRAVEL VOUCHER', margin + 4, y + 6.8);
+  doc.setFontSize(8.5);
+  doc.setTextColor(...svcTheme.textRgb);
+  doc.text(svcTheme.badgeText, margin + 4, y + 6.8);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.text(
@@ -778,30 +1081,25 @@ export function generateServiceVoucherPdf(
   }
 
   if (y > pageHeight - 36) { doc.addPage(); y = 20; }
-  doc.setFillColor(239, 246, 255);
-  doc.setDrawColor(191, 219, 254);
-  doc.roundedRect(margin, y, usableW, 27, 2, 2, 'FD');
+  doc.setFillColor(...svcTheme.bgRgb);
+  doc.setDrawColor(...svcTheme.borderRgb);
+  doc.roundedRect(margin, y, usableW, 29, 2, 2, 'FD');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.8);
-  doc.setTextColor(30, 58, 138);
-  doc.text('IMPORTANT CHECK-IN & SUPPLIER INSTRUCTIONS', margin + 4, y + 6.5);
+  doc.setFontSize(8.5);
+  doc.setTextColor(...svcTheme.textRgb);
+  doc.text(`IMPORTANT ${classifyVoucherCategory(v.voucher_type).toUpperCase()} INSTRUCTIONS`, margin + 4, y + 6);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.1);
+  doc.setFontSize(7.8);
   doc.setTextColor(30, 41, 59);
+  let sy = y + 11.5;
+  svcTheme.instructions.forEach((line) => {
+    doc.text(pdfSafeText(line), margin + 4, sy);
+    sy += 4.5;
+  });
   doc.text(
-    '1. Please present this voucher along with valid photo ID / passport for all travellers at check-in or pickup.',
+    pdfSafeText(`24x7 Travel Desk Support: ${co.phone || '+91 22 4000 1234'}  |  ${co.email || 'accounts@justtours.in'}`),
     margin + 4,
-    y + 12.5
-  );
-  doc.text(
-    '2. Package inclusions are prepaid. Extras (room service, minibar, laundry, toll/tips) settle directly on departure.',
-    margin + 4,
-    y + 17.5
-  );
-  doc.text(
-    pdfSafeText(`3. 24x7 Travel Desk Support: ${co.phone || '+91 22 4000 1234'}  |  ${co.email || 'accounts@justtours.in'}`),
-    margin + 4,
-    y + 22.5
+    sy + 1
   );
 
   addDocumentFooters(doc, `Issued by ${co.name || 'JUST Tours & Travels'} · Non-transferable service confirmation.`);

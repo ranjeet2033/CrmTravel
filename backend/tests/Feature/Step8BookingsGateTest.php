@@ -94,12 +94,24 @@ class Step8BookingsGateTest extends TestCase
             'advance_received' => '15000.00',
         ], $headers)->assertStatus(201)->json('data');
 
-        // TC-013: Payment schedule
+        // TC-013: Payment schedule supports replace (legacy default), append (keeps existing), and delete single installment
         $this->postJson("/api/v1/bookings/{$bk['id']}/payment-schedule", [
             'items' => [
                 ['due_date' => now()->addDays(5)->toDateString(), 'amount' => '15000.00'],
             ],
         ], $headers)->assertStatus(200)->assertJsonCount(1, 'data');
+
+        $appended = $this->postJson("/api/v1/bookings/{$bk['id']}/payment-schedule", [
+            'mode' => 'append',
+            'items' => [
+                ['due_date' => now()->addDays(12)->toDateString(), 'amount' => '10000.00'],
+            ],
+        ], $headers)->assertStatus(200)->assertJsonCount(2, 'data')->json('data');
+
+        $secondId = $appended[1]['id'];
+        $this->deleteJson("/api/v1/bookings/{$bk['id']}/payment-schedule/{$secondId}", [], $headers)
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data');
 
         // TC-014: Amendment preserves old values and recalculates only on approval
         $amend = $this->postJson("/api/v1/bookings/{$bk['id']}/amendments", [

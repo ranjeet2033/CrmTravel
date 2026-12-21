@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   BedDouble,
@@ -16,6 +17,7 @@ import {
   MapPin,
   Package as PackageIcon,
   Plus,
+  Save,
   Search,
   Trash2,
   Truck,
@@ -185,24 +187,139 @@ export default function PackagesView() {
   const preview = previewRes?.data;
   const canSeeCosts = can('packages', 'reveal');
 
+  const lastPkgIdRef = useRef<string | null>(null);
+  const lastMetaSnapshotRef = useRef<string>('');
+  const lastPricingSnapshotRef = useRef<string>('');
+  const lastDaysCountRef = useRef<number>(-1);
+
   useEffect(() => {
+    if (!detail) {
+      lastPkgIdRef.current = null;
+      lastMetaSnapshotRef.current = '';
+      lastPricingSnapshotRef.current = '';
+      lastDaysCountRef.current = -1;
+      return;
+    }
+
+    const pkgChanged = lastPkgIdRef.current !== detail.id;
+    const metaSnapshot = JSON.stringify([
+      detail.id,
+      detail.name,
+      detail.category,
+      detail.duration_days,
+      detail.duration_nights,
+      detail.hotel_category || '4_star',
+      detail.meal_plan || 'MAP',
+      detail.status,
+    ]);
+    const pricingSnapshot = JSON.stringify([
+      detail.id,
+      detail.markup ?? '0.00',
+      detail.discount ?? '0.00',
+      detail.commission ?? '0.00',
+    ]);
+
+    if (pkgChanged || lastMetaSnapshotRef.current !== metaSnapshot) {
+      setMetaDraft({
+        name: detail.name,
+        category: detail.category,
+        duration_days: detail.duration_days,
+        duration_nights: detail.duration_nights,
+        hotel_category: detail.hotel_category || '4_star',
+        meal_plan: detail.meal_plan || 'MAP',
+        status: detail.status,
+      });
+      lastMetaSnapshotRef.current = metaSnapshot;
+    }
+
+    if (pkgChanged || lastPricingSnapshotRef.current !== pricingSnapshot) {
+      setMarkup(detail.markup ?? '0.00');
+      setDiscount(detail.discount ?? '0.00');
+      setCommission(detail.commission ?? '0.00');
+      lastPricingSnapshotRef.current = pricingSnapshot;
+    }
+
+    if (pkgChanged) {
+      setEditingDayId(null);
+      setEditingCostId(null);
+      setSvcNights(detail.duration_nights > 0 ? detail.duration_nights : Math.max(1, detail.duration_days || 1));
+    }
+
+    const nextDaysCount = detail.days?.length || 0;
+    if (pkgChanged || lastDaysCountRef.current !== nextDaysCount) {
+      if (!editingDayId || pkgChanged) {
+        setDayNo(nextDaysCount + 1);
+      }
+      lastDaysCountRef.current = nextDaysCount;
+    }
+
+    lastPkgIdRef.current = detail.id;
+  }, [detail, editingDayId]);
+
+  const isMetaDirty = Boolean(
+    detail &&
+      (metaDraft.name.trim() !== detail.name ||
+        metaDraft.category !== detail.category ||
+        Number(metaDraft.duration_days) !== Number(detail.duration_days) ||
+        Number(metaDraft.duration_nights) !== Number(detail.duration_nights) ||
+        (metaDraft.hotel_category || '4_star') !== (detail.hotel_category || '4_star') ||
+        (metaDraft.meal_plan || 'MAP') !== (detail.meal_plan || 'MAP') ||
+        metaDraft.status !== detail.status)
+  );
+
+  const isPricingDirty = Boolean(
+    detail &&
+      canSeeCosts &&
+      (Number(markup || 0).toFixed(2) !== Number(detail.markup ?? 0).toFixed(2) ||
+        Number(discount || 0).toFixed(2) !== Number(detail.discount ?? 0).toFixed(2) ||
+        Number(commission || 0).toFixed(2) !== Number(detail.commission ?? 0).toFixed(2))
+  );
+
+  const hasDraftCostInput = Boolean(
+    editingCostId ||
+      svcDesc.trim() !== '' ||
+      Number(svcCost || 0) > 0 ||
+      Number(svcExtraRate || 0) > 0 ||
+      Number(svcCnbRate || 0) > 0 ||
+      Number(svcChildRate || 0) > 0
+  );
+
+  const handleSavePackage = async (activate = false) => {
     if (!detail) return;
-    setMetaDraft({
-      name: detail.name,
-      category: detail.category,
-      duration_days: detail.duration_days,
-      duration_nights: detail.duration_nights,
-      hotel_category: detail.hotel_category || '4_star',
-      meal_plan: detail.meal_plan || 'MAP',
-      status: detail.status,
-    });
-    setDayNo((detail.days?.length || 0) + 1);
-    setEditingDayId(null);
-    setEditingCostId(null);
-    setMarkup(detail.markup ?? '0.00');
-    setDiscount(detail.discount ?? '0.00');
-    setCommission(detail.commission ?? '0.00');
-  }, [detail]);
+    const cleanName = metaDraft.name.trim();
+    if (!cleanName) {
+      addToast('Package Name is required.', 'error');
+      return;
+    }
+    const cleanDays = Math.min(90, Math.max(1, Number(metaDraft.duration_days) || 1));
+    const cleanNights = Math.min(90, Math.max(0, Number(metaDraft.duration_nights) || 0));
+    const pricingPayload = canSeeCosts
+      ? {
+          markup: String(Math.max(0, Number(markup || 0))),
+          discount: String(Math.max(0, Number(discount || 0))),
+          commission: String(Math.max(0, Number(commission || 0))),
+        }
+      : {};
+    try {
+      await updateMut.mutateAsync({
+        id: detail.id,
+        payload: {
+          ...metaDraft,
+          name: cleanName,
+          duration_days: cleanDays,
+          duration_nights: cleanNights,
+          ...(activate ? { status: 'active', approval_status: 'approved' } : {}),
+          ...pricingPayload,
+        },
+      });
+      addToast(
+        activate ? 'Package updated, approved & set Active.' : 'Package details & pricing updated.',
+        'success'
+      );
+    } catch (err: unknown) {
+      addToast(err instanceof Error ? err.message : 'Update failed', 'error');
+    }
+  };
 
   const kpis = useMemo(() => {
     const active = packages.filter((p) => p.status === 'active').length;
@@ -288,11 +405,20 @@ export default function PackagesView() {
   const handleDaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail) return;
+    const destName = destinations.find((d) => d.id === dayDestId)?.name;
+    const hotelName = hotels.find((h) => h.id === dayHotelId)?.name;
+    const resolvedTitle =
+      dayTitle.trim() ||
+      (destName ? `Day ${dayNo} · ${destName}` : hotelName ? `Day ${dayNo} · ${hotelName}` : '');
+    if (!resolvedTitle) {
+      addToast('Enter a Day Title or select a Destination / Hotel first.', 'error');
+      return;
+    }
     const payload = {
-      ...(editingDayId ? {} : { day_no: dayNo }),
+      ...(editingDayId ? {} : { day_no: Math.max(1, Number(dayNo || 1)) }),
       destination_id: dayDestId || null,
       hotel_id: dayHotelId || null,
-      title: dayTitle,
+      title: resolvedTitle,
       meals: dayMeals || null,
       transport: dayTransport || null,
       sightseeing: daySightseeing || null,
@@ -330,27 +456,45 @@ export default function PackagesView() {
     const isHotelSvc = svcType === 'hotel';
     const isTransportSvc = svcType === 'transport';
     const isActivitySvc = svcType === 'activity';
+    const selectedVendorName = vendors.find((v) => v.id === svcVendorId)?.name || '';
+    const autoDescription = (() => {
+      if (svcDesc.trim()) return svcDesc.trim();
+      const prefix = selectedVendorName ? `${selectedVendorName} · ` : '';
+      if (isHotelSvc) {
+        return `${prefix}${svcRoomCategory || 'Hotel Room'} (${svcMealPlan || 'CP'})`;
+      }
+      if (isTransportSvc) {
+        return `${prefix}${svcVehicleCategory || 'Private Vehicle'}${svcSeasonName ? ` (${svcSeasonName})` : ''}`;
+      }
+      if (isActivitySvc) {
+        return `${prefix}Activity${svcSeasonName ? ` (${svcSeasonName})` : ''}`;
+      }
+      return `${prefix}${svcType.charAt(0).toUpperCase() + svcType.slice(1)} Service`;
+    })();
+    const resolvedQty = Math.max(0.01, Number(svcQty || 1));
+    const resolvedNights = Math.max(1, Number(svcNights || 1));
+    const resolvedUnitCost = Math.max(0, Number(svcCost || 0));
     const payload = {
       service_type: svcType,
       vendor_id: svcVendorId || null,
       hotel_id: isHotelSvc ? (svcHotelId || null) : null,
       vendor_rate_id: (isHotelSvc || isTransportSvc || isActivitySvc) ? (svcVendorRateId || null) : null,
       tax_code_id: svcTaxCodeId || null,
-      description: svcDesc,
+      description: autoDescription,
       room_category: isHotelSvc ? (svcRoomCategory || null) : null,
       meal_plan: isHotelSvc ? (svcMealPlan || null) : null,
       vehicle_category: isTransportSvc ? (svcVehicleCategory || null) : null,
       season_name: (isHotelSvc || isTransportSvc || isActivitySvc) ? (svcSeasonName || null) : null,
-      quantity: svcQty,
+      quantity: String(resolvedQty),
       unit: svcUnit || 'unit',
-      nights_days: Math.max(1, Number(svcNights || 1)),
+      nights_days: resolvedNights,
       extra_persons: isHotelSvc ? Math.max(0, Number(svcExtraPersons || 0)) : 0,
-      unit_cost: svcCost,
-      extra_person_rate: isHotelSvc ? Number(svcExtraRate || 0) : 0,
+      unit_cost: String(resolvedUnitCost),
+      extra_person_rate: isHotelSvc ? Math.max(0, Number(svcExtraRate || 0)) : 0,
       children_no_bed: isHotelSvc ? Math.max(0, Number(svcChildrenNoBed || 0)) : 0,
       child_count: isActivitySvc ? Math.max(0, Number(svcChildCount || 0)) : 0,
-      child_without_bed_rate: isHotelSvc ? Number(svcCnbRate || 0) : 0,
-      child_rate: isActivitySvc ? Number(svcChildRate || 0) : 0,
+      child_without_bed_rate: isHotelSvc ? Math.max(0, Number(svcCnbRate || 0)) : 0,
+      child_rate: isActivitySvc ? Math.max(0, Number(svcChildRate || 0)) : 0,
     };
     try {
       if (editingCostId) {
@@ -728,27 +872,53 @@ export default function PackagesView() {
       {/* Package Builder Drawer */}
       {selectedId && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex justify-end">
-          <div className={`w-full max-w-4xl h-full border-l p-6 flex flex-col overflow-y-auto space-y-6 ${cardBg}`}>
+          <div className={`w-full max-w-5xl h-full border-l flex flex-col overflow-hidden ${cardBg}`}>
             {detailLoading || !detail ? (
-              <div className="py-20 text-center text-xs text-slate-400">Loading package builder from database...</div>
+              <div className="py-24 text-center text-xs text-slate-400">Loading package builder from database...</div>
             ) : (
               <>
-                <div className={`flex flex-wrap items-start justify-between gap-3 pb-4 border-b ${borderCls}`}>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-lg font-bold font-display">{detail.name}</h2>
+                {/* Sticky Drawer Header */}
+                <div
+                  className={`sticky top-0 z-20 px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                    isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'
+                  } backdrop-blur-sm`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-blue-600/10 text-blue-600 dark:text-blue-400 font-mono text-[11px] font-bold">
+                        {detail.package_code}
+                      </span>
+                      <h2 className="text-lg font-bold font-display truncate">{metaDraft.name || detail.name}</h2>
                       <StatusBadge status={detail.status} />
+                      {detail.approval_status && <StatusBadge status={detail.approval_status} />}
+                      {(isMetaDirty || isPricingDirty) && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold">
+                          Unsaved Changes
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">
-                      {detail.package_code} · {detail.duration_days}D/{detail.duration_nights}N · B2B Selling:{' '}
-                      <MoneyText value={detail.selling_price} className="text-emerald-600 dark:text-emerald-400 font-bold" />
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold">
+                        {metaDraft.duration_days}D/{metaDraft.duration_nights}N
+                      </span>
+                      <span>·</span>
+                      <span className="capitalize">{metaDraft.category}</span>
+                      <span>·</span>
+                      <span>{(metaDraft.hotel_category || '4_star').replace(/_/g, ' ').toUpperCase()}</span>
+                      <span>·</span>
+                      <span>{metaDraft.meal_plan || 'MAP'}</span>
+                      <span>·</span>
+                      <span>
+                        B2B Selling:{' '}
+                        <MoneyText value={detail.selling_price} className="text-emerald-600 dark:text-emerald-400 font-bold" />
+                      </span>
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setPreviewId(detail.id)}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer inline-flex items-center gap-1 ${secBtnCls}`}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${secBtnCls}`}
                     >
                       <FileText className="h-3.5 w-3.5" /> Client Preview
                     </button>
@@ -757,20 +927,24 @@ export default function PackagesView() {
                         <button
                           type="button"
                           disabled={updateMut.isPending}
-                          onClick={async () => {
-                            try {
-                              await updateMut.mutateAsync({
-                                id: detail.id,
-                                payload: { ...metaDraft, status: 'active', approval_status: 'approved' },
-                              });
-                              addToast('Package metadata saved & set Active.', 'success');
-                            } catch (err: unknown) {
-                              addToast(err instanceof Error ? err.message : 'Save failed', 'error');
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                          onClick={() => handleSavePackage(false)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition ${
+                            isMetaDirty || isPricingDirty
+                              ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-xs'
+                              : `border ${secBtnCls}`
+                          } disabled:opacity-50`}
                         >
-                          Save Active
+                          <Save className="h-3.5 w-3.5" />
+                          {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updateMut.isPending}
+                          onClick={() => handleSavePackage(true)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Save & Activate
                         </button>
                         <button
                           type="button"
@@ -785,116 +959,156 @@ export default function PackagesView() {
                             }
                           }}
                           title="Delete Package"
-                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer"
+                          className="p-1.5 rounded-xl border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </>
                     )}
-                    <button type="button" onClick={() => setSelectedId(null)} className="p-1.5 cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(null)}
+                      className={`p-1.5 rounded-xl border ${secBtnCls} cursor-pointer`}
+                      title="Close Builder"
+                    >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* Editable Package Template Settings */}
-                {can('packages', 'edit') && (
-                  <div className={`grid grid-cols-2 sm:grid-cols-6 gap-2.5 p-3.5 rounded-xl border text-xs ${subCardBg}`}>
-                    <label className="sm:col-span-2 space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-slate-500">Package Name</span>
-                      <input
-                        value={metaDraft.name}
-                        onChange={(e) => setMetaDraft((p) => ({ ...p, name: e.target.value }))}
-                        className={`w-full px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-slate-500">Category</span>
-                      <select
-                        value={metaDraft.category}
-                        onChange={(e) => setMetaDraft((p) => ({ ...p, category: e.target.value as 'domestic' | 'international' }))}
-                        className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
-                      >
-                        <option value="domestic">Domestic</option>
-                        <option value="international">International</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-slate-500">Days / Nights</span>
-                      <div className="flex gap-1">
-                        <input
-                          type="number"
-                          min={1}
-                          value={metaDraft.duration_days}
-                          onChange={(e) => setMetaDraft((p) => ({ ...p, duration_days: Number(e.target.value) }))}
-                          className={`w-1/2 px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          value={metaDraft.duration_nights}
-                          onChange={(e) => setMetaDraft((p) => ({ ...p, duration_nights: Number(e.target.value) }))}
-                          className={`w-1/2 px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                        />
+                {/* Scrollable Body */}
+                <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                  {/* Section 1: Package Details & Configuration */}
+                  {can('packages', 'edit') && (
+                    <section className={`p-4 rounded-2xl border space-y-3 ${subCardBg}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                          <PackageIcon className="h-4 w-4 text-blue-500" />
+                          Package Details & Configuration
+                        </h3>
+                        {isMetaDirty && (
+                          <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            Edited — click Update Details to save
+                          </span>
+                        )}
                       </div>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-slate-500">Meal Plan</span>
-                      <select
-                        value={metaDraft.meal_plan}
-                        onChange={(e) => setMetaDraft((p) => ({ ...p, meal_plan: e.target.value }))}
-                        className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
-                      >
-                        {MEAL_PLANS.map((mp) => (
-                          <option key={mp} value={mp}>
-                            {mp}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-slate-500">Status</span>
-                      <div className="flex gap-1">
-                        <select
-                          value={metaDraft.status}
-                          onChange={(e) => setMetaDraft((p) => ({ ...p, status: e.target.value }))}
-                          className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
-                        >
-                          <option value="active">Active</option>
-                          <option value="draft">Draft</option>
-                          <option value="inactive">Inactive</option>
-                        </select>
-                        <button
-                          type="button"
-                          disabled={updateMut.isPending}
-                          onClick={async () => {
-                            try {
-                              await updateMut.mutateAsync({ id: detail.id, payload: metaDraft });
-                              addToast('Package details updated.', 'success');
-                            } catch (err: unknown) {
-                              addToast(err instanceof Error ? err.message : 'Update failed', 'error');
-                            }
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer"
-                        >
-                          Save
-                        </button>
-                      </div>
-                    </label>
-                  </div>
-                )}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
+                        <label className="sm:col-span-5 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Package Name *</span>
+                          <input
+                            value={metaDraft.name}
+                            onChange={(e) => setMetaDraft((p) => ({ ...p, name: e.target.value }))}
+                            placeholder="e.g. Goa Beach Retreat 4D/3N"
+                            className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                          />
+                        </label>
+                        <label className="sm:col-span-3 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Category</span>
+                          <select
+                            value={metaDraft.category}
+                            onChange={(e) => setMetaDraft((p) => ({ ...p, category: e.target.value as 'domestic' | 'international' }))}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            <option value="domestic">Domestic</option>
+                            <option value="international">International</option>
+                          </select>
+                        </label>
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Hotel Rating</span>
+                          <select
+                            value={metaDraft.hotel_category}
+                            onChange={(e) => setMetaDraft((p) => ({ ...p, hotel_category: e.target.value }))}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            {HOTEL_CATEGORIES.map((hc) => (
+                              <option key={hc} value={hc}>
+                                {hc.replace(/_/g, ' ').toUpperCase()}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Meal Plan</span>
+                          <select
+                            value={metaDraft.meal_plan}
+                            onChange={(e) => setMetaDraft((p) => ({ ...p, meal_plan: e.target.value }))}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            {MEAL_PLANS.map((mp) => (
+                              <option key={mp} value={mp}>
+                                {mp}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
 
-                {/* Day Builder */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Day-by-Day Itinerary ({detail.days.length} Days)
-                    </h3>
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Days *</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={90}
+                            value={metaDraft.duration_days}
+                            onChange={(e) =>
+                              setMetaDraft((p) => ({ ...p, duration_days: Math.max(1, Number(e.target.value) || 1) }))
+                            }
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Nights</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={90}
+                            value={metaDraft.duration_nights}
+                            onChange={(e) =>
+                              setMetaDraft((p) => ({ ...p, duration_nights: Math.max(0, Number(e.target.value) || 0) }))
+                            }
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="sm:col-span-4 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Workflow Status</span>
+                          <select
+                            value={metaDraft.status}
+                            onChange={(e) => setMetaDraft((p) => ({ ...p, status: e.target.value }))}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            <option value="active">Active</option>
+                            <option value="draft">Draft</option>
+                            <option value="inactive">Inactive</option>
+                          </select>
+                        </label>
+                        <div className="sm:col-span-4 flex items-end justify-end">
+                          <button
+                            type="button"
+                            disabled={updateMut.isPending}
+                            onClick={() => handleSavePackage(false)}
+                            className="w-full px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            {updateMut.isPending ? 'Updating...' : 'Update Details'}
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
+                {/* Section 2: Day-by-Day Itinerary */}
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Compass className="h-4 w-4 text-sky-500" />
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        Day-by-Day Itinerary ({detail.days.length} / {metaDraft.duration_days} Days)
+                      </h3>
+                    </div>
                     {editingDayId && (
                       <button
                         type="button"
                         onClick={() => resetDayForm(detail.days.length + 1)}
-                        className="text-xs text-blue-500 hover:underline cursor-pointer"
+                        className="text-xs font-semibold text-blue-500 hover:underline cursor-pointer"
                       >
                         Cancel Editing Day
                       </button>
@@ -904,81 +1118,114 @@ export default function PackagesView() {
                   {can('packages', 'edit') && (
                     <form
                       onSubmit={handleDaySubmit}
-                      className={`grid grid-cols-1 sm:grid-cols-4 gap-2 p-3.5 rounded-xl border text-xs ${subCardBg}`}
+                      className={`grid grid-cols-1 sm:grid-cols-12 gap-3 p-4 rounded-2xl border text-xs ${subCardBg}`}
                     >
-                      <input
-                        type="number"
-                        min={1}
-                        required
-                        disabled={Boolean(editingDayId)}
-                        value={dayNo}
-                        onChange={(e) => setDayNo(Number(e.target.value))}
-                        placeholder="Day #"
-                        className={`px-2.5 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                      />
-                      <select
-                        value={dayDestId}
-                        onChange={(e) => setDayDestId(e.target.value)}
-                        className={`px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      >
-                        <option value="">Destination (DB Master)</option>
-                        {destinations.map((dest) => (
-                          <option key={dest.id} value={dest.id}>
-                            {dest.name}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={dayHotelId}
-                        onChange={(e) => setDayHotelId(e.target.value)}
-                        className={`px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      >
-                        <option value="">Hotel Stay (DB Master)</option>
-                        {hotels.map((h) => (
-                          <option key={h.id} value={h.id}>
-                            {h.name} ({h.category})
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="submit"
-                        disabled={addDayMut.isPending || updateDayMut.isPending}
-                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
-                      >
-                        {editingDayId ? `Update Day ${dayNo}` : 'Add Day'}
-                      </button>
-                      <input
-                        required
-                        value={dayTitle}
-                        onChange={(e) => setDayTitle(e.target.value)}
-                        placeholder="Day Title (e.g. Srinagar - Pahalgam Transfer)"
-                        className={`sm:col-span-2 px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      />
-                      <input
-                        value={dayMeals}
-                        onChange={(e) => setDayMeals(e.target.value)}
-                        placeholder="Meals (e.g. Breakfast & Dinner)"
-                        className={`px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      />
-                      <input
-                        value={dayTransport}
-                        onChange={(e) => setDayTransport(e.target.value)}
-                        placeholder="Transport (e.g. Private Sedan)"
-                        className={`px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      />
-                      <input
-                        value={daySightseeing}
-                        onChange={(e) => setDaySightseeing(e.target.value)}
-                        placeholder="Key sightseeing points (optional)..."
-                        className={`sm:col-span-2 px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      />
-                      <input
-                        value={dayDesc}
-                        onChange={(e) => setDayDesc(e.target.value)}
-                        placeholder="Detailed day description..."
-                        className={`sm:col-span-2 px-2.5 py-1.5 rounded-lg border ${inputBg}`}
-                      />
+                      <label className="sm:col-span-2 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Day #</span>
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          disabled={Boolean(editingDayId)}
+                          value={dayNo}
+                          onChange={(e) => setDayNo(Number(e.target.value))}
+                          className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                        />
+                      </label>
+                      <label className="sm:col-span-5 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Destination</span>
+                        <select
+                          value={dayDestId}
+                          onChange={(e) => setDayDestId(e.target.value)}
+                          className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                        >
+                          <option value="">Select Destination (DB Master)</option>
+                          {destinations.map((dest) => (
+                            <option key={dest.id} value={dest.id}>
+                              {dest.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="sm:col-span-5 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Hotel Stay</span>
+                        <select
+                          value={dayHotelId}
+                          onChange={(e) => setDayHotelId(e.target.value)}
+                          className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                        >
+                          <option value="">Select Hotel Stay (DB Master)</option>
+                          {hotels.map((h) => (
+                            <option key={h.id} value={h.id}>
+                              {h.name} ({h.category})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="sm:col-span-6 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Day Title</span>
+                        <input
+                          value={dayTitle}
+                          onChange={(e) => setDayTitle(e.target.value)}
+                          placeholder="e.g. Arrival & North Goa Beach Transfer"
+                          className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                        />
+                      </label>
+                      <label className="sm:col-span-3 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Meals Included</span>
+                        <input
+                          value={dayMeals}
+                          onChange={(e) => setDayMeals(e.target.value)}
+                          placeholder="Breakfast & Dinner"
+                          className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                        />
+                      </label>
+                      <label className="sm:col-span-3 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Transfer / Vehicle</span>
+                        <input
+                          value={dayTransport}
+                          onChange={(e) => setDayTransport(e.target.value)}
+                          placeholder="Private Sedan Cab"
+                          className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                        />
+                      </label>
+
+                      <label className="sm:col-span-5 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Key Sightseeing Points</span>
+                        <input
+                          value={daySightseeing}
+                          onChange={(e) => setDaySightseeing(e.target.value)}
+                          placeholder="Optional highlights separated by commas..."
+                          className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                        />
+                      </label>
+                      <label className="sm:col-span-5 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">Detailed Day Notes</span>
+                        <input
+                          value={dayDesc}
+                          onChange={(e) => setDayDesc(e.target.value)}
+                          placeholder="Schedule, check-in notes, inclusions..."
+                          className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                        />
+                      </label>
+                      <div className="sm:col-span-2 flex items-end">
+                        <button
+                          type="submit"
+                          disabled={addDayMut.isPending || updateDayMut.isPending}
+                          className="w-full px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer inline-flex items-center justify-center gap-1"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {editingDayId ? `Update D${dayNo}` : 'Add Day'}
+                        </button>
+                      </div>
                     </form>
+                  )}
+
+                  {detail.days.length === 0 && (
+                    <div className={`p-4 rounded-2xl border border-dashed text-center text-xs text-slate-500 ${borderCls}`}>
+                      No itinerary days added yet. Use the form above to add Day 1 of {metaDraft.duration_days}.
+                    </div>
                   )}
 
                   {detail.days.map((d, idx) => (
@@ -1067,205 +1314,341 @@ export default function PackagesView() {
                       )}
                     </div>
                   ))}
-                </div>
+                </section>
 
-                {/* Costing & Pricing (only visible with packages.reveal) */}
+                {/* Section 3: Costing & Pricing (only visible with packages.reveal) */}
                 {canSeeCosts && (
-                  <div className={`space-y-3 pt-4 border-t ${borderCls}`}>
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Server-Side Costing, Supplier Lines & B2B / B2C Pricing
-                      </h3>
+                  <section className={`space-y-4 pt-4 border-t ${borderCls}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Calculator className="h-4 w-4 text-emerald-500" />
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                          Server-Side Costing, Supplier Lines & B2B / B2C Pricing ({(detail.services || []).length} Lines)
+                        </h3>
+                      </div>
                       {editingCostId && (
                         <button
                           type="button"
                           onClick={resetCostForm}
-                          className="text-xs text-blue-500 hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-blue-500 hover:underline cursor-pointer"
                         >
-                          Cancel Editing Line
+                          Cancel Editing Cost Line
                         </button>
                       )}
                     </div>
 
                     <form
                       onSubmit={handleCostSubmit}
-                      className={`grid grid-cols-2 sm:grid-cols-8 gap-2 p-3.5 rounded-xl border text-xs ${subCardBg}`}
+                      className={`p-4 rounded-2xl border space-y-3.5 text-xs ${subCardBg}`}
                     >
-                      <select
-                        value={svcType}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setSvcType(next);
-                          setSvcVendorRateId('');
-                          if (next === 'hotel') setSvcUnit('room');
-                          else if (next === 'transport') setSvcUnit('vehicle');
-                          else if (next === 'activity') setSvcUnit('pax');
-                        }}
-                        className={`px-2 py-1.5 rounded-lg border ${inputBg}`}
-                      >
-                        <option value="hotel">Hotel</option>
-                        <option value="transport">Transport</option>
-                        <option value="flight">Flight</option>
-                        <option value="activity">Activity</option>
-                        <option value="guide">Guide</option>
-                        <option value="visa">Visa</option>
-                        <option value="other">Other</option>
-                      </select>
-                      <select
-                        value={svcVendorId}
-                        onChange={(e) => {
-                          setSvcVendorId(e.target.value);
-                          setSvcVendorRateId('');
-                        }}
-                        className={`px-2 py-1.5 rounded-lg border ${inputBg}`}
-                      >
-                        <option value="">Vendor (Optional)</option>
-                        {vendors.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.name}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        required
-                        placeholder="Service Description"
-                        value={svcDesc}
-                        onChange={(e) => setSvcDesc(e.target.value)}
-                        className={`sm:col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
-                      />
-                      <input
-                        required
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder={svcType === 'hotel' ? 'Rooms' : svcType === 'transport' ? 'Vehicles' : svcType === 'activity' ? 'Adults' : 'Qty'}
-                        value={svcQty}
-                        onChange={(e) => setSvcQty(e.target.value)}
-                        title={svcType === 'hotel' ? 'Number of Rooms' : svcType === 'transport' ? 'Number of Vehicles' : svcType === 'activity' ? 'Adult Count / Qty' : 'Quantity (Rooms / Pax / Vehicles)'}
-                        className={`px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                      />
-                      <input
-                        required
-                        type="number"
-                        min={1}
-                        placeholder="Nights/Days"
-                        value={svcNights}
-                        onChange={(e) => setSvcNights(Number(e.target.value))}
-                        title={svcType === 'activity' ? 'Sessions / Days' : 'Nights / Days multiplier'}
-                        className={`px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                      />
-                      <input
-                        required
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder={svcType === 'hotel' ? 'Room/Night' : svcType === 'transport' ? 'Rate/Day' : svcType === 'activity' ? 'Adult Rate' : 'Unit Cost INR'}
-                        value={svcCost}
-                        onChange={(e) => setSvcCost(e.target.value)}
-                        title={svcType === 'hotel' ? 'Room Rate per Night' : svcType === 'transport' ? 'Vehicle Rate per Day / Trip' : svcType === 'activity' ? 'Adult Rate per Person/Ticket' : 'Unit Supplier Cost'}
-                        className={`px-2 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                      />
-                      <button
-                        type="submit"
-                        disabled={addCostMut.isPending || updateCostMut.isPending}
-                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
-                      >
-                        {editingCostId ? 'Update' : 'Add Cost'}
-                      </button>
-
-                      {svcType === 'hotel' && (
-                        <>
-                          <div className="col-span-2 sm:col-span-4">
-                            <select
-                              value={svcVendorRateId}
-                              onChange={(e) => {
-                                const rid = e.target.value;
-                                setSvcVendorRateId(rid);
-                                const found = hotelRates.find((r) => r.id === rid);
-                                if (found) {
-                                  setSvcVendorId(found.vendor_id);
-                                  setSvcHotelId(found.hotel_id || '');
-                                  setSvcRoomCategory(found.room_category || found.service || 'Deluxe Room');
-                                  if (found.meal_plan) setSvcMealPlan(found.meal_plan);
-                                  setSvcSeasonName(found.season_name || '');
-                                  setSvcCost(String(found.rate));
-                                  setSvcExtraRate(String(found.extra_person_rate || '0'));
-                                  setSvcCnbRate(String(found.child_without_bed_rate || '0'));
-                                  setSvcUnit('room');
-                                  const label = found.hotel?.name || found.vendor?.name || 'Hotel';
-                                  setSvcDesc(`${label} · ${found.room_category || found.service}${found.meal_plan ? ` (${found.meal_plan})` : ''}`);
-                                }
-                              }}
-                              className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
-                            >
-                              <option value="">Load from Supplier Hotel Room Rate...</option>
-                              {hotelRates
-                                .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
-                                .map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.hotel?.name || r.vendor?.name || 'Hotel'} — {r.room_category || r.service} ({r.meal_plan || 'Plan'}{r.season_name ? ` · ${r.season_name}` : ''}) | Rm: ₹{Number(r.rate)} · Ext: ₹{Number(r.extra_person_rate || 0)} · CNB: ₹{Number(r.child_without_bed_rate || 0)}
-                                  </option>
-                                ))}
-                            </select>
-                          </div>
-                          <input
-                            placeholder="Room Category (e.g. Deluxe Room)"
-                            value={svcRoomCategory}
-                            onChange={(e) => setSvcRoomCategory(e.target.value)}
-                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
-                          />
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <label className="sm:col-span-3 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Service Type</span>
                           <select
-                            value={svcMealPlan}
-                            onChange={(e) => setSvcMealPlan(e.target.value)}
-                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
+                            value={svcType}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setSvcType(next);
+                              setSvcVendorRateId('');
+                              if (next === 'hotel') {
+                                setSvcUnit('room');
+                                if (metaDraft.duration_nights || detail?.duration_nights) {
+                                  setSvcNights(Math.max(1, metaDraft.duration_nights || detail?.duration_nights || 1));
+                                }
+                              } else if (next === 'transport') {
+                                setSvcUnit('vehicle');
+                                if (metaDraft.duration_days || detail?.duration_days) {
+                                  setSvcNights(Math.max(1, metaDraft.duration_days || detail?.duration_days || 1));
+                                }
+                              } else if (next === 'activity') {
+                                setSvcUnit('pax');
+                                setSvcNights(1);
+                              }
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                           >
-                            {MEAL_PLANS.map((mp) => (
-                              <option key={mp} value={mp}>Meal: {mp}</option>
+                            <option value="hotel">Hotel</option>
+                            <option value="transport">Transport</option>
+                            <option value="flight">Flight</option>
+                            <option value="activity">Activity</option>
+                            <option value="guide">Guide</option>
+                            <option value="visa">Visa</option>
+                            <option value="other">Other</option>
+                          </select>
+                        </label>
+                        <label className="sm:col-span-4 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Vendor / Supplier (Optional)</span>
+                          <select
+                            value={svcVendorId}
+                            onChange={(e) => {
+                              setSvcVendorId(e.target.value);
+                              setSvcVendorRateId('');
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            <option value="">All Vendors / Direct Supplier</option>
+                            {vendors.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.name}
+                              </option>
                             ))}
                           </select>
+                        </label>
+                        <label className="sm:col-span-5 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">
+                            Service Description (Auto-filled if left blank)
+                          </span>
+                          <input
+                            placeholder={
+                              svcType === 'hotel'
+                                ? 'e.g. Resort Stay · Deluxe Room (CP)'
+                                : svcType === 'transport'
+                                ? 'e.g. Goa Airport & Sightseeing Cab'
+                                : 'Describe service line...'
+                            }
+                            value={svcDesc}
+                            onChange={(e) => setSvcDesc(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                          />
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-3">
+                        <label className="col-span-1 sm:col-span-2 space-y-1">
+                          <span className="block text-[10px] font-bold uppercase text-slate-500">
+                            {svcType === 'hotel' ? 'Rooms' : svcType === 'transport' ? 'Vehicles' : svcType === 'activity' ? 'Adults' : 'Qty'}
+                          </span>
+                          <input
+                            required
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={svcQty}
+                            onChange={(e) => setSvcQty(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="col-span-1 sm:col-span-2 space-y-1">
+                          <span className="block text-[10px] font-bold uppercase text-blue-600 dark:text-blue-400">
+                            {svcType === 'hotel' ? 'Nights' : svcType === 'transport' ? 'Days' : 'Sessions'}
+                            {svcType === 'hotel' && metaDraft.duration_nights > 0 ? ` (max ${metaDraft.duration_nights})` : ''}
+                          </span>
+                          <input
+                            required
+                            type="number"
+                            min={1}
+                            value={svcNights}
+                            onChange={(e) => setSvcNights(Number(e.target.value))}
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="col-span-1 sm:col-span-3 space-y-1">
+                          <span className="block text-[10px] font-bold uppercase text-slate-500">
+                            {svcType === 'hotel'
+                              ? 'Room / Night (INR)'
+                              : svcType === 'transport'
+                              ? 'Rate / Day (INR)'
+                              : svcType === 'activity'
+                              ? 'Adult Rate (INR)'
+                              : 'Unit Cost (INR)'}
+                          </span>
+                          <input
+                            required
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={svcCost}
+                            onChange={(e) => setSvcCost(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="col-span-1 sm:col-span-2 space-y-1">
+                          <span className="block text-[10px] font-bold uppercase text-slate-500">Unit</span>
+                          <select
+                            value={svcUnit}
+                            onChange={(e) => setSvcUnit(e.target.value)}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            <option value="room">room</option>
+                            <option value="pax">pax</option>
+                            <option value="vehicle">vehicle</option>
+                            <option value="ticket">ticket</option>
+                            <option value="unit">unit</option>
+                          </select>
+                        </label>
+                        <label className="col-span-2 sm:col-span-3 space-y-1">
+                          <span className="block text-[10px] font-bold uppercase text-slate-500">Tax Code (Optional)</span>
+                          <select
+                            value={svcTaxCodeId}
+                            onChange={(e) => setSvcTaxCodeId(e.target.value)}
+                            className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                          >
+                            <option value="">No Tax Code</option>
+                            {taxCodes.map((tc) => (
+                              <option key={tc.id} value={tc.id}>
+                                {tc.code} ({tc.rate}%)
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
 
-                          <div className="col-span-2">
-                            <span className="block text-[10px] text-slate-500 mb-0.5">Extra Persons</span>
-                            <input type="number" min={0} value={svcExtraPersons} onChange={(e) => setSvcExtraPersons(Number(e.target.value))} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                      {(svcType === 'hotel' || svcType === 'transport') && (() => {
+                        const liveDays = Math.max(1, Number(metaDraft.duration_days) || detail.duration_days || 1);
+                        const liveNights = Number(metaDraft.duration_nights ?? detail.duration_nights ?? 1);
+                        const suggested = svcType === 'hotel' ? Math.max(1, liveNights || 1) : liveDays;
+                        const label = svcType === 'hotel' ? 'night' : 'day';
+                        const options = Array.from(new Set([1, 2, 3, suggested, liveDays]))
+                          .filter((n) => n >= 1 && n <= Math.max(suggested, liveDays, 7))
+                          .sort((a, b) => a - b);
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="text-slate-500 font-medium">
+                              Suggested {label}s (from {liveDays}D/{liveNights}N package):
+                            </span>
+                            {options.map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                onClick={() => setSvcNights(n)}
+                                className={`px-2.5 py-0.5 rounded-lg border font-mono font-semibold cursor-pointer transition ${
+                                  Number(svcNights) === n
+                                    ? 'bg-blue-600 border-blue-600 text-white'
+                                    : n === suggested
+                                    ? 'border-blue-400 text-blue-600 dark:text-blue-400 bg-blue-500/10'
+                                    : 'border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-400'
+                                }`}
+                              >
+                                {n} {n === 1 ? label : `${label}s`}{n === suggested ? ' ★' : ''}
+                              </button>
+                            ))}
                           </div>
-                          <div className="col-span-2">
-                            <span className="block text-[10px] text-slate-500 mb-0.5">Extra Person / Night</span>
-                            <input type="number" step="0.01" min={0} value={svcExtraRate} onChange={(e) => setSvcExtraRate(e.target.value)} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
-                          </div>
-                          <div className="col-span-2">
-                            <span className="block text-[10px] text-slate-500 mb-0.5">Child w/o Bed</span>
-                            <input type="number" min={0} value={svcChildrenNoBed} onChange={(e) => setSvcChildrenNoBed(Number(e.target.value))} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
-                          </div>
-                          <div className="col-span-2">
-                            <span className="block text-[10px] text-slate-500 mb-0.5">CNB Rate / Night</span>
-                            <input type="number" step="0.01" min={0} value={svcCnbRate} onChange={(e) => setSvcCnbRate(e.target.value)} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
+                        );
+                      })()}
+
+                      {svcType === 'hotel' && (
+                        <div className={`p-3 rounded-xl border space-y-3 ${cardBg}`}>
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <label className="sm:col-span-6 space-y-1">
+                              <span className="text-[10px] font-bold uppercase text-slate-500">
+                                Load from Supplier Hotel Room Rate
+                              </span>
+                              <select
+                                value={svcVendorRateId}
+                                onChange={(e) => {
+                                  const rid = e.target.value;
+                                  setSvcVendorRateId(rid);
+                                  const found = hotelRates.find((r) => r.id === rid);
+                                  if (found) {
+                                    setSvcVendorId(found.vendor_id);
+                                    setSvcHotelId(found.hotel_id || '');
+                                    setSvcRoomCategory(found.room_category || found.service || 'Deluxe Room');
+                                    if (found.meal_plan) setSvcMealPlan(found.meal_plan);
+                                    setSvcSeasonName(found.season_name || '');
+                                    setSvcCost(String(found.rate));
+                                    setSvcExtraRate(String(found.extra_person_rate || '0'));
+                                    setSvcCnbRate(String(found.child_without_bed_rate || '0'));
+                                    setSvcUnit('room');
+                                    const label = found.hotel?.name || found.vendor?.name || 'Hotel';
+                                    setSvcDesc(
+                                      `${label} · ${found.room_category || found.service}${found.meal_plan ? ` (${found.meal_plan})` : ''}`
+                                    );
+                                  }
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                              >
+                                <option value="">
+                                  {hotelRates.filter((r) => !svcVendorId || r.vendor_id === svcVendorId).length === 0
+                                    ? 'No saved hotel rates yet (enter Room/Night above)'
+                                    : 'Select Supplier Hotel Room Rate...'}
+                                </option>
+                                {hotelRates
+                                  .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
+                                  .map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {r.hotel?.name || r.vendor?.name || 'Hotel'} — {r.room_category || r.service} (
+                                      {r.meal_plan || 'Plan'}
+                                      {r.season_name ? ` · ${r.season_name}` : ''}) | Rm: ₹{Number(r.rate)} · Ext: ₹
+                                      {Number(r.extra_person_rate || 0)} · CNB: ₹{Number(r.child_without_bed_rate || 0)}
+                                    </option>
+                                  ))}
+                              </select>
+                            </label>
+                            <label className="sm:col-span-3 space-y-1">
+                              <span className="text-[10px] font-bold uppercase text-slate-500">Room Category</span>
+                              <input
+                                placeholder="Deluxe Room"
+                                value={svcRoomCategory}
+                                onChange={(e) => setSvcRoomCategory(e.target.value)}
+                                className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                              />
+                            </label>
+                            <label className="sm:col-span-3 space-y-1">
+                              <span className="text-[10px] font-bold uppercase text-slate-500">Meal Plan</span>
+                              <select
+                                value={svcMealPlan}
+                                onChange={(e) => setSvcMealPlan(e.target.value)}
+                                className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                              >
+                                {MEAL_PLANS.map((mp) => (
+                                  <option key={mp} value={mp}>
+                                    Meal: {mp}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
                           </div>
 
-                          <div className="col-span-2 sm:col-span-8 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                            Per Night = ({Number(svcQty || 0)} × {formatINR(svcCost)}) + ({svcExtraPersons} × {formatINR(svcExtraRate)}) + ({svcChildrenNoBed} × {formatINR(svcCnbRate)}) ={' '}
-                            <strong>
-                              {formatINR(
-                                (Number(svcQty || 0) * Number(svcCost || 0) +
-                                  svcExtraPersons * Number(svcExtraRate || 0) +
-                                  svcChildrenNoBed * Number(svcCnbRate || 0))
-                              )}
-                            </strong>
-                            {' '}× {Math.max(1, svcNights)} Night(s) ={' '}
-                            <strong>
-                              {formatINR(
-                                (Number(svcQty || 0) * Number(svcCost || 0) +
-                                  svcExtraPersons * Number(svcExtraRate || 0) +
-                                  svcChildrenNoBed * Number(svcCnbRate || 0)) *
-                                  Math.max(1, svcNights)
-                              )}
-                            </strong>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold uppercase text-slate-500">Extra Persons</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={svcExtraPersons}
+                                onChange={(e) => setSvcExtraPersons(Number(e.target.value))}
+                                className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold uppercase text-slate-500">Extra Person / Night</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min={0}
+                                value={svcExtraRate}
+                                onChange={(e) => setSvcExtraRate(e.target.value)}
+                                className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold uppercase text-slate-500">Child w/o Bed</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={svcChildrenNoBed}
+                                onChange={(e) => setSvcChildrenNoBed(Number(e.target.value))}
+                                className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold uppercase text-slate-500">CNB Rate / Night</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min={0}
+                                value={svcCnbRate}
+                                onChange={(e) => setSvcCnbRate(e.target.value)}
+                                className={`w-full px-2.5 py-1.5 rounded-xl border font-mono ${inputBg}`}
+                              />
+                            </label>
                           </div>
-                        </>
+                        </div>
                       )}
 
                       {svcType === 'transport' && (
-                        <>
-                          <div className="col-span-2 sm:col-span-4">
+                        <div className={`p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-12 gap-3 ${cardBg}`}>
+                          <label className="sm:col-span-6 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Load from Supplier Transport Rate</span>
                             <select
                               value={svcVendorRateId}
                               onChange={(e) => {
@@ -1279,62 +1662,68 @@ export default function PackagesView() {
                                   setSvcCost(String(found.rate));
                                   setSvcUnit(found.pricing_unit === 'per_trip' ? 'unit' : 'vehicle');
                                   const label = found.vendor?.name || 'Transport';
-                                  setSvcDesc(`${label} · ${found.vehicle_category || found.service}${found.season_name ? ` (${found.season_name})` : ''}`);
+                                  setSvcDesc(
+                                    `${label} · ${found.vehicle_category || found.service}${found.season_name ? ` (${found.season_name})` : ''}`
+                                  );
                                 }
                               }}
-                              className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
+                              className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                             >
-                              <option value="">Load from Supplier Transport Rate...</option>
+                              <option value="">Select Supplier Transport Rate...</option>
                               {transportRates
                                 .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
                                 .map((r) => (
                                   <option key={r.id} value={r.id}>
-                                    {r.vendor?.name || 'Transport'} — {r.vehicle_category || r.service} ({r.season_name || 'Standard'}) | ₹{Number(r.rate)} {r.pricing_unit === 'per_trip' ? '/ trip' : '/ day'}
+                                    {r.vendor?.name || 'Transport'} — {r.vehicle_category || r.service} ({r.season_name || 'Standard'}) | ₹
+                                    {Number(r.rate)} {r.pricing_unit === 'per_trip' ? '/ trip' : '/ day'}
                                   </option>
                                 ))}
                             </select>
-                          </div>
-                          <input
-                            list="pkg-vehicle-categories"
-                            placeholder="Vehicle Category (e.g. Innova Crysta)"
-                            value={svcVehicleCategory}
-                            onChange={(e) => setSvcVehicleCategory(e.target.value)}
-                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
-                          />
-                          <datalist id="pkg-vehicle-categories">
-                            <option value="Swift Dzire / Etios" />
-                            <option value="Ertiga" />
-                            <option value="Toyota Innova" />
-                            <option value="Innova Crysta" />
-                            <option value="Toyota Fortuner" />
-                            <option value="Tempo Traveller 12 Seater" />
-                            <option value="Tempo Traveller 17 Seater" />
-                            <option value="Force Urbania" />
-                            <option value="Mini Bus 27 Seater" />
-                          </datalist>
-                          <input
-                            list="pkg-season-options"
-                            placeholder="Season (Off / Mid / Peak)"
-                            value={svcSeasonName}
-                            onChange={(e) => setSvcSeasonName(e.target.value)}
-                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
-                          />
-                          <datalist id="pkg-season-options">
-                            <option value="Off Season" />
-                            <option value="Mid Season" />
-                            <option value="Peak Season" />
-                            <option value="Standard" />
-                          </datalist>
-                          <div className="col-span-2 sm:col-span-8 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                            Transport = {Number(svcQty || 0)} Vehicle(s) × {formatINR(svcCost)} × {Math.max(1, svcNights)} Day(s)/Trip(s) ={' '}
-                            <strong>{formatINR(Number(svcQty || 0) * Number(svcCost || 0) * Math.max(1, svcNights))}</strong>
-                          </div>
-                        </>
+                          </label>
+                          <label className="sm:col-span-3 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Vehicle Category</span>
+                            <input
+                              list="pkg-vehicle-categories"
+                              placeholder="e.g. Innova Crysta"
+                              value={svcVehicleCategory}
+                              onChange={(e) => setSvcVehicleCategory(e.target.value)}
+                              className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                            />
+                            <datalist id="pkg-vehicle-categories">
+                              <option value="Swift Dzire / Etios" />
+                              <option value="Ertiga" />
+                              <option value="Toyota Innova" />
+                              <option value="Innova Crysta" />
+                              <option value="Toyota Fortuner" />
+                              <option value="Tempo Traveller 12 Seater" />
+                              <option value="Tempo Traveller 17 Seater" />
+                              <option value="Force Urbania" />
+                              <option value="Mini Bus 27 Seater" />
+                            </datalist>
+                          </label>
+                          <label className="sm:col-span-3 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Season</span>
+                            <input
+                              list="pkg-season-options"
+                              placeholder="Off / Mid / Peak"
+                              value={svcSeasonName}
+                              onChange={(e) => setSvcSeasonName(e.target.value)}
+                              className={`w-full px-3 py-2 rounded-xl border ${inputBg}`}
+                            />
+                            <datalist id="pkg-season-options">
+                              <option value="Off Season" />
+                              <option value="Mid Season" />
+                              <option value="Peak Season" />
+                              <option value="Standard" />
+                            </datalist>
+                          </label>
+                        </div>
                       )}
 
                       {svcType === 'activity' && (
-                        <>
-                          <div className="col-span-2 sm:col-span-4">
+                        <div className={`p-3 rounded-xl border grid grid-cols-2 sm:grid-cols-12 gap-3 ${cardBg}`}>
+                          <label className="col-span-2 sm:col-span-6 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Load from Supplier Activity Rate</span>
                             <select
                               value={svcVendorRateId}
                               onChange={(e) => {
@@ -1348,73 +1737,121 @@ export default function PackagesView() {
                                   setSvcChildRate(String(found.child_rate || '0'));
                                   setSvcUnit(found.pricing_unit === 'per_ticket' ? 'ticket' : 'pax');
                                   const label = found.vendor?.name || 'Activity';
-                                  setSvcDesc(`${label} · ${found.activity_name || found.service}${found.season_name ? ` (${found.season_name})` : ''}`);
+                                  setSvcDesc(
+                                    `${label} · ${found.activity_name || found.service}${found.season_name ? ` (${found.season_name})` : ''}`
+                                  );
                                 }
                               }}
-                              className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
+                              className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                             >
-                              <option value="">Load from Supplier Activity Rate...</option>
+                              <option value="">Select Supplier Activity Rate...</option>
                               {activityRates
                                 .filter((r) => !svcVendorId || r.vendor_id === svcVendorId)
                                 .map((r) => (
                                   <option key={r.id} value={r.id}>
-                                    {r.vendor?.name || 'Activity'} — {r.activity_name || r.service} ({r.season_name || 'Standard'}) | Adult: ₹{Number(r.rate)} · Child: ₹{Number(r.child_rate || 0)}
+                                    {r.vendor?.name || 'Activity'} — {r.activity_name || r.service} ({r.season_name || 'Standard'}) | Adult: ₹
+                                    {Number(r.rate)} · Child: ₹{Number(r.child_rate || 0)}
                                   </option>
                                 ))}
                             </select>
-                          </div>
-                          <input
-                            list="pkg-season-options"
-                            placeholder="Season (Optional)"
-                            value={svcSeasonName}
-                            onChange={(e) => setSvcSeasonName(e.target.value)}
-                            className={`col-span-2 px-2 py-1.5 rounded-lg border ${inputBg}`}
-                          />
-                          <div className="col-span-1">
-                            <span className="block text-[10px] text-slate-500 mb-0.5">Child Count</span>
-                            <input type="number" min={0} value={svcChildCount} onChange={(e) => setSvcChildCount(Number(e.target.value))} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
-                          </div>
-                          <div className="col-span-1">
-                            <span className="block text-[10px] text-slate-500 mb-0.5">Child Rate</span>
-                            <input type="number" step="0.01" min={0} value={svcChildRate} onChange={(e) => setSvcChildRate(e.target.value)} className={`w-full px-2 py-1 rounded-lg border font-mono ${inputBg}`} />
-                          </div>
-                          <div className="col-span-2 sm:col-span-8 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                            Per Session = ({Number(svcQty || 0)} Adults × {formatINR(svcCost)}) + ({svcChildCount} Children × {formatINR(svcChildRate)}) ={' '}
-                            <strong>{formatINR(Number(svcQty || 0) * Number(svcCost || 0) + svcChildCount * Number(svcChildRate || 0))}</strong>
-                            {' '}× {Math.max(1, svcNights)} Session(s) ={' '}
-                            <strong>{formatINR((Number(svcQty || 0) * Number(svcCost || 0) + svcChildCount * Number(svcChildRate || 0)) * Math.max(1, svcNights))}</strong>
-                          </div>
-                        </>
+                          </label>
+                          <label className="col-span-2 sm:col-span-2 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Season</span>
+                            <input
+                              list="pkg-season-options"
+                              placeholder="Optional"
+                              value={svcSeasonName}
+                              onChange={(e) => setSvcSeasonName(e.target.value)}
+                              className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
+                            />
+                          </label>
+                          <label className="col-span-1 sm:col-span-2 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Child Count</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={svcChildCount}
+                              onChange={(e) => setSvcChildCount(Number(e.target.value))}
+                              className={`w-full px-2.5 py-2 rounded-xl border font-mono ${inputBg}`}
+                            />
+                          </label>
+                          <label className="col-span-1 sm:col-span-2 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-slate-500">Child Rate</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              value={svcChildRate}
+                              onChange={(e) => setSvcChildRate(e.target.value)}
+                              className={`w-full px-2.5 py-2 rounded-xl border font-mono ${inputBg}`}
+                            />
+                          </label>
+                        </div>
                       )}
 
-                      <div className="col-span-2 sm:col-span-4">
-                        <select
-                          value={svcUnit}
-                          onChange={(e) => setSvcUnit(e.target.value)}
-                          className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
+                      {/* Live Formula & Add/Update Line CTA */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                          {svcType === 'hotel' ? (
+                            <>
+                              Per Night = ({Number(svcQty || 0)} × {formatINR(svcCost)}) + ({svcExtraPersons} × {formatINR(svcExtraRate)}) + ({svcChildrenNoBed} × {formatINR(svcCnbRate)}) ={' '}
+                              <strong>
+                                {formatINR(
+                                  Number(svcQty || 0) * Number(svcCost || 0) +
+                                    svcExtraPersons * Number(svcExtraRate || 0) +
+                                    svcChildrenNoBed * Number(svcCnbRate || 0)
+                                )}
+                              </strong>{' '}
+                              × {Math.max(1, svcNights)} Night(s) ={' '}
+                              <strong>
+                                {formatINR(
+                                  (Number(svcQty || 0) * Number(svcCost || 0) +
+                                    svcExtraPersons * Number(svcExtraRate || 0) +
+                                    svcChildrenNoBed * Number(svcCnbRate || 0)) *
+                                    Math.max(1, svcNights)
+                                )}
+                              </strong>
+                            </>
+                          ) : svcType === 'activity' ? (
+                            <>
+                              Per Session = ({Number(svcQty || 0)} Adults × {formatINR(svcCost)}) + ({svcChildCount} Children × {formatINR(svcChildRate)}) ={' '}
+                              <strong>{formatINR(Number(svcQty || 0) * Number(svcCost || 0) + svcChildCount * Number(svcChildRate || 0))}</strong> ×{' '}
+                              {Math.max(1, svcNights)} Session(s) ={' '}
+                              <strong>
+                                {formatINR((Number(svcQty || 0) * Number(svcCost || 0) + svcChildCount * Number(svcChildRate || 0)) * Math.max(1, svcNights))}
+                              </strong>
+                            </>
+                          ) : (
+                            <>
+                              Line Total = {Number(svcQty || 0)} {svcUnit || 'unit'} × {formatINR(svcCost)} × {Math.max(1, svcNights)}{' '}
+                              {svcType === 'transport' ? 'Day(s)' : 'Unit(s)'} ={' '}
+                              <strong>{formatINR(Number(svcQty || 0) * Number(svcCost || 0) * Math.max(1, svcNights))}</strong>
+                            </>
+                          )}
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={addCostMut.isPending || updateCostMut.isPending}
+                          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer inline-flex items-center gap-1.5 shrink-0"
                         >
-                          <option value="room">Unit: room</option>
-                          <option value="pax">Unit: pax</option>
-                          <option value="vehicle">Unit: vehicle</option>
-                          <option value="ticket">Unit: ticket</option>
-                          <option value="unit">Unit: unit</option>
-                        </select>
-                      </div>
-                      <div className="col-span-2 sm:col-span-4">
-                        <select
-                          value={svcTaxCodeId}
-                          onChange={(e) => setSvcTaxCodeId(e.target.value)}
-                          className={`w-full px-2 py-1.5 rounded-lg border ${inputBg}`}
-                        >
-                          <option value="">Tax Code (Optional)</option>
-                          {taxCodes.map((tc) => (
-                            <option key={tc.id} value={tc.id}>
-                              {tc.code} ({tc.rate}%)
-                            </option>
-                          ))}
-                        </select>
+                          <Plus className="h-3.5 w-3.5" />
+                          {editingCostId
+                            ? updateCostMut.isPending
+                              ? 'Updating Line...'
+                              : 'Update Cost Line'
+                            : addCostMut.isPending
+                            ? 'Adding...'
+                            : 'Add Cost Line'}
+                        </button>
                       </div>
                     </form>
+
+                    {(detail.services || []).length === 0 && (
+                      <div className={`p-4 rounded-2xl border border-dashed text-center text-xs text-slate-500 ${borderCls}`}>
+                        No supplier service lines added yet. Enter Room / Vehicle / Activity rates above and click{' '}
+                        <strong>+ Add Cost Line</strong> to compute Supplier Base Cost.
+                      </div>
+                    )}
 
                     {(detail.services || []).map((s) => (
                       <div
@@ -1478,97 +1915,145 @@ export default function PackagesView() {
                       </div>
                     ))}
 
-                    <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2 p-3.5 rounded-xl border text-xs ${subCardBg}`}>
-                      <label className="space-y-1">
-                        <span className="text-[10px] font-bold uppercase text-slate-500">Gross Markup (INR)</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={markup}
-                          onChange={(e) => setMarkup(e.target.value)}
-                          className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-[10px] font-bold uppercase text-slate-500">Promo Discount (INR)</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={discount}
-                          onChange={(e) => setDiscount(e.target.value)}
-                          className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-[10px] font-bold uppercase text-slate-500">B2B Commission (INR)</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={commission}
-                          onChange={(e) => setCommission(e.target.value)}
-                          className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${inputBg}`}
-                        />
-                      </label>
-                      <div className="flex items-end">
-                        <button
-                          type="button"
-                          disabled={calcMut.isPending}
-                          onClick={async () => {
-                            try {
-                              await calcMut.mutateAsync({
-                                id: detail.id,
-                                payload: {
-                                  ...(markup !== '' ? { markup } : {}),
-                                  ...(discount !== '' ? { discount } : {}),
-                                  ...(commission !== '' ? { commission } : {}),
-                                },
-                              });
-                              addToast('Calculated & persisted via server bcmath.', 'success');
-                            } catch (err: unknown) {
-                              addToast(err instanceof Error ? err.message : 'Calculation failed', 'error');
-                            }
-                          }}
-                          className="w-full px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <Calculator className="h-3.5 w-3.5" /> Calculate
-                        </button>
+                    {hasDraftCostInput && (
+                      <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>
+                          You have unsaved entries in the cost line form above — click <strong>+ Add Cost Line</strong> (or{' '}
+                          <strong>Update Cost Line</strong>) to include them in Supplier Base Cost.
+                        </span>
                       </div>
+                    )}
+
+                    <div className={`p-4 rounded-2xl border space-y-3 ${subCardBg}`}>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Gross Markup (INR)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={markup}
+                            onChange={(e) => setMarkup(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Promo Discount (INR)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={discount}
+                            onChange={(e) => setDiscount(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">B2B Commission (INR)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={commission}
+                            onChange={(e) => setCommission(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                          />
+                        </label>
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            disabled={calcMut.isPending}
+                            onClick={async () => {
+                              try {
+                                await calcMut.mutateAsync({
+                                  id: detail.id,
+                                  payload: {
+                                    ...(markup !== '' ? { markup } : {}),
+                                    ...(discount !== '' ? { discount } : {}),
+                                    ...(commission !== '' ? { commission } : {}),
+                                  },
+                                });
+                                addToast('Pricing calculated & saved.', 'success');
+                              } catch (err: unknown) {
+                                addToast(err instanceof Error ? err.message : 'Calculation failed', 'error');
+                              }
+                            }}
+                            className="w-full px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Calculator className="h-3.5 w-3.5" />
+                            {calcMut.isPending ? 'Calculating...' : 'Calculate & Save'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {detail.totals && (() => {
+                        const base = Number(detail.totals.base_cost || 0);
+                        const mk = Number(markup || 0);
+                        const disc = Number(discount || 0);
+                        const comm = Number(commission || 0);
+                        const floored = base + mk - disc - comm < 0;
+                        return floored || (detail.services || []).length === 0 ? (
+                          <div className="flex items-start gap-2 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-700 dark:text-amber-300">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                            <span>
+                              {(detail.services || []).length === 0 && (
+                                <>
+                                  <strong>Supplier Base Cost is ₹0.00</strong> because no cost lines have been added yet.{' '}
+                                </>
+                              )}
+                              {floored && (
+                                <>
+                                  Discount + Commission ({formatINR(disc + comm)}) exceeds Base Cost + Markup (
+                                  {formatINR(base + mk)}), so B2B Partner Net floors at <strong>₹0.00</strong>.
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ) : null;
+                      })()}
                     </div>
 
                     {detail.totals && (
-                      <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl border text-xs ${subCardBg}`}>
-                        <div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">Supplier Base Cost</div>
-                          <MoneyText value={detail.totals.base_cost} className="font-bold text-sm font-mono" />
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                            <Building2 className="h-3 w-3 text-indigo-500" /> B2B Partner Net
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                          <div className={`p-3.5 rounded-2xl border ${subCardBg}`}>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">Supplier Base Cost</div>
+                            <MoneyText value={detail.totals.base_cost} className="font-bold text-base font-mono mt-1 block" />
                           </div>
-                          <MoneyText
-                            value={detail.totals.selling_price}
-                            className="font-bold text-sm font-mono text-emerald-600 dark:text-emerald-400"
-                          />
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                            <Compass className="h-3 w-3 text-sky-500" /> B2C Retail Rate
+                          <div className={`p-3.5 rounded-2xl border ${subCardBg}`}>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                              <Building2 className="h-3 w-3 text-indigo-500" /> B2B Partner Net
+                            </div>
+                            <MoneyText
+                              value={detail.totals.selling_price}
+                              className="font-bold text-base font-mono text-emerald-600 dark:text-emerald-400 mt-1 block"
+                            />
                           </div>
-                          <MoneyText
-                            value={b2cRetailPreview}
-                            className="font-bold text-sm font-mono text-blue-600 dark:text-blue-400"
-                          />
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">Net Margin</div>
-                          <div className="font-bold text-sm font-mono text-indigo-600 dark:text-indigo-400">
-                            {formatINR(detail.totals.gross_margin)} ({detail.totals.margin_percent ?? '0.00'}%)
+                          <div className={`p-3.5 rounded-2xl border ${subCardBg}`}>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                              <Compass className="h-3 w-3 text-sky-500" /> B2C Retail Rate
+                            </div>
+                            <MoneyText
+                              value={b2cRetailPreview}
+                              className="font-bold text-base font-mono text-blue-600 dark:text-blue-400 mt-1 block"
+                            />
+                          </div>
+                          <div className={`p-3.5 rounded-2xl border ${subCardBg}`}>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">Net Margin</div>
+                            <div className="font-bold text-base font-mono text-indigo-600 dark:text-indigo-400 mt-1">
+                              {formatINR(detail.totals.gross_margin)} ({detail.totals.margin_percent ?? '0.00'}%)
+                            </div>
                           </div>
                         </div>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 px-1">
+                          Formula: Base ({formatINR(detail.totals.base_cost)}) + Markup ({formatINR(detail.totals.markup)}) − Discount ({formatINR(detail.totals.discount)}) − Commission ({formatINR(detail.totals.commission)}) = B2B Partner Net ({formatINR(detail.totals.selling_price)}) · B2C Retail = B2B Net + Commission.
+                        </p>
                       </div>
                     )}
-                  </div>
+                  </section>
                 )}
+                </div>
               </>
             )}
           </div>

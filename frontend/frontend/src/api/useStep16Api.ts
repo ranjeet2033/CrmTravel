@@ -115,10 +115,14 @@ export interface SupportTicketRecord {
   messages: Array<{ id: string; sender_type: string; body: string; created_at: string }>;
 }
 
+export const UNLINKED_AGENT_MESSAGE =
+  'Your B2B agent account is not linked to an active travel agency. Please contact your administrator to complete account linking.';
+
 export function useB2bDashboardQuery() {
   return useQuery({
     queryKey: ['b2b-dashboard'],
     queryFn: () => apiRequest<{ data: B2bDashboardData }>('/portal/agent/dashboard'),
+    retry: (failureCount, err) => ((err as { status?: number })?.status === 403 ? false : failureCount < 2),
   });
 }
 
@@ -148,7 +152,18 @@ export function useB2bEnquiriesQuery() {
 export function useCreateB2bEnquiryMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { contact_name: string; mobile: string; email?: string; travel_start?: string; travel_end?: string; adults: number; special_requirements?: string }) =>
+    mutationFn: (payload: {
+      contact_name: string;
+      mobile: string;
+      email?: string;
+      travel_start?: string;
+      travel_end?: string;
+      adults: number;
+      children?: number;
+      infants?: number;
+      budget?: number;
+      special_requirements?: string;
+    }) =>
       apiRequest('/portal/agent/enquiries', { method: 'POST', body: JSON.stringify(payload) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2b-enquiries'] }),
   });
@@ -224,6 +239,7 @@ export function useB2bProfileQuery() {
   return useQuery({
     queryKey: ['b2b-profile'],
     queryFn: () => apiRequest<{ data: B2bProfileData }>('/portal/agent/profile'),
+    retry: (failureCount, err) => ((err as { status?: number })?.status === 403 ? false : failureCount < 2),
   });
 }
 

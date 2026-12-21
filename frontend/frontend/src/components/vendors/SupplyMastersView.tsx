@@ -43,13 +43,17 @@ export default function SupplyMastersView() {
   const [hotelVendor, setHotelVendor] = useState('');
   const [hotelCat, setHotelCat] = useState('4_star');
   const [rateHotelId, setRateHotelId] = useState<string | null>(null);
-  const [hRateMode, setHRateMode] = useState<'matrix' | 'single'>('matrix');
+  const [hRateMode, setHRateMode] = useState<'matrix' | 'single' | 'service'>('matrix');
   const [hRoomCat, setHRoomCat] = useState('Deluxe Room');
   const [hSeasonName, setHSeasonName] = useState('');
   const [hMealPlan, setHMealPlan] = useState<'EP' | 'CP' | 'MAP' | 'AP'>('CP');
   const [hRoomRate, setHRoomRate] = useState('');
   const [hExtraRate, setHExtraRate] = useState('');
   const [hCnbRate, setHCnbRate] = useState('');
+  const [hSvcName, setHSvcName] = useState('Candle Light Dinner');
+  const [hSvcUnit, setHSvcUnit] = useState<'per_unit' | 'per_couple' | 'per_event' | 'per_person' | 'per_day' | 'per_night'>('per_couple');
+  const [hSvcRate, setHSvcRate] = useState('');
+  const [hSvcChildRate, setHSvcChildRate] = useState('');
   const [hRateFrom, setHRateFrom] = useState(() => toLocalDateInputValue(0));
   const [hRateTo, setHRateTo] = useState('');
   const [hMatrix, setHMatrix] = useState<Record<'EP' | 'CP' | 'MAP' | 'AP', { rate: string; extra: string; cwob: string }>>({
@@ -344,7 +348,7 @@ export default function SupplyMastersView() {
                           onClick={() => setRateHotelId(rateHotelId === h.id ? null : h.id)}
                           className="px-2.5 py-1 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[11px] font-semibold hover:bg-blue-600/25 cursor-pointer"
                         >
-                          {rateHotelId === h.id ? 'Close Rate Form' : '+ Room Rate'}
+                          {rateHotelId === h.id ? 'Close Rate Form' : '+ Room / Service Rate'}
                         </button>
                       )}
                     </div>
@@ -356,6 +360,30 @@ export default function SupplyMastersView() {
                         onSubmit={async (e) => {
                           e.preventDefault();
                           try {
+                            if (hRateMode === 'service') {
+                              if (!hSvcName.trim() || Number(hSvcRate || 0) <= 0) {
+                                addToast('Enter a hotel service name and valid rate.', 'error');
+                                return;
+                              }
+                              await addHotelRateMut.mutateAsync({
+                                id: h.vendor_id,
+                                payload: {
+                                  rate_type: 'activity',
+                                  hotel_id: h.id,
+                                  activity_name: hSvcName.trim(),
+                                  season_name: hSeasonName.trim() || null,
+                                  pricing_unit: hSvcUnit,
+                                  rate: hSvcRate,
+                                  child_rate: hSvcChildRate || '0',
+                                  effective_from: hRateFrom,
+                                  effective_to: hRateTo || null,
+                                },
+                              });
+                              setHSvcRate('');
+                              setHSvcChildRate('');
+                              addToast(`Saved "${hSvcName.trim()}" service rate for ${h.name}.`, 'success');
+                              return;
+                            }
                             if (hRateMode === 'matrix') {
                               const batch = PLANS.filter((p) => Number(hMatrix[p].rate || 0) > 0).map((p) => ({
                                 rate_type: 'hotel' as const,
@@ -414,22 +442,48 @@ export default function SupplyMastersView() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              required
-                              list="hotel-room-cats"
-                              placeholder="Room (e.g. Deluxe Room)"
-                              value={hRoomCat}
-                              onChange={(e) => setHRoomCat(e.target.value)}
-                              className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
-                            />
-                            <datalist id="hotel-room-cats">
-                              <option value="Standard Room" />
-                              <option value="Deluxe Room" />
-                              <option value="Super Deluxe Room" />
-                              <option value="Family Inter-Connected" />
-                              <option value="Suite Room" />
-                              <option value="Executive Suite" />
-                            </datalist>
+                            {hRateMode === 'service' ? (
+                              <>
+                                <input
+                                  required
+                                  list="hotel-service-presets"
+                                  placeholder="Service (e.g. Candle Light Dinner)"
+                                  value={hSvcName}
+                                  onChange={(e) => setHSvcName(e.target.value)}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-xs min-w-[210px] ${inputBg}`}
+                                />
+                                <datalist id="hotel-service-presets">
+                                  <option value="Candle Light Dinner" />
+                                  <option value="Room Decoration" />
+                                  <option value="Honeymoon Bed Decoration" />
+                                  <option value="Conference Arrangements" />
+                                  <option value="Musical Concert" />
+                                  <option value="Gala Dinner" />
+                                  <option value="Cake / Floral Arrangement" />
+                                  <option value="Bonfire & Music" />
+                                  <option value="Airport Pick-up & Drop" />
+                                </datalist>
+                              </>
+                            ) : (
+                              <>
+                                <input
+                                  required
+                                  list="hotel-room-cats"
+                                  placeholder="Room (e.g. Deluxe Room)"
+                                  value={hRoomCat}
+                                  onChange={(e) => setHRoomCat(e.target.value)}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
+                                />
+                                <datalist id="hotel-room-cats">
+                                  <option value="Standard Room" />
+                                  <option value="Deluxe Room" />
+                                  <option value="Super Deluxe Room" />
+                                  <option value="Family Inter-Connected" />
+                                  <option value="Suite Room" />
+                                  <option value="Executive Suite" />
+                                </datalist>
+                              </>
+                            )}
                             <input
                               placeholder="Season (optional)"
                               value={hSeasonName}
@@ -437,17 +491,54 @@ export default function SupplyMastersView() {
                               className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
                             />
                           </div>
-                          <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-[10px] font-semibold">
+                          <div className="inline-flex flex-wrap rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-[10px] font-semibold">
                             <button type="button" onClick={() => setHRateMode('matrix')} className={`px-2 py-1 cursor-pointer ${hRateMode === 'matrix' ? 'bg-blue-600 text-white' : 'text-slate-500'}`}>
                               EP/CP/MAP/AP Matrix
                             </button>
                             <button type="button" onClick={() => setHRateMode('single')} className={`px-2 py-1 cursor-pointer ${hRateMode === 'single' ? 'bg-blue-600 text-white' : 'text-slate-500'}`}>
-                              Single Row
+                              Single Room
+                            </button>
+                            <button type="button" onClick={() => setHRateMode('service')} className={`px-2 py-1 cursor-pointer ${hRateMode === 'service' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`}>
+                              Hotel Service / Event
                             </button>
                           </div>
                         </div>
 
-                        {hRateMode === 'matrix' ? (
+                        {hRateMode === 'service' ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <select
+                              value={hSvcUnit}
+                              onChange={(e) => setHSvcUnit(e.target.value as typeof hSvcUnit)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
+                            >
+                              <option value="per_couple">Per Couple</option>
+                              <option value="per_unit">Flat / Per Setup</option>
+                              <option value="per_event">Per Event</option>
+                              <option value="per_person">Per Person</option>
+                              <option value="per_day">Per Day</option>
+                              <option value="per_night">Per Night</option>
+                            </select>
+                            <input
+                              required
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="Service Rate (INR)"
+                              value={hSvcRate}
+                              onChange={(e) => setHSvcRate(e.target.value)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono ${inputBg}`}
+                            />
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="Child Rate (Optional)"
+                              value={hSvcChildRate}
+                              onChange={(e) => setHSvcChildRate(e.target.value)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono ${inputBg}`}
+                            />
+                          </div>
+                        ) : hRateMode === 'matrix' ? (
                           <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
                             <table className="w-full text-[11px]">
                               <thead className="bg-slate-100 dark:bg-slate-800/80">
@@ -527,8 +618,8 @@ export default function SupplyMastersView() {
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           <input required type="date" value={hRateFrom} onChange={(e) => setHRateFrom(e.target.value)} className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`} />
                           <input type="date" min={hRateFrom || undefined} value={hRateTo} onChange={(e) => setHRateTo(e.target.value)} className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`} />
-                          <button type="submit" disabled={addHotelRateMut.isPending || addHotelRateBatchMut.isPending} className="col-span-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-500 cursor-pointer">
-                            {hRateMode === 'matrix' ? 'Save 4-Plan Tariff Matrix' : 'Save Rate'}
+                          <button type="submit" disabled={addHotelRateMut.isPending || addHotelRateBatchMut.isPending} className={`col-span-2 px-3 py-1.5 rounded-lg text-white font-semibold cursor-pointer ${hRateMode === 'service' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-blue-600 hover:bg-blue-500'}`}>
+                            {hRateMode === 'matrix' ? 'Save 4-Plan Tariff Matrix' : hRateMode === 'service' ? 'Save Service Rate' : 'Save Room Rate'}
                           </button>
                         </div>
                       </form>
@@ -537,15 +628,30 @@ export default function SupplyMastersView() {
 
                     {(h.rates || []).length > 0 && (() => {
                       const PLANS = ['EP', 'CP', 'MAP', 'AP'] as const;
+                      const isServiceRate = (r: VendorRateRecord) => r.rate_type === 'activity' || Boolean(r.activity_name);
+                      const roomRates = (h.rates || []).filter((r) => !isServiceRate(r));
+                      const serviceRates = (h.rates || []).filter(isServiceRate);
+                      const unitLabelMap: Record<string, string> = {
+                        per_couple: 'Per Couple',
+                        per_unit: 'Flat / Setup',
+                        per_event: 'Per Event',
+                        per_person: 'Per Person',
+                        per_ticket: 'Per Ticket',
+                        per_day: 'Per Day',
+                        per_night: 'Per Night',
+                        per_trip: 'Per Trip',
+                      };
                       const grouped: Record<string, { label: string; season?: string; plans: Partial<Record<'EP' | 'CP' | 'MAP' | 'AP', VendorRateRecord>> }> = {};
-                      for (const r of h.rates || []) {
+                      for (const r of roomRates) {
                         const key = `${r.room_category || r.service}__${r.season_name || ''}`;
                         if (!grouped[key]) grouped[key] = { label: r.room_category || r.service, season: r.season_name || undefined, plans: {} };
                         const p = (r.meal_plan as 'EP' | 'CP' | 'MAP' | 'AP') || 'EP';
                         grouped[key].plans[p] = r;
                       }
                       return (
-                      <div className="pt-1.5 space-y-2 border-t border-slate-200/70 dark:border-slate-800/70">
+                      <div className="pt-1.5 space-y-2.5 border-t border-slate-200/70 dark:border-slate-800/70">
+                        {roomRates.length > 0 && (
+                        <>
                         <div className="overflow-x-auto">
                           <table className="w-full text-[11px]">
                             <thead className={mutedText}>
@@ -581,7 +687,7 @@ export default function SupplyMastersView() {
                             </tbody>
                           </table>
                         </div>
-                        {(h.rates || []).map((r) => (
+                        {roomRates.map((r) => (
                           <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                             <span>
                               <strong className="font-sans">{r.room_category || r.service}</strong>
@@ -606,6 +712,48 @@ export default function SupplyMastersView() {
                             )}
                           </div>
                         ))}
+                        </>
+                        )}
+
+                        {serviceRates.length > 0 && (
+                          <div className={`space-y-1.5 ${roomRates.length > 0 ? 'pt-2 border-t border-slate-200/70 dark:border-slate-800/70' : ''}`}>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                              Hotel Services &amp; Events ({serviceRates.length})
+                            </div>
+                            {serviceRates.map((r) => (
+                              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                                <span>
+                                  <strong className="font-sans">{r.activity_name || r.service}</strong>
+                                  {r.season_name ? <span className="ml-1 text-[10px] text-amber-500 font-sans">[{r.season_name}]</span> : null}
+                                  {' — '}
+                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{formatINR(r.rate)}</span>
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[9px] font-sans font-semibold">
+                                    {unitLabelMap[r.pricing_unit || 'per_unit'] || r.pricing_unit}
+                                  </span>
+                                  {Number(r.child_rate || 0) > 0 && (
+                                    <span className="ml-1.5 text-[10px] text-slate-400">Child: {formatINR(r.child_rate || 0)}</span>
+                                  )}
+                                </span>
+                                {can('suppliers', 'edit') && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await deleteHotelRateMut.mutateAsync({ vendorId: h.vendor_id, rateId: r.id });
+                                        addToast('Hotel service rate deleted.', 'info');
+                                      } catch (err: unknown) {
+                                        addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                                      }
+                                    }}
+                                    className="text-rose-500 hover:underline cursor-pointer font-sans"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       );
                     })()}

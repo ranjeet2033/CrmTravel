@@ -211,6 +211,29 @@ export function useCreateAgentLoginMutation() {
   });
 }
 
+export function useLinkAgentUserMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: { user_id: string; portal_role?: string } }) =>
+      apiRequest(`/agents/${id}/link-user`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['agents', vars.id] }),
+  });
+}
+
+export function useUnlinkAgentUserMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ agentId, linkId }: { agentId: string; linkId: string }) =>
+      apiRequest(`/agents/${agentId}/user-links/${linkId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (_, vars) => qc.invalidateQueries({ queryKey: ['agents', vars.agentId] }),
+  });
+}
+
 export function useAddAgentRateMutation() {
   const qc = useQueryClient();
   return useMutation({

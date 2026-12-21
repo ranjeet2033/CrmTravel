@@ -164,88 +164,7 @@ class QuotationController extends Controller
                     ]);
                 }
             } elseif ($pkg) {
-                // X-10: Snapshot package services at creation time so package edits never alter this quote
-                foreach ($pkg->services as $svc) {
-                    $hasRoomBreakdown = $svc->room_category !== null
-                        || $svc->vendor_rate_id !== null
-                        || (int) ($svc->extra_persons ?? 0) > 0
-                        || (int) ($svc->children_no_bed ?? 0) > 0;
-                    $hasTransportBreakdown = strtolower($svc->service_type) === 'transport'
-                        && ($svc->vehicle_category !== null || $svc->vendor_rate_id !== null || (int) $svc->nights_days > 1);
-                    $hasActivityBreakdown = strtolower($svc->service_type) === 'activity'
-                        && ((int) ($svc->child_count ?? 0) > 0 || $svc->vendor_rate_id !== null);
-
-                    if ($hasRoomBreakdown || $hasTransportBreakdown || $hasActivityBreakdown) {
-                        $primaryCount = max(1, (int) round((float) $svc->quantity));
-                        $daysOrNights = max(1, (int) $svc->nights_days);
-                        $perUnitDay = ((float) $svc->quantity * (float) $svc->unit_cost)
-                            + ((int) ($svc->extra_persons ?? 0) * (float) ($svc->extra_person_rate ?? 0))
-                            + ((int) ($svc->children_no_bed ?? 0) * (float) ($svc->child_without_bed_rate ?? 0))
-                            + ((int) ($svc->child_count ?? 0) * (float) ($svc->child_rate ?? 0));
-                        $perUnitDayStr = number_format($perUnitDay, 2, '.', '');
-                        $mappedType = match (strtolower($svc->service_type)) {
-                            'hotel' => 'Accommodation',
-                            'transport' => 'Transportation - Private',
-                            'activity' => 'Activity',
-                            default => $svc->service_type,
-                        };
-                        QuotationItem::create([
-                            'quotation_id' => $quotation->id,
-                            'day_no' => 1,
-                            'hotel_option' => strtolower($svc->service_type) === 'hotel' ? 1 : 0,
-                            'vendor_id' => $svc->vendor_id,
-                            'hotel_id' => $svc->hotel_id,
-                            'vendor_rate_id' => $svc->vendor_rate_id,
-                            'service_type' => $mappedType,
-                            'description' => $svc->description,
-                            'room_type' => $svc->room_category,
-                            'meal_plan' => $svc->meal_plan,
-                            'vehicle_category' => $svc->vehicle_category,
-                            'season_name' => $svc->season_name,
-                            'qty' => $daysOrNights,
-                            'rooms' => $hasActivityBreakdown ? 1 : $primaryCount,
-                            'nights' => $daysOrNights,
-                            'unit_rate' => $perUnitDayStr,
-                            'net_cost' => $perUnitDayStr,
-                            'room_rate' => number_format((float) $svc->unit_cost, 2, '.', ''),
-                            'extra_persons' => (int) ($svc->extra_persons ?? 0),
-                            'adult_count' => $hasActivityBreakdown ? $primaryCount : 0,
-                            'extra_person_rate' => number_format((float) ($svc->extra_person_rate ?? 0), 2, '.', ''),
-                            'children_no_bed' => (int) ($svc->children_no_bed ?? 0),
-                            'child_count' => (int) ($svc->child_count ?? 0),
-                            'child_without_bed_rate' => number_format((float) ($svc->child_without_bed_rate ?? 0), 2, '.', ''),
-                            'child_rate' => number_format((float) ($svc->child_rate ?? 0), 2, '.', ''),
-                            'discount' => '0.00',
-                            'tax_amount' => '0.00',
-                            'cost_snapshot' => $svc->total_cost,
-                        ]);
-                    } else {
-                        $rate = bcmul((string) $svc->unit_cost, (string) max(1, $svc->nights_days), 2);
-                        QuotationItem::create([
-                            'quotation_id' => $quotation->id,
-                            'day_no' => 1,
-                            'vendor_id' => $svc->vendor_id,
-                            'hotel_id' => $svc->hotel_id,
-                            'service_type' => $svc->service_type,
-                            'description' => $svc->description,
-                            'qty' => $svc->quantity,
-                            'unit_rate' => $rate,
-                            'net_cost' => $rate,
-                            'discount' => '0.00',
-                            'tax_amount' => '0.00',
-                            'cost_snapshot' => $svc->total_cost,
-                        ]);
-                    }
-                }
-                foreach ($pkg->days as $d) {
-                    QuotationDay::create([
-                        'quotation_id' => $quotation->id,
-                        'day_no' => $d->day_no,
-                        'destination_name' => $d->destination?->name ?? $lead?->destination_name,
-                        'title' => $d->title,
-                        'description' => $d->description,
-                    ]);
-                }
+                $this->snapshotPackageIntoQuotation($quotation, $pkg, $lead, 'replace');
             }
 
             $this->quotationService->recalculate($quotation);
@@ -257,6 +176,156 @@ class QuotationController extends Controller
         return response()->json([
             'data' => $quotation->fresh(['items', 'lead', 'customer', 'agent']),
         ], 201);
+    }
+
+    public function insertPackage(Request $request, Quotation $quotation): JsonResponse
+    {
+        $user = $request->user();
+        $this->authorizeQuotationAccess($user, $quotation);
+
+        if (!in_array($quotation->status, ['draft', 'revision_requested'], true)) {
+            throw new HttpException(409, 'Packages can only be inserted into draft or revision-requested quotations.');
+        }
+
+        $data = $request->validate([
+            'package_id' => ['required', 'uuid', 'exists:packages,id'],
+            'mode' => ['sometimes', 'in:replace,append'],
+        ]);
+
+        $mode = $data['mode'] ?? 'replace';
+        $pkg = Package::with(['services', 'days.destination', 'destinations'])->findOrFail($data['package_id']);
+        $this->ensureSameTenant($pkg, $user);
+
+        $updated = DB::transaction(function () use ($quotation, $pkg, $mode) {
+            $locked = Quotation::where('id', $quotation->id)->lockForUpdate()->firstOrFail();
+            if (!in_array($locked->status, ['draft', 'revision_requested'], true)) {
+                throw new HttpException(409, 'Quotation is no longer editable.');
+            }
+
+            $updates = ['package_id' => $pkg->id];
+            if (empty($locked->title)) {
+                $updates['title'] = $pkg->name;
+            }
+            if (empty($locked->destinations_route) && $pkg->destinations->isNotEmpty()) {
+                $updates['destinations_route'] = $pkg->destinations->pluck('name')->implode(' - ');
+            }
+            $locked->update($updates);
+
+            $this->snapshotPackageIntoQuotation($locked, $pkg, $locked->lead, $mode);
+            $this->quotationService->recalculateBuilder($locked, true);
+
+            $this->auditService->log('quotation.insert_package', 'quotation', $locked->id, null, [
+                'package_id' => $pkg->id,
+                'package_code' => $pkg->package_code,
+                'mode' => $mode,
+            ]);
+
+            return $locked;
+        });
+
+        return response()->json([
+            'data' => $updated->fresh(['items.vendor:id,name', 'items.hotel:id,name,category', 'days', 'lead', 'customer', 'agent', 'package:id,package_code,name']),
+        ]);
+    }
+
+    private function snapshotPackageIntoQuotation(Quotation $quotation, Package $pkg, ?Lead $lead, string $mode = 'replace'): void
+    {
+        $dayOffset = 0;
+        if ($mode === 'replace') {
+            $quotation->items()->delete();
+            $quotation->days()->delete();
+        } else {
+            $dayOffset = (int) ($quotation->days()->max('day_no') ?? 0);
+        }
+
+        $startDate = $quotation->travel_start ? Carbon::parse($quotation->travel_start) : null;
+
+        // X-10: Snapshot package services at insert/creation time so later package edits never alter this quote
+        foreach ($pkg->services as $svc) {
+            $hasRoomBreakdown = $svc->room_category !== null
+                || $svc->vendor_rate_id !== null
+                || (int) ($svc->extra_persons ?? 0) > 0
+                || (int) ($svc->children_no_bed ?? 0) > 0;
+            $hasTransportBreakdown = strtolower($svc->service_type) === 'transport'
+                && ($svc->vehicle_category !== null || $svc->vendor_rate_id !== null || (int) $svc->nights_days > 1);
+            $hasActivityBreakdown = strtolower($svc->service_type) === 'activity'
+                && ((int) ($svc->child_count ?? 0) > 0 || $svc->vendor_rate_id !== null);
+
+            $targetDayNo = 1 + $dayOffset;
+            if ($hasRoomBreakdown || $hasTransportBreakdown || $hasActivityBreakdown) {
+                $primaryCount = max(1, (int) round((float) $svc->quantity));
+                $daysOrNights = max(1, (int) $svc->nights_days);
+                $perUnitDay = ((float) $svc->quantity * (float) $svc->unit_cost)
+                    + ((int) ($svc->extra_persons ?? 0) * (float) ($svc->extra_person_rate ?? 0))
+                    + ((int) ($svc->children_no_bed ?? 0) * (float) ($svc->child_without_bed_rate ?? 0))
+                    + ((int) ($svc->child_count ?? 0) * (float) ($svc->child_rate ?? 0));
+                $perUnitDayStr = number_format($perUnitDay, 2, '.', '');
+                $mappedType = match (strtolower($svc->service_type)) {
+                    'hotel' => 'Accommodation',
+                    'transport' => 'Transportation - Private',
+                    'activity' => 'Activity',
+                    default => $svc->service_type,
+                };
+                QuotationItem::create([
+                    'quotation_id' => $quotation->id,
+                    'day_no' => $targetDayNo,
+                    'hotel_option' => strtolower($svc->service_type) === 'hotel' ? 1 : 0,
+                    'vendor_id' => $svc->vendor_id,
+                    'hotel_id' => $svc->hotel_id,
+                    'vendor_rate_id' => $svc->vendor_rate_id,
+                    'service_type' => $mappedType,
+                    'description' => $svc->description,
+                    'room_type' => $svc->room_category,
+                    'meal_plan' => $svc->meal_plan,
+                    'vehicle_category' => $svc->vehicle_category,
+                    'season_name' => $svc->season_name,
+                    'qty' => $daysOrNights,
+                    'rooms' => $hasActivityBreakdown ? 1 : $primaryCount,
+                    'nights' => $daysOrNights,
+                    'unit_rate' => $perUnitDayStr,
+                    'net_cost' => $perUnitDayStr,
+                    'room_rate' => number_format((float) $svc->unit_cost, 2, '.', ''),
+                    'extra_persons' => (int) ($svc->extra_persons ?? 0),
+                    'adult_count' => $hasActivityBreakdown ? $primaryCount : 0,
+                    'extra_person_rate' => number_format((float) ($svc->extra_person_rate ?? 0), 2, '.', ''),
+                    'children_no_bed' => (int) ($svc->children_no_bed ?? 0),
+                    'child_count' => (int) ($svc->child_count ?? 0),
+                    'child_without_bed_rate' => number_format((float) ($svc->child_without_bed_rate ?? 0), 2, '.', ''),
+                    'child_rate' => number_format((float) ($svc->child_rate ?? 0), 2, '.', ''),
+                    'discount' => '0.00',
+                    'tax_amount' => '0.00',
+                    'cost_snapshot' => $svc->total_cost,
+                ]);
+            } else {
+                $rate = bcmul((string) $svc->unit_cost, (string) max(1, $svc->nights_days), 2);
+                QuotationItem::create([
+                    'quotation_id' => $quotation->id,
+                    'day_no' => $targetDayNo,
+                    'vendor_id' => $svc->vendor_id,
+                    'hotel_id' => $svc->hotel_id,
+                    'service_type' => $svc->service_type,
+                    'description' => $svc->description,
+                    'qty' => $svc->quantity,
+                    'unit_rate' => $rate,
+                    'net_cost' => $rate,
+                    'discount' => '0.00',
+                    'tax_amount' => '0.00',
+                    'cost_snapshot' => $svc->total_cost,
+                ]);
+            }
+        }
+
+        foreach ($pkg->days as $d) {
+            $dayNo = (int) $d->day_no + $dayOffset;
+            QuotationDay::create([
+                'quotation_id' => $quotation->id,
+                'day_no' => $dayNo,
+                'day_date' => $startDate ? $startDate->copy()->addDays($dayNo - 1)->toDateString() : null,
+                'destination_name' => $d->destination?->name ?? $lead?->destination_name,
+                'title' => $d->title,
+                'description' => $d->description,
+            ]);
+        }
     }
 
     public function show(Request $request, Quotation $quotation): JsonResponse

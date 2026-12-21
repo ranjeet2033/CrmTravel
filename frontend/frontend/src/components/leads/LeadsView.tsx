@@ -21,6 +21,7 @@ import {
   ExternalLink,
   Trash2,
   StickyNote,
+  CreditCard,
 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
@@ -622,6 +623,16 @@ export default function LeadsView() {
           >
             <FileText className="h-3.5 w-3.5" /> PDF
           </button>
+          {can('leads', 'create') && can('files', 'create') && (
+            <Link
+              to="/ai/card-scanner"
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 ${
+                isDark ? 'border-blue-500/40 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20' : 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100'
+              }`}
+            >
+              <CreditCard className="h-3.5 w-3.5" /> Scan Business Card
+            </Link>
+          )}
           {can('leads', 'create') && (
             <>
               <button type="button" onClick={() => openCreate('B2C')} className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">

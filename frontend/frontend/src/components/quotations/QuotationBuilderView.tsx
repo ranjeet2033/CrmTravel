@@ -43,6 +43,7 @@ import {
   QuotationItemRecord,
   useAddQuotationItemMutation,
   useDeleteQuotationItemMutation,
+  useInsertPackageIntoQuotationMutation,
   useItineraryLibraryQuery,
   useQuotationActionMutation,
   useQuotationDetailQuery,
@@ -56,6 +57,7 @@ import { HotelVendorRateRecord, useActivityRatesQuery, useHotelRatesQuery, useTr
 import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate, formatINR } from '../../utils/formatters';
+import PackageSuggestionsPanel from './PackageSuggestionsPanel';
 
 type BuilderTab = 'build' | 'pricing' | 'final';
 
@@ -193,6 +195,7 @@ export default function QuotationBuilderView() {
   // Mutations
   const updateBuilderMut = useUpdateQuotationBuilderMutation();
   const addItemMut = useAddQuotationItemMutation();
+  const insertPkgMut = useInsertPackageIntoQuotationMutation();
   const updateItemMut = useUpdateQuotationItemMutation();
   const deleteItemMut = useDeleteQuotationItemMutation();
   const updatePricingMut = useUpdateQuotationPricingMutation();
@@ -205,6 +208,8 @@ export default function QuotationBuilderView() {
 
   // Header & Cover Modal State
   const [metaModalOpen, setMetaModalOpen] = useState(false);
+  const [insertPkgOpen, setInsertPkgOpen] = useState(false);
+  const [insertPkgMode, setInsertPkgMode] = useState<'replace' | 'append'>('replace');
   const [titleInput, setTitleInput] = useState('');
   const [routeInput, setRouteInput] = useState('');
   const [coverInput, setCoverInput] = useState('');
@@ -858,6 +863,23 @@ export default function QuotationBuilderView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(quotation.status === 'draft' || quotation.status === 'revision_requested') && can('quotations', 'edit') && (
+            <button
+              type="button"
+              onClick={() => setInsertPkgOpen(true)}
+              className="px-3 py-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-300 hover:bg-blue-500/20 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Layers className="h-3.5 w-3.5" /> Insert Package
+            </button>
+          )}
+          {quotation.status === 'draft' && can('quotations', 'edit') && can('files', 'create') && (
+            <Link
+              to={`/ai/itinerary-generator?appendQuotationId=${quotation.id}`}
+              className="px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-300 hover:bg-sky-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Import Travel Document
+            </Link>
+          )}
           {quotation.status === 'draft' && can('quotations', 'edit') && (
             <button
               type="button"
@@ -2893,6 +2915,70 @@ export default function QuotationBuilderView() {
         </div>
         );
       })()}
+
+      {insertPkgOpen && quotation && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4" onClick={() => setInsertPkgOpen(false)}>
+          <div className={`w-full max-w-2xl rounded-2xl border p-6 shadow-2xl space-y-4 ${cardBg}`} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h2 className="text-base font-bold font-display flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-blue-500" /> Insert Existing Package
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Suggestions are ranked automatically against this quotation&apos;s destination and trip duration.
+                </p>
+              </div>
+              <button type="button" onClick={() => setInsertPkgOpen(false)} className="p-1 cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-500 font-medium">Insert mode:</span>
+              <button
+                type="button"
+                onClick={() => setInsertPkgMode('replace')}
+                className={`px-3 py-1 rounded-lg border font-semibold cursor-pointer ${
+                  insertPkgMode === 'replace' ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                Replace existing days &amp; items
+              </button>
+              <button
+                type="button"
+                onClick={() => setInsertPkgMode('append')}
+                className={`px-3 py-1 rounded-lg border font-semibold cursor-pointer ${
+                  insertPkgMode === 'append' ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                Append to existing draft
+              </button>
+            </div>
+
+            <PackageSuggestionsPanel
+              selectedPackageId={quotation.package_id || undefined}
+              destinationHint={quotation.destinations_route || quotation.lead?.destination_name || quotation.title}
+              durationDaysHint={daysDraft.length || null}
+              theme={theme}
+              actionLabel={insertPkgMut.isPending ? 'Inserting...' : 'Insert'}
+              busy={insertPkgMut.isPending}
+              onSelect={async (pkg) => {
+                try {
+                  await insertPkgMut.mutateAsync({
+                    id: quotation.id,
+                    package_id: pkg.id,
+                    mode: insertPkgMode,
+                  });
+                  setInsertPkgOpen(false);
+                  addToast(`Inserted package "${pkg.name}" (${insertPkgMode}).`, 'success');
+                } catch (err: unknown) {
+                  addToast(err instanceof Error ? err.message : 'Failed to insert package', 'error');
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

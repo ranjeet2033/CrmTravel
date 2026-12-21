@@ -15,6 +15,7 @@ import {
   Crown,
   Settings,
   ArrowRight,
+  Sparkles,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 
@@ -28,6 +29,7 @@ const SETTINGS_CARDS = [
   { to: '/audit-logs', title: 'Audit Logs', desc: 'Immutable append-only activity log with before/after diff.', module: 'audit_logs', action: 'view', icon: Activity },
   { to: '/system-health', title: 'System Health', desc: 'Database latency, storage, queue, and integration adapters.', module: 'system_health', action: 'view', icon: Server },
   { to: '/integrations', title: 'Integrations & Keys', desc: 'Configure SMTP Email, WhatsApp API, SMS Gateway, and Webhook Secret.', module: 'company', action: 'view', icon: KeyRound },
+  { to: '/ai/settings', title: 'AI Provider Settings', desc: 'Configure Gemini, OpenAI, or Anthropic keys, feature toggles, sync/queue mode, and limits.', module: 'company', action: 'edit', icon: Sparkles },
   { to: '/lead-integrations', title: 'Online Lead Capture', desc: 'Connect Google Ads, Facebook/Instagram, Justdial, TravelTriangle & IndiaMART webhooks.', module: 'company', action: 'view', planModule: 'leads', icon: Globe },
   { to: '/website', title: 'Website & CMS', desc: 'Manage website settings, SEO, CMS pages, banners, destinations, blogs, gallery, testimonials & themes.', module: 'company', action: 'view', planModule: 'website', icon: Globe },
   { to: '/billing', title: 'Plan & Billing', desc: 'View CRM subscription plan, user/lead usage, and upgrade via Razorpay or Cashfree.', module: 'company', action: 'view', icon: CreditCard },

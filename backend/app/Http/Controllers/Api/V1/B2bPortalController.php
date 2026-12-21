@@ -44,13 +44,29 @@ class B2bPortalController extends Controller
         private readonly QuotationService $quotationService
     ) {}
 
+    public const UNLINKED_AGENT_MESSAGE = 'Your B2B agent account is not linked to an active travel agency. Please contact your administrator to complete account linking.';
+
     private function resolveAgent(User $user): Agent
     {
-        $link = AgentUserLink::where('user_id', $user->id)->first();
-        if (!$link) {
-            throw new HttpException(403, 'Forbidden: no B2B agent organisation linked to this account.');
+        $companyId = (string) $user->company_id;
+        $links = $user->agentUserLinks()
+            ->where('company_id', $companyId)
+            ->with(['agent' => fn ($q) => $q->withTrashed()])
+            ->orderByDesc('created_at')
+            ->get();
+
+        $activeAgent = $links
+            ->map(fn (AgentUserLink $link) => $link->agent)
+            ->first(fn (?Agent $agent) => $agent !== null
+                && !$agent->trashed()
+                && (string) $agent->company_id === $companyId
+                && $agent->status === 'active');
+
+        if (!$activeAgent) {
+            throw new HttpException(403, self::UNLINKED_AGENT_MESSAGE);
         }
-        return Agent::findOrFail($link->agent_id);
+
+        return $activeAgent;
     }
 
     private function sanitizeQuotation(Quotation $q): array
@@ -218,7 +234,10 @@ class B2bPortalController extends Controller
     public function enquiries(Request $request): JsonResponse
     {
         $agent = $this->resolveAgent($request->user());
-        $rows = Lead::where('agent_id', $agent->id)->orderByDesc('created_at')->get();
+        $rows = Lead::where('company_id', $agent->company_id)
+            ->where('agent_id', $agent->id)
+            ->orderByDesc('created_at')
+            ->get();
         return response()->json(['data' => $rows]);
     }
 
@@ -238,7 +257,7 @@ class B2bPortalController extends Controller
             'special_requirements' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $companyId = $agent->company_id ?: Company::active()->id;
+        $companyId = (string) $agent->company_id;
         $leadNo = $this->numberingService->nextNumber($companyId, 'lead');
 
         // BR-011: agent_id derived strictly from token, client-sent agent_id ignored
@@ -269,6 +288,7 @@ class B2bPortalController extends Controller
     {
         $agent = $this->resolveAgent($request->user());
         $rows = Quotation::with(['items', 'days'])
+            ->where('company_id', $agent->company_id)
             ->where('agent_id', $agent->id)
             ->orderByDesc('created_at')
             ->get()
@@ -365,11 +385,11 @@ class B2bPortalController extends Controller
             throw ValidationException::withMessages(['quotation_id' => ['A booking already exists for this accepted quotation revision.']]);
         }
 
-        $company = Company::active();
-        $booking = DB::transaction(function () use ($quotation, $agent, $company, $data, $request) {
-            $bookingNo = $this->numberingService->nextNumber($company->id, 'booking');
+        $companyId = (string) $agent->company_id;
+        $booking = DB::transaction(function () use ($quotation, $agent, $companyId, $data, $request) {
+            $bookingNo = $this->numberingService->nextNumber($companyId, 'booking');
             $bk = Booking::create([
-                'company_id' => $company->id,
+                'company_id' => $companyId,
                 'booking_no' => $bookingNo,
                 'booking_type' => 'b2b',
                 'lead_id' => $quotation->lead_id,
@@ -524,7 +544,7 @@ class B2bPortalController extends Controller
 
         $ticket = DB::transaction(function () use ($agent, $data) {
             $t = SupportTicket::create([
-                'company_id' => Company::active()->id,
+                'company_id' => (string) $agent->company_id,
                 'ticket_no' => 'TKT-' . strtoupper(Str::random(8)),
                 'requester_type' => 'agent',
                 'requester_id' => $agent->id,

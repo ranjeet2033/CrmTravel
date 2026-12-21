@@ -16,6 +16,9 @@ const LeadWorkspaceView = lazy(() => import('./components/leads/LeadWorkspaceVie
 const PackagesView = lazy(() => import('./components/packages/PackagesView'));
 const QuotationsView = lazy(() => import('./components/quotations/QuotationsView'));
 const QuotationBuilderView = lazy(() => import('./components/quotations/QuotationBuilderView'));
+const DocumentItineraryView = lazy(() => import('./components/ai-tools/DocumentItineraryView'));
+const BusinessCardScannerView = lazy(() => import('./components/ai-tools/BusinessCardScannerView'));
+const AiSettingsPanel = lazy(() => import('./components/ai-tools/AiSettingsPanel'));
 const BookingsView = lazy(() => import('./components/bookings/BookingsView'));
 const OperationsView = lazy(() => import('./components/operations/OperationsView'));
 const AccountingView = lazy(() => import('./components/accounting/AccountingView'));
@@ -192,6 +195,9 @@ export default function App() {
                 <Route path="/packages" element={<RequirePermission module="packages" action="view"><PackagesView /></RequirePermission>} />
                 <Route path="/quotations" element={<RequirePermission module="quotations" action="view"><QuotationsView /></RequirePermission>} />
                 <Route path="/quotations/:id" element={<RequirePermission module="quotations" action="view"><QuotationBuilderView /></RequirePermission>} />
+                <Route path="/ai/itinerary-generator" element={<RequirePermission module="quotations" action="create"><DocumentItineraryView /></RequirePermission>} />
+                <Route path="/ai/card-scanner" element={<RequirePermission module="leads" action="create"><BusinessCardScannerView /></RequirePermission>} />
+                <Route path="/ai/settings" element={<RequirePermission module="company" action="edit"><AiSettingsPanel /></RequirePermission>} />
                 <Route path="/bookings" element={<RequirePermission module="bookings" action="view"><BookingsView /></RequirePermission>} />
                 <Route path="/operations" element={<RequirePermission module="bookings" action="view"><OperationsView /></RequirePermission>} />
                 <Route path="/agents" element={<RequirePermission module="agents" action="view"><AgentsView /></RequirePermission>} />

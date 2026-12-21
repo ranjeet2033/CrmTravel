@@ -87,7 +87,7 @@ export default function VendorsView() {
   const [rateRoomCategory, setRateRoomCategory] = useState('Deluxe Room');
   const [rateMealPlan, setRateMealPlan] = useState<'EP' | 'CP' | 'MAP' | 'AP'>('CP');
   const [rateSeasonName, setRateSeasonName] = useState('');
-  const [ratePricingUnit, setRatePricingUnit] = useState<'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_ticket'>('per_day');
+  const [ratePricingUnit, setRatePricingUnit] = useState<'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_unit' | 'per_couple' | 'per_event' | 'per_ticket'>('per_day');
   const [rateVehicleCategory, setRateVehicleCategory] = useState('Swift Dzire / Etios');
   const [rateActivityName, setRateActivityName] = useState('');
   const [rateSvc, setRateSvc] = useState('');
@@ -717,7 +717,7 @@ export default function VendorsView() {
                   setRateRoomCategory(r.room_category || r.service || 'Deluxe Room');
                   setRateMealPlan((r.meal_plan as 'EP' | 'CP' | 'MAP' | 'AP') || 'CP');
                   setRateSeasonName(r.season_name || '');
-                  setRatePricingUnit((r.pricing_unit as 'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_ticket') || (inferred === 'activity' ? 'per_person' : 'per_day'));
+                  setRatePricingUnit((r.pricing_unit as 'per_night' | 'per_day' | 'per_trip' | 'per_person' | 'per_unit' | 'per_couple' | 'per_event' | 'per_ticket') || (inferred === 'activity' ? 'per_person' : 'per_day'));
                   setRateVehicleCategory(r.vehicle_category || r.service || 'Swift Dzire / Etios');
                   setRateActivityName(r.activity_name || r.service || '');
                   setRateSvc(r.service);
@@ -767,7 +767,7 @@ export default function VendorsView() {
                       {([
                         { id: 'hotel', label: 'Hotel Room Matrix (EP/CP/MAP/AP)' },
                         { id: 'transport', label: 'Transport (Off / Mid / Peak Season)' },
-                        { id: 'activity', label: 'Activity (Adult / Child)' },
+                        { id: 'activity', label: 'Hotel Services / Activity' },
                       ] as const).map((t) => (
                         <button
                           key={t.id}
@@ -865,6 +865,7 @@ export default function VendorsView() {
                             : activeRateType === 'activity'
                             ? {
                                 rate_type: 'activity' as const,
+                                hotel_id: rateHotelId || null,
                                 activity_name: rateActivityName.trim(),
                                 season_name: rateSeasonName.trim() || null,
                                 pricing_unit: ratePricingUnit,
@@ -1213,17 +1214,35 @@ export default function VendorsView() {
 
                     {activeRateType === 'activity' && (
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                        {(detail.hotels || []).length > 0 && (
+                          <div className="col-span-2 sm:col-span-4">
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Hotel Property (Optional — for hotel-specific services)</label>
+                            <select value={rateHotelId} onChange={(e) => setRateHotelId(e.target.value)} className={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}>
+                              <option value="">All Hotels / Vendor Level</option>
+                              {(detail.hotels || []).map((h) => (
+                                <option key={h.id} value={h.id}>{h.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         <div className="col-span-2">
-                          <label className="block text-[10px] text-slate-500 mb-0.5">Activity / Excursion Name *</label>
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Hotel Service / Activity Name *</label>
                           <input
                             required
                             list="vendor-activity-names"
-                            placeholder="e.g. Gulmarg Gondola Phase 1 + 2"
+                            placeholder="e.g. Candle Light Dinner / Room Decoration"
                             value={rateActivityName}
                             onChange={(e) => setRateActivityName(e.target.value)}
                             className={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
                           />
                           <datalist id="vendor-activity-names">
+                            <option value="Candle Light Dinner" />
+                            <option value="Room Decoration" />
+                            <option value="Honeymoon Bed Decoration" />
+                            <option value="Conference Arrangements" />
+                            <option value="Musical Concert" />
+                            <option value="Gala Dinner" />
+                            <option value="Bonfire & Music" />
                             <option value="Gondola Phase 1 + 2" />
                             <option value="Shikara Ride (Dal Lake)" />
                             <option value="River Rafting" />
@@ -1238,10 +1257,14 @@ export default function VendorsView() {
                         </div>
                         <div>
                           <label className="block text-[10px] text-slate-500 mb-0.5">Billing Unit *</label>
-                          <select value={ratePricingUnit} onChange={(e) => setRatePricingUnit(e.target.value as 'per_person' | 'per_ticket' | 'per_day' | 'per_trip')} className={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}>
+                          <select value={ratePricingUnit} onChange={(e) => setRatePricingUnit(e.target.value as 'per_person' | 'per_unit' | 'per_couple' | 'per_event' | 'per_ticket' | 'per_day' | 'per_night' | 'per_trip')} className={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}>
+                            <option value="per_couple">Per Couple</option>
+                            <option value="per_unit">Flat / Per Setup</option>
+                            <option value="per_event">Per Event</option>
                             <option value="per_person">Per Person</option>
                             <option value="per_ticket">Per Ticket</option>
                             <option value="per_day">Per Day</option>
+                            <option value="per_night">Per Night</option>
                             <option value="per_trip">Per Trip</option>
                           </select>
                         </div>

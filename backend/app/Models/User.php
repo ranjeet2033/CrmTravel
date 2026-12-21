@@ -69,6 +69,11 @@ class User extends Authenticatable
         return $this->hasMany(Lead::class, 'owner_user_id');
     }
 
+    public function agentUserLinks(): HasMany
+    {
+        return $this->hasMany(AgentUserLink::class);
+    }
+
     public function isActive(): bool
     {
         return $this->status === 'active' && !$this->trashed();

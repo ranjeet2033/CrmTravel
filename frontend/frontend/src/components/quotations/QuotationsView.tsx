@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FileCheck, Plus, Search, Download, FileText, Eye, Calculator, Send, GitBranch, CheckCircle2, AlertTriangle, X, Layers, Trash2 } from 'lucide-react';
+import { FileCheck, Plus, Search, Download, FileText, Eye, Calculator, Send, GitBranch, CheckCircle2, AlertTriangle, X, Layers, Trash2, Sparkles } from 'lucide-react';
 import { generateQuotationPdf } from '../../utils/pdfDocuments';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
@@ -18,6 +18,7 @@ import {
 } from '../../api/useStep7Api';
 import { useLeadsQuery } from '../../api/useStep5Api';
 import { usePackagesQuery } from '../../api/useStep6Api';
+import PackageSuggestionsPanel from './PackageSuggestionsPanel';
 import { useCreateBookingMutation } from '../../api/useStep8Api';
 import { useTaxCodesQuery } from '../../api/useStep11Api';
 import { QUOTATION_STATUSES } from '../../constants/statuses';
@@ -53,6 +54,16 @@ export default function QuotationsView() {
   const { data: detailRes } = useQuotationDetailQuery(selectedId);
   const { data: leadsRes } = useLeadsQuery({ page_size: 100 });
   const { data: pkgRes } = usePackagesQuery({ page_size: 100 });
+  const selectedLead = (leadsRes?.data || []).find((l) => l.id === leadId) || null;
+  const leadDurationDays =
+    selectedLead?.travel_start && selectedLead?.travel_end
+      ? Math.max(
+          1,
+          Math.round(
+            (new Date(selectedLead.travel_end).getTime() - new Date(selectedLead.travel_start).getTime()) / 86_400_000
+          ) + 1
+        )
+      : null;
 
   const createMut = useCreateQuotationMutation();
   const calcMut = useCalculateQuotationMutation();
@@ -171,6 +182,11 @@ export default function QuotationsView() {
           <button type="button" onClick={() => exportToPDF('Quotations', 'just-tours-quotations', exportCols, quotations)} className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-slate-800 bg-slate-900 text-slate-200' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'}`}>
             <FileText className="h-3.5 w-3.5" /> PDF
           </button>
+          {can('quotations', 'create') && can('files', 'create') && (
+            <Link to="/ai/itinerary-generator" className="px-3.5 py-2 rounded-xl border border-sky-500/40 text-sky-500 hover:bg-sky-500/10 text-xs font-semibold flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" /> Import Doc (AI)
+            </Link>
+          )}
           {can('quotations', 'create') && (
             <button type="button" onClick={() => setCreateOpen(true)} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
               <Plus className="h-4 w-4" /> Create Quotation
@@ -218,11 +234,34 @@ export default function QuotationsView() {
                   {(leadsRes?.data || []).map((l) => <option key={l.id} value={l.id}>{l.lead_no} — {l.contact_name}</option>)}
                 </select>
               </FormField>
-              <FormField label="Snapshot from Package (optional)">
-                <select value={packageId} onChange={(e) => setPackageId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
-                  <option value="">Custom Quotation</option>
-                  {(pkgRes?.data || []).map((p) => <option key={p.id} value={p.id}>{p.package_code} — {p.name}</option>)}
-                </select>
+              <FormField label="Insert / Snapshot from Existing Package (optional)">
+                <div className="space-y-2">
+                  {packageId && (
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-blue-600/10 border border-blue-500/30 text-xs">
+                      <span className="truncate font-semibold text-blue-600 dark:text-blue-400">
+                        Selected: {(() => {
+                          const p = (pkgRes?.data || []).find((x) => x.id === packageId);
+                          return p ? `${p.package_code} — ${p.name}` : 'Selected package';
+                        })()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPackageId('')}
+                        className="text-[11px] text-slate-500 hover:text-rose-500 font-semibold cursor-pointer ml-2"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                  <PackageSuggestionsPanel
+                    selectedPackageId={packageId}
+                    destinationHint={selectedLead?.destination_name}
+                    durationDaysHint={leadDurationDays}
+                    theme={theme}
+                    actionLabel="Use Package"
+                    onSelect={(pkg) => setPackageId(packageId === pkg.id ? '' : pkg.id)}
+                  />
+                </div>
               </FormField>
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Issue Date" required>
@@ -270,7 +309,15 @@ export default function QuotationsView() {
                   Valid Until: <span className="font-mono">{formatDate(detail.valid_until)}</span> · Grand Total: <MoneyText value={detail.grand_total} className="text-emerald-700 dark:text-emerald-400 font-bold" />
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedId(null)} className="p-1 cursor-pointer"><X className="h-4 w-4" /></button>
+              <div className="flex items-center gap-2">
+                <Link
+                  to={`/quotations/${detail.id}`}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 hover:bg-blue-600/25 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Layers className="h-3.5 w-3.5" /> Open Builder
+                </Link>
+                <button type="button" onClick={() => setSelectedId(null)} className="p-1 cursor-pointer"><X className="h-4 w-4" /></button>
+              </div>
             </div>
 
             {requiresApproval && detail.status !== 'approved' && (
