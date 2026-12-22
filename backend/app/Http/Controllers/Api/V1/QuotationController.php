@@ -121,6 +121,19 @@ class QuotationController extends Controller
             $this->ensureSameTenant($pkg, $user);
         }
 
+        if ($lead && $pkg && !$request->boolean('allow_duplicate_package')) {
+            $existingDup = Quotation::where('company_id', $companyId)
+                ->where('lead_id', $lead->id)
+                ->where('package_id', $pkg->id)
+                ->whereNotIn('status', ['withdrawn', 'rejected', 'expired'])
+                ->first();
+            if ($existingDup) {
+                throw ValidationException::withMessages([
+                    'package_id' => ["Proposal {$existingDup->quotation_no} already exists for this package on this lead. Open it or use Revise instead."],
+                ]);
+            }
+        }
+
         $quotation = DB::transaction(function () use ($data, $issueDate, $companyId, $user, $lead, $pkg) {
             $quotationNo = $this->numberingService->nextNumber($companyId, 'quotation');
 
@@ -163,11 +176,13 @@ class QuotationController extends Controller
                         'cost_snapshot' => $item['cost_snapshot'] ?? '0.00',
                     ]);
                 }
+                $this->quotationService->recalculate($quotation);
             } elseif ($pkg) {
                 $this->snapshotPackageIntoQuotation($quotation, $pkg, $lead, 'replace');
+                $this->quotationService->recalculateBuilder($quotation->fresh());
+            } else {
+                $this->quotationService->recalculate($quotation);
             }
-
-            $this->quotationService->recalculate($quotation);
             $this->auditService->log('quotation.create', 'quotation', $quotation->id, null, $quotation->fresh()->toArray());
 
             return $quotation;
@@ -234,6 +249,14 @@ class QuotationController extends Controller
         if ($mode === 'replace') {
             $quotation->items()->delete();
             $quotation->days()->delete();
+            $quotation->update([
+                'extra_markup' => (string) ($pkg->markup ?? '0.00'),
+                'discount_total' => (string) ($pkg->discount ?? '0.00'),
+                'igst_percent' => '0.00',
+                'inclusions' => $quotation->inclusions ?: $pkg->inclusions,
+                'exclusions' => $quotation->exclusions ?: $pkg->exclusions,
+                'terms' => $quotation->terms ?: $pkg->terms_conditions,
+            ]);
         } else {
             $dayOffset = (int) ($quotation->days()->max('day_no') ?? 0);
         }
@@ -317,13 +340,19 @@ class QuotationController extends Controller
 
         foreach ($pkg->days as $d) {
             $dayNo = (int) $d->day_no + $dayOffset;
+            $metaParts = array_filter([
+                $d->sightseeing ? "Sightseeing: {$d->sightseeing}" : null,
+                $d->meals ? "Meals: {$d->meals}" : null,
+                $d->transport ? "Transport: {$d->transport}" : null,
+                $d->description ?: null,
+            ]);
             QuotationDay::create([
                 'quotation_id' => $quotation->id,
                 'day_no' => $dayNo,
                 'day_date' => $startDate ? $startDate->copy()->addDays($dayNo - 1)->toDateString() : null,
                 'destination_name' => $d->destination?->name ?? $lead?->destination_name,
                 'title' => $d->title,
-                'description' => $d->description,
+                'description' => $metaParts ? implode("\n", $metaParts) : null,
             ]);
         }
     }
@@ -523,7 +552,9 @@ class QuotationController extends Controller
         }
 
         DB::transaction(function () use ($request, $quotation, $data) {
-            $quotation->update(['status' => 'sent']);
+            if ($quotation->status !== 'accepted') {
+                $quotation->update(['status' => 'sent']);
+            }
 
             $recipient = $data['channel'] === 'whatsapp'
                 ? ($quotation->customer?->mobile ?? $quotation->agent?->mobile ?? $quotation->lead?->mobile)
@@ -633,6 +664,12 @@ class QuotationController extends Controller
 
         if (in_array($quotation->status, ['withdrawn', 'rejected'], true)) {
             throw new HttpException(400, 'Withdrawn or rejected quotation cannot be accepted.');
+        }
+
+        if ($quotation->status === 'pending_approval' || ($this->quotationService->requiresApproval($quotation->preparer, $quotation) && !in_array($quotation->status, ['approved', 'sent', 'viewed'], true))) {
+            throw ValidationException::withMessages([
+                'status' => ['Discount exceeds approval limit; manager approval is required before acceptance.'],
+            ]);
         }
 
         DB::transaction(function () use ($request, $quotation) {

@@ -431,7 +431,7 @@ export default function UsersView() {
       {/* Create / Edit Modal */}
       {modalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4" onClick={() => setModalOpen(false)}>
-          <div className={`w-full max-w-lg rounded-2xl border p-6 shadow-2xl ${cardBg}`} onClick={(e) => e.stopPropagation()}>
+          <div className={`w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border p-6 shadow-2xl ${cardBg}`} onClick={(e) => e.stopPropagation()}>
             <div className={`flex items-center justify-between pb-4 border-b ${borderCol}`}>
               <h2 className="text-base font-bold font-display">{editingUser ? 'Edit User' : 'Create User'}</h2>
               <button onClick={() => setModalOpen(false)} className={`p-1 rounded-lg ${isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>

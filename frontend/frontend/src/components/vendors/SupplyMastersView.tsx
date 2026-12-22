@@ -17,6 +17,7 @@ import {
   useLeadSourcesQuery,
   useRevealDriverLicenceMutation,
   useTransportRatesQuery,
+  useUpdateHotelMutation,
   useVehiclesQuery,
   useVendorsQuery,
   VendorRateRecord,
@@ -41,7 +42,10 @@ export default function SupplyMastersView() {
 
   const [hotelName, setHotelName] = useState('');
   const [hotelVendor, setHotelVendor] = useState('');
+  const [hotelDestId, setHotelDestId] = useState('');
   const [hotelCat, setHotelCat] = useState('4_star');
+  const [hotelFilterDestId, setHotelFilterDestId] = useState('');
+  const [hotelFilterCat, setHotelFilterCat] = useState('');
   const [rateHotelId, setRateHotelId] = useState<string | null>(null);
   const [hRateMode, setHRateMode] = useState<'matrix' | 'single' | 'service'>('matrix');
   const [hRoomCat, setHRoomCat] = useState('Deluxe Room');
@@ -105,8 +109,10 @@ export default function SupplyMastersView() {
   const createDrvMut = useCreateDriverMutation();
   const revealLicMut = useRevealDriverLicenceMutation();
   const createSrcMut = useCreateLeadSourceMutation();
+  const updateHotelMut = useUpdateHotelMutation();
 
   const vendors = vendorsRes?.data || [];
+  const activeVendors = vendors.filter((v) => !v.status || v.status === 'active');
   const destinations = destRes?.data || [];
   const hotels = hotelRes?.data || [];
   const vehicles = vehRes?.data || [];
@@ -125,12 +131,17 @@ export default function SupplyMastersView() {
   );
   const filteredHotels = useMemo(
     () =>
-      !q
-        ? hotels
-        : hotels.filter(
-            (h) => h.name.toLowerCase().includes(q) || (h.vendor?.name || '').toLowerCase().includes(q)
-          ),
-    [hotels, q]
+      hotels.filter((h) => {
+        if (hotelFilterDestId && h.destination_id !== hotelFilterDestId) return false;
+        if (hotelFilterCat && h.category !== hotelFilterCat) return false;
+        if (!q) return true;
+        return (
+          h.name.toLowerCase().includes(q) ||
+          (h.vendor?.name || '').toLowerCase().includes(q) ||
+          (h.destination?.name || '').toLowerCase().includes(q)
+        );
+      }),
+    [hotels, q, hotelFilterDestId, hotelFilterCat]
   );
   const filteredVehicles = useMemo(
     () =>
@@ -296,7 +307,12 @@ export default function SupplyMastersView() {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   try {
-                    await createHotelMut.mutateAsync({ vendor_id: hotelVendor, name: hotelName.trim(), category: hotelCat });
+                    await createHotelMut.mutateAsync({
+                      vendor_id: hotelVendor,
+                      destination_id: hotelDestId || null,
+                      name: hotelName.trim(),
+                      category: hotelCat,
+                    });
                     setHotelName('');
                     addToast('Hotel added.', 'success');
                   } catch (err: unknown) {
@@ -307,9 +323,17 @@ export default function SupplyMastersView() {
               >
                 <select required value={hotelVendor} onChange={(e) => setHotelVendor(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
                   <option value="">Select Vendor</option>
-                  {vendors.map((v) => (
+                  {activeVendors.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
+                    </option>
+                  ))}
+                </select>
+                <select value={hotelDestId} onChange={(e) => setHotelDestId(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
+                  <option value="">Select Location / Destination</option>
+                  {destinations.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
                     </option>
                   ))}
                 </select>
@@ -319,6 +343,7 @@ export default function SupplyMastersView() {
                   <option value="4_star">4 Star</option>
                   <option value="5_star">5 Star</option>
                   <option value="resort">Resort</option>
+                  <option value="boutique">Boutique</option>
                 </select>
                 <button
                   type="submit"
@@ -329,6 +354,33 @@ export default function SupplyMastersView() {
                 </button>
               </form>
             )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <select value={hotelFilterDestId} onChange={(e) => setHotelFilterDestId(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
+                <option value="">All Locations ({destinations.length})</option>
+                {destinations.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              <select value={hotelFilterCat} onChange={(e) => setHotelFilterCat(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
+                <option value="">All Star Categories</option>
+                <option value="3_star">3 Star</option>
+                <option value="4_star">4 Star</option>
+                <option value="5_star">5 Star</option>
+                <option value="resort">Resort</option>
+                <option value="boutique">Boutique</option>
+              </select>
+              {(hotelFilterDestId || hotelFilterCat) && (
+                <button
+                  type="button"
+                  onClick={() => { setHotelFilterDestId(''); setHotelFilterCat(''); }}
+                  className="text-xs text-blue-500 hover:underline cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
             <div className="space-y-2 text-xs">
               {filteredHotels.length === 0 ? (
                 <div className={`py-6 text-center ${mutedText}`}>No hotels found.</div>
@@ -336,21 +388,70 @@ export default function SupplyMastersView() {
                 filteredHotels.map((h) => (
                   <div key={h.id} className={`p-3 rounded-xl border ${itemBorder} space-y-2`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold">
-                          {h.name} ({h.category.replace('_', ' ')})
+                          {h.name}
                         </span>
-                        <span className={`ml-2 ${mutedText}`}>· {h.vendor?.name}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[10px] font-semibold uppercase">
+                          {h.category.replace('_', ' ')}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${h.destination?.name ? 'bg-blue-500/15 text-blue-600 dark:text-blue-300' : 'bg-slate-500/15 text-slate-500'}`}>
+                          {h.destination?.name || 'Unassigned Location'}
+                        </span>
+                        <span className={mutedText}>· {h.vendor?.name}</span>
                       </div>
-                      {can('suppliers', 'edit') && (
-                        <button
-                          type="button"
-                          onClick={() => setRateHotelId(rateHotelId === h.id ? null : h.id)}
-                          className="px-2.5 py-1 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[11px] font-semibold hover:bg-blue-600/25 cursor-pointer"
-                        >
-                          {rateHotelId === h.id ? 'Close Rate Form' : '+ Room / Service Rate'}
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {can('suppliers', 'edit') && (
+                          <>
+                            <select
+                              aria-label={`Location for ${h.name}`}
+                              value={h.destination_id || ''}
+                              onChange={async (e) => {
+                                try {
+                                  await updateHotelMut.mutateAsync({ id: h.id, payload: { destination_id: e.target.value || null } });
+                                  addToast('Hotel location updated.', 'success');
+                                } catch (err: unknown) {
+                                  addToast(err instanceof Error ? err.message : 'Failed to update hotel', 'error');
+                                }
+                              }}
+                              className={`px-2 py-1 rounded-lg border text-[11px] ${inputBg}`}
+                            >
+                              <option value="">Assign Location...</option>
+                              {destinations.map((d) => (
+                                <option key={d.id} value={d.id}>{d.name}</option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label={`Star category for ${h.name}`}
+                              value={h.category}
+                              onChange={async (e) => {
+                                try {
+                                  await updateHotelMut.mutateAsync({ id: h.id, payload: { category: e.target.value } });
+                                  addToast('Star category updated.', 'success');
+                                } catch (err: unknown) {
+                                  addToast(err instanceof Error ? err.message : 'Failed to update category', 'error');
+                                }
+                              }}
+                              className={`px-2 py-1 rounded-lg border text-[11px] ${inputBg}`}
+                            >
+                              <option value="3_star">3 Star</option>
+                              <option value="4_star">4 Star</option>
+                              <option value="5_star">5 Star</option>
+                              <option value="resort">Resort</option>
+                              <option value="boutique">Boutique</option>
+                            </select>
+                          </>
+                        )}
+                        {can('suppliers', 'edit') && (
+                          <button
+                            type="button"
+                            onClick={() => setRateHotelId(rateHotelId === h.id ? null : h.id)}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[11px] font-semibold hover:bg-blue-600/25 cursor-pointer"
+                          >
+                            {rateHotelId === h.id ? 'Close Rate Form' : '+ Room / Service Rate'}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {rateHotelId === h.id && (() => {
@@ -787,7 +888,7 @@ export default function SupplyMastersView() {
               >
                 <select required value={vehVendor} onChange={(e) => setVehVendor(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
                   <option value="">Select Vendor</option>
-                  {vendors.map((v) => (
+                  {activeVendors.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
                     </option>
@@ -1001,7 +1102,7 @@ export default function SupplyMastersView() {
               >
                 <select required value={drvVendor} onChange={(e) => setDrvVendor(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
                   <option value="">Select Vendor</option>
-                  {vendors.map((v) => (
+                  {activeVendors.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
                     </option>

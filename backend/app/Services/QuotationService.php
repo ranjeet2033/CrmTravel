@@ -177,8 +177,11 @@ class QuotationService
             })
             ->get();
 
-        // If no limit configured for this user, require approval for any discount if limits exist in company
+        // If no limit configured for this user, Super Admin is exempt; otherwise require approval if limits exist in company
         if ($limits->isEmpty()) {
+            if ($user->is_platform_admin || $user->hasRole('Super Admin')) {
+                return false;
+            }
             $anyLimitExists = ApprovalLimit::where('company_id', $quotation->company_id)
                 ->where('module', 'quotations')
                 ->exists();

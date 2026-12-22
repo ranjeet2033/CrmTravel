@@ -132,10 +132,11 @@ function qs(params: Record<string, string | number | undefined>): string {
   return s ? `?${s}` : '';
 }
 
-export function useVendorsQuery(params: { search?: string; category?: string; status?: string; page?: number; page_size?: number; sort_by?: string; sort_dir?: string }) {
+export function useVendorsQuery(params: { search?: string; category?: string; status?: string; page?: number; page_size?: number; sort_by?: string; sort_dir?: string }, enabled = true) {
   return useQuery({
     queryKey: ['vendors', params],
     queryFn: () => apiRequest<PaginatedResponse<VendorRecord>>(`/vendors${qs(params)}`),
+    enabled,
   });
 }
 
@@ -393,10 +394,11 @@ export function useDeleteDestinationMutation() {
   });
 }
 
-export function useHotelsQuery() {
+export function useHotelsQuery(enabled = true) {
   return useQuery({
     queryKey: ['hotels'],
     queryFn: () => apiRequest<{ data: HotelRecord[] }>('/hotels'),
+    enabled,
   });
 }
 
@@ -405,6 +407,15 @@ export function useCreateHotelMutation() {
   return useMutation({
     mutationFn: (payload: { vendor_id: string; destination_id?: string | null; name: string; category: string; address?: string; contact?: string }) =>
       apiRequest('/hotels', { method: 'POST', body: JSON.stringify(payload) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['hotels'] }),
+  });
+}
+
+export function useUpdateHotelMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: { destination_id?: string | null; name?: string; category?: string; is_active?: boolean } }) =>
+      apiRequest(`/hotels/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['hotels'] }),
   });
 }

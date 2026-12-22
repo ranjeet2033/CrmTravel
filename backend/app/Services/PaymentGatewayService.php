@@ -45,7 +45,16 @@ class PaymentGatewayService
 
         $existing = IntegrationEvent::where('provider_ref', $payload['provider_ref'])->first();
         if ($existing) {
-            return ['provider_ref' => $payload['provider_ref'], 'duplicate' => true, 'status' => 'duplicate_ignored'];
+            $session = isset($payload['order_ref'])
+                ? PaymentSession::where('order_ref', $payload['order_ref'])->first()
+                : null;
+            return [
+                'provider_ref' => $payload['provider_ref'],
+                'session_status' => $session?->status,
+                'receipt_id' => $session?->receipt_id,
+                'duplicate' => true,
+                'status' => 'duplicate_ignored',
+            ];
         }
 
         return DB::transaction(function () use ($provider, $payload, $rawBody) {
@@ -60,6 +69,18 @@ class PaymentGatewayService
                 throw ValidationException::withMessages(['currency' => ['Webhook currency mismatch (INR required).']]);
             }
 
+            if (IntegrationEvent::where('provider_ref', $payload['provider_ref'])->exists()) {
+                return [
+                    'provider_ref' => $payload['provider_ref'],
+                    'session_status' => $session->status,
+                    'receipt_id' => $session->receipt_id,
+                    'duplicate' => true,
+                    'status' => 'duplicate_ignored',
+                ];
+            }
+
+            $alreadySettled = in_array($session->status, ['successful', 'refunded'], true) || $session->receipt_id !== null;
+
             $event = IntegrationEvent::create([
                 'company_id' => $session->company_id,
                 'provider' => $provider,
@@ -67,8 +88,17 @@ class PaymentGatewayService
                 'provider_ref' => $payload['provider_ref'],
                 'payload_hash' => hash('sha256', $rawBody),
                 'processed_at' => now(),
-                'status' => 'processed',
+                'status' => $alreadySettled ? 'ignored_settled' : 'processed',
             ]);
+
+            if ($alreadySettled) {
+                return [
+                    'session_status' => $session->status,
+                    'receipt_id' => $session->receipt_id,
+                    'duplicate' => true,
+                    'status' => 'already_settled',
+                ];
+            }
 
             if ($payload['status'] === 'failed') {
                 $session->update([

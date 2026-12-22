@@ -104,10 +104,11 @@ function qs(params: Record<string, string | number | undefined>): string {
   return s ? `?${s}` : '';
 }
 
-export function usePackagesQuery(params: { search?: string; category?: string; status?: string; page?: number; page_size?: number }) {
+export function usePackagesQuery(params: { search?: string; category?: string; status?: string; page?: number; page_size?: number }, enabled = true) {
   return useQuery({
     queryKey: ['packages', params],
     queryFn: () => apiRequest<PaginatedResponse<PackageRecord>>(`/packages${qs(params)}`),
+    enabled,
   });
 }
 

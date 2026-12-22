@@ -68,6 +68,88 @@ class Step6PackagesGateTest extends TestCase
         $this->assertEquals(1, $reorder->json('data.0.day_no'));
     }
 
+    public function test_reorder_days_rejects_partial_duplicate_foreign_and_stale_day_ids_and_preserves_order(): void
+    {
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+
+        $pkg = $this->postJson('/api/v1/packages', [
+            'package_code' => 'PKG-REORDER-GUARD',
+            'name' => 'Reorder Guard Package',
+            'category' => 'domestic',
+            'duration_days' => 2,
+            'duration_nights' => 1,
+        ], $headers)->assertStatus(201)->json('data');
+
+        $d1 = $this->postJson("/api/v1/packages/{$pkg['id']}/days", [
+            'day_no' => 1,
+            'title' => 'Day One',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $d2 = $this->postJson("/api/v1/packages/{$pkg['id']}/days", [
+            'day_no' => 2,
+            'title' => 'Day Two',
+        ], $headers)->assertStatus(201)->json('data');
+
+        // Another package's day (foreign day ID)
+        $otherPkg = $this->postJson('/api/v1/packages', [
+            'package_code' => 'PKG-REORDER-OTHER',
+            'name' => 'Other Package',
+            'category' => 'domestic',
+            'duration_days' => 1,
+            'duration_nights' => 0,
+        ], $headers)->assertStatus(201)->json('data');
+        $otherDay = $this->postJson("/api/v1/packages/{$otherPkg['id']}/days", [
+            'day_no' => 1,
+            'title' => 'Foreign Day',
+        ], $headers)->assertStatus(201)->json('data');
+
+        // 1. Partial list (only second day ID) -> must return 422, not 500 UNIQUE constraint failed
+        $partial = $this->postJson("/api/v1/packages/{$pkg['id']}/days/reorder", [
+            'day_ids' => [$d2['id']],
+        ], $headers)->assertStatus(422);
+        $this->assertNotEmpty($partial->json('field_errors.day_ids'));
+
+        // 2. Duplicate day IDs -> 422
+        $this->postJson("/api/v1/packages/{$pkg['id']}/days/reorder", [
+            'day_ids' => [$d1['id'], $d1['id']],
+        ], $headers)->assertStatus(422)->assertJsonStructure(['field_errors' => ['day_ids']]);
+
+        // 3. Foreign day ID -> 422
+        $this->postJson("/api/v1/packages/{$pkg['id']}/days/reorder", [
+            'day_ids' => [$d1['id'], $otherDay['id']],
+        ], $headers)->assertStatus(422)->assertJsonStructure(['field_errors' => ['day_ids']]);
+
+        // Confirm original order [d1, d2] was preserved after failed requests
+        $beforeDelete = $this->getJson("/api/v1/packages/{$pkg['id']}", $headers)->assertOk();
+        $this->assertEquals($d1['id'], $beforeDelete->json('data.days.0.id'));
+        $this->assertEquals(1, $beforeDelete->json('data.days.0.day_no'));
+        $this->assertEquals($d2['id'], $beforeDelete->json('data.days.1.id'));
+        $this->assertEquals(2, $beforeDelete->json('data.days.1.day_no'));
+
+        // 4. Stale day ID (tab 1 deletes d2, tab 2 submits [d2, d1]) -> 422
+        $this->deleteJson("/api/v1/package-days/{$d2['id']}", [], $headers)->assertOk();
+        $this->postJson("/api/v1/packages/{$pkg['id']}/days/reorder", [
+            'day_ids' => [$d2['id'], $d1['id']],
+        ], $headers)->assertStatus(422)->assertJsonStructure(['field_errors' => ['day_ids']]);
+
+        // Re-add d2 and confirm original d1 order was preserved & valid reorder persists
+        $d2New = $this->postJson("/api/v1/packages/{$pkg['id']}/days", [
+            'day_no' => 2,
+            'title' => 'Day Two Readded',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $this->postJson("/api/v1/packages/{$pkg['id']}/days/reorder", [
+            'day_ids' => [$d2New['id'], $d1['id']],
+        ], $headers)->assertOk();
+
+        $reloaded = $this->getJson("/api/v1/packages/{$pkg['id']}", $headers)->assertOk();
+        $this->assertEquals($d2New['id'], $reloaded->json('data.days.0.id'));
+        $this->assertEquals(1, $reloaded->json('data.days.0.day_no'));
+        $this->assertEquals($d1['id'], $reloaded->json('data.days.1.id'));
+        $this->assertEquals(2, $reloaded->json('data.days.1.day_no'));
+    }
+
     public function test_decimal_rounding_3_times_1666_67_and_separate_markup_discount_commission(): void
     {
         $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');

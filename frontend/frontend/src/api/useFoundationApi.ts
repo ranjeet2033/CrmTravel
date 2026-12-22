@@ -221,10 +221,11 @@ export function useSyncRolePermissionsMutation() {
 }
 
 // Company Profile (SCR-140)
-export function useCompanyQuery() {
+export function useCompanyQuery(enabled = true) {
   return useQuery({
     queryKey: ['company'],
     queryFn: () => apiRequest<{ data: CompanyProfile }>('/company'),
+    enabled,
   });
 }
 

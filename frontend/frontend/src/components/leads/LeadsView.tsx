@@ -48,7 +48,7 @@ import { useAgentsQuery } from '../../api/useStep3Api';
 import { useDestinationsQuery, useLeadSourcesQuery } from '../../api/useStep4Api';
 import { LEAD_STATUSES } from '../../constants/statuses';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate, normalizeLeadType } from '../../utils/formatters';
+import { formatDate, formatRoomRequirement, normalizeLeadType } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
 const STATUS_CARDS: ReadonlyArray<{ key: string; label: string; darkTone: string; lightTone: string }> = [
@@ -132,6 +132,7 @@ export default function LeadsView() {
     adults: 1,
     children: 0,
     infants: 0,
+    rooms: '',
     service_type: '',
     budget: '',
     priority: 'medium' as LeadRecord['priority'],
@@ -228,6 +229,7 @@ export default function LeadsView() {
       adults: 1,
       children: 0,
       infants: 0,
+      rooms: '',
       service_type: '',
       budget: '',
       priority: 'medium',
@@ -255,6 +257,7 @@ export default function LeadsView() {
       adults: l.adults,
       children: l.children,
       infants: l.infants,
+      rooms: l.rooms ? String(l.rooms) : '',
       service_type: l.service_type || '',
       budget: l.budget || '',
       priority: l.priority,
@@ -284,6 +287,7 @@ export default function LeadsView() {
         travel_month: form.travel_month || null,
         travel_start: form.travel_start || null,
         travel_end: form.travel_end || null,
+        rooms: form.rooms ? Number(form.rooms) : null,
         service_type: form.service_type || null,
         owner_user_id: form.owner_user_id || null,
         special_requirements: form.special_requirements.trim() || null,
@@ -940,7 +944,7 @@ export default function LeadsView() {
                   <input type="date" min={form.travel_start || undefined} value={form.travel_end} onChange={(e) => setForm({ ...form, travel_end: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
                 </FormField>
 
-                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:col-span-2">
                   <FormField label="Adult" required>
                     <input type="number" min={1} max={100} required value={form.adults} onChange={(e) => setForm({ ...form, adults: Number(e.target.value) })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
                   </FormField>
@@ -950,6 +954,12 @@ export default function LeadsView() {
                   <FormField label="Infant">
                     <input type="number" min={0} max={50} value={form.infants} onChange={(e) => setForm({ ...form, infants: Number(e.target.value) })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
                   </FormField>
+                  <FormField label="Rooms (Optional)">
+                    <input type="number" min={1} max={100} placeholder="Auto" value={form.rooms} onChange={(e) => setForm({ ...form, rooms: e.target.value })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                  </FormField>
+                  <div className="col-span-2 sm:col-span-4 text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                    Room Requirement: {formatRoomRequirement(form.adults, form.children, form.rooms ? Number(form.rooms) : null)}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
@@ -991,13 +1001,38 @@ export default function LeadsView() {
                 </FormField>
 
                 <FormField label="Remark" className="sm:col-span-2">
-                  <textarea
-                    rows={3}
-                    placeholder="Hotel preference, flight details, meal plan, or client remarks..."
-                    value={form.special_requirements}
-                    onChange={(e) => setForm({ ...form, special_requirements: e.target.value })}
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
-                  />
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10.5px] text-slate-400">
+                        You can write custom room notes here or insert auto-calculated rooming.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const reqText = `Room Requirement: ${formatRoomRequirement(form.adults, form.children, form.rooms ? Number(form.rooms) : null)}`;
+                          setForm((prev) => {
+                            const cleaned = prev.special_requirements
+                              .replace(/^Room Requirement:.*(\r?\n)?/im, '')
+                              .trim();
+                            return {
+                              ...prev,
+                              special_requirements: cleaned ? `${reqText}\n${cleaned}` : reqText,
+                            };
+                          });
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[11px] font-semibold hover:bg-blue-600/25 cursor-pointer"
+                      >
+                        + Insert Room Requirement
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      placeholder="Hotel preference, custom room requirement, flight details, meal plan, or client remarks..."
+                      value={form.special_requirements}
+                      onChange={(e) => setForm({ ...form, special_requirements: e.target.value })}
+                      className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                    />
+                  </div>
                 </FormField>
               </div>
               <div className={`sticky bottom-0 flex justify-end gap-2 pt-3 pb-1 border-t ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>

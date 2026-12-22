@@ -4,9 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Booking;
 use App\Models\Company;
+use App\Models\IntegrationEvent;
+use App\Models\JournalEntry;
+use App\Models\PaymentSession;
 use App\Models\Quotation;
 use App\Models\QuotationItem;
 use App\Models\Receipt;
+use App\Services\PaymentGatewayService;
 use Database\Seeders\AccountingSeeder;
 use Database\Seeders\FoundationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -234,5 +238,176 @@ class Step17B2cPortalPaymentsGateTest extends TestCase
             'booking_id' => $bookingId,
             'amount' => 1500.00,
         ])->assertStatus(422)->assertJsonStructure(['field_errors' => ['amount']]);
+    }
+
+    public function test_webhook_settled_session_ignores_different_provider_ref_and_late_failure_and_allows_retry(): void
+    {
+        $companyId = Company::active()->id;
+
+        $reg = $this->postJson('/api/v1/portal/customer/register', [
+            'name' => 'Webhook Guard Guest',
+            'email' => 'webhook.guard@example.com',
+            'mobile' => '9820001111',
+            'password' => 'Pass@2026!',
+        ])->assertStatus(201);
+        $token = $reg->json('data.access_token');
+        $custId = $reg->json('data.customer_id');
+
+        $enq = $this->withToken($token)->postJson('/api/v1/portal/customer/enquiries', [
+            'adults' => 1,
+            'special_requirements' => 'Webhook Guard Trip',
+        ])->assertStatus(201);
+
+        $quotation = Quotation::create([
+            'company_id' => $companyId,
+            'quotation_no' => 'JT/QT/26-27/WH-1',
+            'revision_no' => 1,
+            'lead_id' => $enq->json('data.id'),
+            'customer_id' => $custId,
+            'issue_date' => now('Asia/Kolkata')->toDateString(),
+            'valid_until' => now('Asia/Kolkata')->addDays(7)->toDateString(),
+            'status' => 'sent',
+            'subtotal' => '100.00',
+            'discount_total' => '0.00',
+            'taxable_total' => '100.00',
+            'tax_total' => '0.00',
+            'grand_total' => '100.00',
+            'prepared_by' => \App\Models\User::first()->id,
+        ]);
+        QuotationItem::create([
+            'quotation_id' => $quotation->id,
+            'service_type' => 'activity',
+            'description' => 'Day Tour',
+            'qty' => '1',
+            'unit_rate' => '100.00',
+            'discount' => '0.00',
+            'taxable_value' => '100.00',
+            'tax_amount' => '0.00',
+            'total' => '100.00',
+            'cost_snapshot' => '80.00',
+        ]);
+
+        $this->withToken($token)->postJson("/api/v1/portal/customer/quotations/{$quotation->id}/accept")->assertOk();
+        $bkRes = $this->withToken($token)->postJson('/api/v1/portal/customer/bookings', [
+            'quotation_id' => $quotation->id,
+        ])->assertStatus(201);
+        $booking = Booking::findOrFail($bkRes->json('data.id'));
+
+        $secret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+
+        // Session 1: ₹1 hosted session
+        $sess1Resp = $this->withToken($token)->postJson('/api/v1/portal/customer/payments/session', [
+            'booking_id' => $booking->id,
+            'amount' => 1.00,
+        ])->assertStatus(201);
+        $orderRef1 = $sess1Resp->json('data.order_ref');
+
+        // 1. First successful event -> 1 receipt, 1 journal, booking balance = 99.00
+        $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
+            'order_ref' => $orderRef1,
+            'provider_ref' => 'PAY-DIFF-1',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'successful',
+        ])->assertOk()->assertJsonPath('data.session_status', 'successful')->assertJsonPath('data.duplicate', false);
+
+        $this->assertEquals(1, Receipt::count());
+        $this->assertEquals(1, JournalEntry::where('source_type', 'receipt')->count());
+        $firstReceiptId = PaymentSession::where('order_ref', $orderRef1)->firstOrFail()->receipt_id;
+        $this->assertNotNull($firstReceiptId);
+        $this->assertEquals(99.00, (float) Booking::findOrFail($booking->id)->balance);
+
+        // 2. Second successful event for same order with DIFFERENT provider_ref -> must NOT create 2nd receipt or journal
+        $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
+            'order_ref' => $orderRef1,
+            'provider_ref' => 'PAY-DIFF-2',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'successful',
+        ])->assertOk()
+            ->assertJsonPath('data.session_status', 'successful')
+            ->assertJsonPath('data.receipt_id', $firstReceiptId)
+            ->assertJsonPath('data.duplicate', true);
+
+        $this->assertEquals(1, Receipt::count());
+        $this->assertEquals(1, JournalEntry::where('source_type', 'receipt')->count());
+        $this->assertEquals(99.00, (float) Booking::findOrFail($booking->id)->balance);
+
+        // 3. Late/out-of-order failed event for same settled order with DIFFERENT provider_ref -> must NOT overwrite session to failed
+        $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
+            'order_ref' => $orderRef1,
+            'provider_ref' => 'PAY-DIFF-3',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'failed',
+        ])->assertOk()
+            ->assertJsonPath('data.session_status', 'successful')
+            ->assertJsonPath('data.receipt_id', $firstReceiptId)
+            ->assertJsonPath('data.duplicate', true);
+
+        $session1 = PaymentSession::where('order_ref', $orderRef1)->firstOrFail();
+        $this->assertEquals('successful', $session1->status);
+        $this->assertEquals('PAY-DIFF-1', $session1->provider_ref);
+        $this->assertEquals($firstReceiptId, $session1->receipt_id);
+        $this->assertEquals(1, Receipt::count());
+        $this->assertEquals(99.00, (float) Booking::findOrFail($booking->id)->balance);
+
+        // 4. Same provider_ref duplicate -> still ignored cleanly
+        $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
+            'order_ref' => $orderRef1,
+            'provider_ref' => 'PAY-DIFF-1',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'successful',
+        ])->assertOk()
+            ->assertJsonPath('data.session_status', 'successful')
+            ->assertJsonPath('data.duplicate', true);
+
+        $this->assertEquals(1, Receipt::count());
+
+        // 5. Genuine failed -> successful retry flow on a new ₹1 session
+        $sess2Resp = $this->withToken($token)->postJson('/api/v1/portal/customer/payments/session', [
+            'booking_id' => $booking->id,
+            'amount' => 1.00,
+        ])->assertStatus(201);
+        $orderRef2 = $sess2Resp->json('data.order_ref');
+
+        $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
+            'order_ref' => $orderRef2,
+            'provider_ref' => 'PAY-RETRY-FAIL-1',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'failed',
+        ])->assertOk()->assertJsonPath('data.session_status', 'failed')->assertJsonPath('data.duplicate', false);
+
+        $this->assertEquals(1, Receipt::count());
+        $this->assertEquals('failed', PaymentSession::where('order_ref', $orderRef2)->firstOrFail()->status);
+
+        $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
+            'order_ref' => $orderRef2,
+            'provider_ref' => 'PAY-RETRY-OK-1',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'successful',
+        ])->assertOk()->assertJsonPath('data.session_status', 'successful')->assertJsonPath('data.duplicate', false);
+
+        $this->assertEquals(2, Receipt::count());
+        $this->assertEquals(2, JournalEntry::where('source_type', 'receipt')->count());
+        $this->assertEquals(98.00, (float) Booking::findOrFail($booking->id)->balance);
+
+        // 6. Concurrent / re-entrant delivery against already-settled session via service
+        $svc = app(PaymentGatewayService::class);
+        $concurrentRes = $svc->handleWebhook('razorpay_hosted', $secret, [
+            'order_ref' => $orderRef2,
+            'provider_ref' => 'PAY-CONCURRENT-2',
+            'amount' => 1.00,
+            'currency' => 'INR',
+            'status' => 'successful',
+        ], json_encode(['order_ref' => $orderRef2, 'provider_ref' => 'PAY-CONCURRENT-2']));
+        $this->assertTrue($concurrentRes['duplicate']);
+        $this->assertEquals('successful', $concurrentRes['session_status']);
+        $this->assertEquals(2, Receipt::count());
+        $this->assertEquals(2, JournalEntry::where('source_type', 'receipt')->count());
+        $this->assertNotNull(IntegrationEvent::where('provider_ref', 'PAY-CONCURRENT-2')->first());
     }
 }

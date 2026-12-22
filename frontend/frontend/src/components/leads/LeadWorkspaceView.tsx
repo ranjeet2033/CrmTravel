@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -58,7 +58,7 @@ import { useVendorsQuery } from '../../api/useStep4Api';
 import { useMessageTemplatesQuery, useSendMessageMutation } from '../../api/useStep14Api';
 import { useCompanyQuery, useUsersQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate, normalizeLeadType, toLocalDateInputValue } from '../../utils/formatters';
+import { formatDate, formatRoomRequirement, normalizeLeadType, toLocalDateInputValue } from '../../utils/formatters';
 import {
   BrandedEmailPreviewCard,
   GuestInvoicePreviewModal,
@@ -122,6 +122,8 @@ export default function LeadWorkspaceView() {
 
   // Proposal creation modal
   const [proposalOpen, setProposalOpen] = useState(false);
+  const [allowDuplicatePackage, setAllowDuplicatePackage] = useState(false);
+  const proposalInFlightRef = useRef(false);
   const [proposalForm, setProposalForm] = useState({
     package_id: '',
     issue_date: toLocalDateInputValue(0),
@@ -176,13 +178,13 @@ export default function LeadWorkspaceView() {
   const lead = detailRes?.data;
   const messages = detailRes?.meta?.messages || [];
 
-  const { data: companyRes } = useCompanyQuery();
+  const { data: companyRes } = useCompanyQuery(can('company', 'view'));
   const company = companyRes?.data;
   const companyMeta = useMemo(() => toPdfCompanyMeta(company), [company]);
 
-  const { data: usersRes } = useUsersQuery({ page_size: 100 });
-  const { data: packagesRes } = usePackagesQuery({ page_size: 50 });
-  const { data: vendorsRes } = useVendorsQuery({ page_size: 100 });
+  const { data: usersRes } = useUsersQuery({ page_size: 100 }, can('users', 'view'));
+  const { data: packagesRes } = usePackagesQuery({ page_size: 50 }, can('packages', 'view'));
+  const { data: vendorsRes } = useVendorsQuery({ page_size: 100 }, can('suppliers', 'view'));
   const { data: templatesRes } = useMessageTemplatesQuery();
 
   const updateStatusMut = useUpdateLeadStatusMutation();
@@ -251,6 +253,15 @@ export default function LeadWorkspaceView() {
     return Number.isFinite(diff) && diff > 0 ? diff : null;
   }, [lead?.travel_start, lead?.travel_end]);
 
+  const duplicatePackageQuote = useMemo(() => {
+    if (!proposalForm.package_id || !lead?.quotations) return null;
+    return lead.quotations.find(
+      (q) =>
+        q.package_id === proposalForm.package_id &&
+        !['withdrawn', 'rejected', 'expired'].includes((q.status || '').toLowerCase())
+    ) || null;
+  }, [lead?.quotations, proposalForm.package_id]);
+
   const cardBg = isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
   const subCardBg = isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200';
   const inputBg = isDark ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-white border-slate-300 text-slate-900';
@@ -276,6 +287,7 @@ export default function LeadWorkspaceView() {
   const assignableUsers = user ? [user, ...users.filter((u) => u.id !== user.id)] : users;
 
   const handleOpenProposalModal = () => {
+    setAllowDuplicatePackage(false);
     setProposalForm({
       package_id: '',
       issue_date: toLocalDateInputValue(0),
@@ -292,6 +304,11 @@ export default function LeadWorkspaceView() {
 
   const handleCreateProposal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (proposalInFlightRef.current || createQuoteMut.isPending) return;
+    if (duplicatePackageQuote && !allowDuplicatePackage) {
+      addToast(`Proposal ${duplicatePackageQuote.quotation_no} already uses this package. Check "Create anyway" or open the existing proposal.`, 'error');
+      return;
+    }
     const issueDate = proposalForm.issue_date || toLocalDateInputValue(0);
     if (proposalForm.valid_until && proposalForm.valid_until < issueDate) {
       addToast('Valid Until date must be on or after Issue Date.', 'error');
@@ -301,12 +318,14 @@ export default function LeadWorkspaceView() {
     const rawTravelEnd = lead.travel_end ? lead.travel_end.slice(0, 10) : undefined;
     const travelEnd = rawTravelEnd && (!travelStart || rawTravelEnd >= travelStart) ? rawTravelEnd : undefined;
     const usingPackageTemplate = Boolean(proposalForm.package_id);
+    proposalInFlightRef.current = true;
     try {
       await createQuoteMut.mutateAsync({
         lead_id: lead.id,
         customer_id: lead.customer_id || undefined,
         agent_id: normalizeLeadType(lead.lead_type) === 'B2B' ? lead.agent_id || undefined : undefined,
         package_id: proposalForm.package_id || undefined,
+        allow_duplicate_package: allowDuplicatePackage || undefined,
         issue_date: issueDate,
         valid_until: proposalForm.valid_until,
         travel_start: travelStart,
@@ -330,6 +349,8 @@ export default function LeadWorkspaceView() {
       refetch();
     } catch (err: unknown) {
       addToast(err instanceof Error ? err.message : 'Failed to create proposal', 'error');
+    } finally {
+      proposalInFlightRef.current = false;
     }
   };
 
@@ -403,7 +424,7 @@ export default function LeadWorkspaceView() {
     const defaultSubject = suppSubject || `Rate Enquiry: ${destinationLabel} (${lead.lead_no})`;
     const defaultBody =
       suppBody ||
-      `Dear Partner,\nKindly share best net rates for:\nQuery ID: ${lead.lead_no}\nDestination: ${destinationLabel}\nDates: ${formatDate(lead.travel_start)} to ${formatDate(lead.travel_end)}\nPax: ${lead.adults} Adult(s), ${lead.children} Child(ren), ${lead.infants} Infant(s)\nRequirements: ${lead.special_requirements || 'Standard package'}`;
+      `Dear Partner,\nKindly share best net rates for:\nQuery ID: ${lead.lead_no}\nDestination: ${destinationLabel}\nDates: ${formatDate(lead.travel_start)} to ${formatDate(lead.travel_end)}\nPax: ${lead.adults} Adult(s), ${lead.children} Child(ren), ${lead.infants} Infant(s)\nRoom Requirement: ${formatRoomRequirement(lead.adults, lead.children, lead.rooms)}\nRequirements: ${lead.special_requirements || 'Standard package'}`;
 
     try {
       const res = await sendSuppMut.mutateAsync({
@@ -568,6 +589,10 @@ export default function LeadWorkspaceView() {
               <div>
                 <span className="text-slate-400">Pax:</span>{' '}
                 <span className="font-mono">Adult: {lead.adults} · Child: {lead.children} · Infant: {lead.infants}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">Room Requirement:</span>{' '}
+                <span className="font-semibold text-blue-500">{formatRoomRequirement(lead.adults, lead.children, lead.rooms)}</span>
               </div>
               <div className="pt-1 flex items-center justify-between gap-2">
                 <span className="text-slate-400">Assign To:</span>
@@ -2047,6 +2072,7 @@ export default function LeadWorkspaceView() {
                     actionLabel="Use Package"
                     onSelect={(pkg) => {
                       const nextId = proposalForm.package_id === pkg.id ? '' : pkg.id;
+                      setAllowDuplicatePackage(false);
                       setProposalForm((prev) => ({
                         ...prev,
                         package_id: nextId,
@@ -2057,6 +2083,22 @@ export default function LeadWorkspaceView() {
                   />
                 </div>
               </FormField>
+
+              {duplicatePackageQuote && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-700 dark:text-amber-300 space-y-2">
+                  <div className="font-semibold">
+                    Proposal <span className="font-mono">{duplicatePackageQuote.quotation_no}</span> already uses this package on this lead. Use Revise on that proposal instead of creating a duplicate.
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={allowDuplicatePackage}
+                      onChange={(e) => setAllowDuplicatePackage(e.target.checked)}
+                    />
+                    <span>Create another proposal for this same package anyway</span>
+                  </label>
+                </div>
+              )}
 
               {proposalForm.package_id ? (
                 <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300">

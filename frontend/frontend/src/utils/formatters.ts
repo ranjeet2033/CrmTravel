@@ -68,3 +68,45 @@ export function normalizeLeadType(value?: string | null): 'B2B' | 'B2C' {
   }
   return 'B2C';
 }
+
+/**
+ * Formats explicit rooming counts (e.g. "1 Room", "1 Room + 1 Extra Bed + 1 Child with sharing").
+ */
+export function formatRoomAllocation(rooms = 1, extraBeds = 0, childSharing = 0): string {
+  const safeRooms = Math.max(1, Math.floor(Number(rooms) || 1));
+  const safeExtra = Math.max(0, Math.floor(Number(extraBeds) || 0));
+  const safeChild = Math.max(0, Math.floor(Number(childSharing) || 0));
+
+  const parts = [`${safeRooms} ${safeRooms === 1 ? 'Room' : 'Rooms'}`];
+  if (safeExtra > 0) {
+    parts.push(`${safeExtra} ${safeExtra === 1 ? 'Extra Bed' : 'Extra Beds'}`);
+  }
+  if (safeChild > 0) {
+    parts.push(`${safeChild} ${safeChild === 1 ? 'Child' : 'Children'} with sharing`);
+  }
+  return parts.join(' + ');
+}
+
+/**
+ * Computes rooming requirement from adult & child counts using standard double occupancy
+ * (e.g. 2 Adults -> "1 Room"; 3 Adults + 1 Child -> "1 Room + 1 Extra Bed + 1 Child with sharing").
+ */
+export function formatRoomRequirement(adults = 2, children = 0, explicitRooms?: number | null): string {
+  const safeAdults = Math.max(0, Math.floor(Number(adults) || 0));
+  const safeChildren = Math.max(0, Math.floor(Number(children) || 0));
+  const hasExplicit = typeof explicitRooms === 'number' && Number.isFinite(explicitRooms) && explicitRooms > 0;
+
+  const rooms = hasExplicit
+    ? Math.max(1, Math.floor(explicitRooms))
+    : safeAdults > 0
+      ? Math.max(1, Math.floor(safeAdults / 2))
+      : 1;
+
+  const extraBeds = hasExplicit
+    ? Math.max(0, safeAdults - rooms * 2)
+    : safeAdults > 2 && safeAdults % 2 === 1
+      ? 1
+      : 0;
+
+  return formatRoomAllocation(rooms, extraBeds, safeChildren);
+}

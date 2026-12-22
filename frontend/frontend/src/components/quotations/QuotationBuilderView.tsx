@@ -56,7 +56,7 @@ import { useCreateBookingMutation } from '../../api/useStep8Api';
 import { HotelVendorRateRecord, useActivityRatesQuery, useHotelRatesQuery, useTransportRatesQuery } from '../../api/useStep4Api';
 import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate, formatINR } from '../../utils/formatters';
+import { formatDate, formatINR, formatRoomRequirement } from '../../utils/formatters';
 import PackageSuggestionsPanel from './PackageSuggestionsPanel';
 
 type BuilderTab = 'build' | 'pricing' | 'final';
@@ -169,7 +169,7 @@ export default function QuotationBuilderView() {
   const isDark = theme === 'dark';
 
   const { data: detailRes, isLoading, isError, refetch } = useQuotationDetailQuery(id || null);
-  const { data: companyRes } = useCompanyQuery();
+  const { data: companyRes } = useCompanyQuery(can('company', 'view'));
   const quotation: QuotationDetailRecord | undefined = detailRes?.data;
   const serverSummary: PricingSummaryMeta | undefined = detailRes?.meta?.pricing_summary;
   const revisions = detailRes?.meta?.revisions || [];
@@ -185,11 +185,11 @@ export default function QuotationBuilderView() {
   const [addHotelOption, setAddHotelOption] = useState<number>(1);
   const { data: libraryRes, isFetching: libLoading } = useItineraryLibraryQuery(libSection || undefined, libSearch || undefined);
   const libraryItems: ItineraryLibraryRecord[] = libraryRes?.data || [];
-  const { data: hotelRatesRes } = useHotelRatesQuery({}, true);
+  const { data: hotelRatesRes } = useHotelRatesQuery({}, can('suppliers', 'view'));
   const hotelRates: HotelVendorRateRecord[] = hotelRatesRes?.data || [];
-  const { data: transportRatesRes } = useTransportRatesQuery({}, true);
+  const { data: transportRatesRes } = useTransportRatesQuery({}, can('suppliers', 'view'));
   const transportRates: HotelVendorRateRecord[] = transportRatesRes?.data || [];
-  const { data: activityRatesRes } = useActivityRatesQuery({}, true);
+  const { data: activityRatesRes } = useActivityRatesQuery({}, can('suppliers', 'view'));
   const activityRates: HotelVendorRateRecord[] = activityRatesRes?.data || [];
 
   // Mutations
@@ -294,7 +294,7 @@ export default function QuotationBuilderView() {
       discount_total: String(quotation.discount_total ?? '0'),
       cgst_percent: String(quotation.cgst_percent ?? '0'),
       sgst_percent: String(quotation.sgst_percent ?? '0'),
-      igst_percent: String(quotation.igst_percent ?? '5'),
+      igst_percent: String(quotation.igst_percent ?? '0'),
       tcs_percent: String(quotation.tcs_percent ?? '0'),
       currency: quotation.currency || 'INR',
       selected_option: Number(quotation.selected_option || 1),
@@ -1062,6 +1062,8 @@ export default function QuotationBuilderView() {
                 {routeInput || 'Add Destinations Route'} · {paxAdults} Adult(s)
                 {paxChildren > 0 ? `, ${paxChildren} Child` : ''}
                 {paxInfants > 0 ? `, ${paxInfants} Infant` : ''}
+                {' · '}
+                <span className="text-sky-300 font-semibold">{formatRoomRequirement(paxAdults, paxChildren)}</span>
               </p>
             </div>
 
@@ -1939,6 +1941,9 @@ export default function QuotationBuilderView() {
                   </div>
                   <div className="text-slate-500 mt-0.5">
                     {paxAdults} Adults · {paxChildren} Children · {paxInfants} Infants
+                  </div>
+                  <div className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 mt-0.5">
+                    Room Requirement: {formatRoomRequirement(paxAdults, paxChildren)}
                   </div>
                 </div>
                 <div className={`p-3.5 rounded-xl border ${subCardBg}`}>

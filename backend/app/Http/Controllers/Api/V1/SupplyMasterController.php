@@ -92,6 +92,22 @@ class SupplyMasterController extends Controller
         return response()->json(['data' => $hotel->load(['vendor:id,name', 'destination:id,name'])], 201);
     }
 
+    public function updateHotel(Request $request, Hotel $hotel): JsonResponse
+    {
+        $this->ensureSameTenant($hotel, $request->user());
+        $data = $request->validate([
+            'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
+            'name' => ['sometimes', 'string', 'max:180'],
+            'category' => ['sometimes', 'in:3_star,4_star,5_star,resort,boutique'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $before = $hotel->toArray();
+        $hotel->update($data);
+        $this->auditService->log('hotel.update', 'hotel', $hotel->id, $before, $hotel->fresh()->toArray());
+        return response()->json(['data' => $hotel->fresh(['vendor:id,name,vendor_code', 'destination:id,name'])]);
+    }
+
     // Vehicles
     public function vehicles(Request $request): JsonResponse
     {

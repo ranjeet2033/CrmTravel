@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { formatINR, formatDate, normalizeLeadType } from '../utils/formatters';
+import { formatINR, formatDate, formatRoomAllocation, formatRoomRequirement, normalizeLeadType } from '../utils/formatters';
 import { buildGuestMailTemplate, GUEST_MAIL_PRESETS } from '../utils/guestMailTemplates';
 import { amountInWordsINR, toPdfCompanyMeta } from '../utils/pdfDocuments';
 import { useAuthStore } from '../store/authStore';
@@ -101,5 +101,13 @@ describe('JUST Tours CRM Foundation UI Helpers', () => {
     expect(meta.name).toBe('Sain Travels');
     expect(meta.bank_details?.ifsc).toBe('SBIN0001234');
     expect(amountInWordsINR(45000)).toBe('INR Forty Five Thousand Only');
+  });
+
+  it('formats room requirements for query, packages, and quotations', () => {
+    expect(formatRoomRequirement(2, 0)).toBe('1 Room');
+    expect(formatRoomRequirement(3, 1)).toBe('1 Room + 1 Extra Bed + 1 Child with sharing');
+    expect(formatRoomRequirement(4, 0)).toBe('2 Rooms');
+    expect(formatRoomRequirement(4, 2)).toBe('2 Rooms + 2 Children with sharing');
+    expect(formatRoomAllocation(1, 1, 1)).toBe('1 Room + 1 Extra Bed + 1 Child with sharing');
   });
 });

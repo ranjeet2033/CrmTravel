@@ -203,6 +203,7 @@ Route::prefix('v1')->group(function () {
 
         Route::get('hotels', [SupplyMasterController::class, 'hotels'])->middleware('permission:suppliers,view');
         Route::post('hotels', [SupplyMasterController::class, 'storeHotel'])->middleware('permission:suppliers,create');
+        Route::patch('hotels/{hotel}', [SupplyMasterController::class, 'updateHotel'])->middleware('permission:suppliers,edit');
 
         Route::get('vehicles', [SupplyMasterController::class, 'vehicles'])->middleware('permission:suppliers,view');
         Route::post('vehicles', [SupplyMasterController::class, 'storeVehicle'])->middleware('permission:suppliers,create');

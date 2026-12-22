@@ -1,0 +1,24 @@
+{
+    "generated_at": "2026-12-22T21:58:50+00:00",
+    "source_revision": "fe71d58-dirty",
+    "frontend_bundle": "assets/index-12y2kMy1.js",
+    "archives": {
+        "crmtravel-public.zip": {
+            "size_bytes": 816353,
+            "sha256": "7374aba18f44898c6d459ad5ddaa1a5ce2f3cad57e2a888ae7dfe818c72b2159"
+        },
+        "crmtravel-backend.zip": {
+            "size_bytes": 8394830,
+            "sha256": "82ceb1dff8dae1669e7493da3c937c5f69ef34c87ef90f89097e1fedc9a6e533"
+        }
+    },
+    "extracted_smoke_test": {
+        "frontend_bundle_match": "passed",
+        "migrate_and_seed": "passed",
+        "login": "passed",
+        "quotation_pricing": "passed",
+        "bank_reconciliation_import_and_retry": "passed",
+        "payment_webhook_idempotency_and_late_failure": "passed",
+        "package_day_reorder_validation": "passed"
+    }
+}

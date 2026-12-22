@@ -500,4 +500,178 @@ class FinancialReconciliationAuditTest extends TestCase
         $this->assertEquals('partially_matched', $row3['match_status']);
         $this->assertEquals('4000.00', $row3['remaining_amount']);
     }
+
+    public function test_bank_statement_reimport_dedup_wrong_account_and_overmatch_prevention(): void
+    {
+        $bankGl1 = \App\Models\Account::resolveCode($this->companyId, '1200');
+        $otherGl = \App\Models\Account::where('company_id', $this->companyId)->where('id', '!=', $bankGl1->id)->firstOrFail();
+
+        $ba1 = \App\Models\BankAccount::create([
+            'company_id' => $this->companyId,
+            'account_id' => $bankGl1->id,
+            'bank_name' => 'HDFC Primary QA',
+            'account_name' => 'JUST Tours Primary',
+            'account_number' => '998877665501',
+            'account_number_last4' => '5501',
+            'ifsc' => 'HDFC0000101',
+            'opening_balance' => '0.00',
+            'status' => 'active',
+        ]);
+        $baWrong = \App\Models\BankAccount::create([
+            'company_id' => $this->companyId,
+            'account_id' => $otherGl->id,
+            'bank_name' => 'Wrong Bank Account QA',
+            'account_name' => 'Wrong GL Account',
+            'account_number' => '998877665502',
+            'account_number_last4' => '5502',
+            'ifsc' => 'ICIC0000102',
+            'opening_balance' => '0.00',
+            'status' => 'active',
+        ]);
+
+        $cust = Customer::create([
+            'company_id' => $this->companyId,
+            'customer_code' => 'CUST-BR-84K',
+            'name' => 'Bank Recon 84K Guest',
+            'mobile' => '9876500840',
+            'status' => 'active',
+        ]);
+        $rc = $this->withToken($this->adminToken)->postJson('/api/v1/receipts', [
+            'receipt_date' => now('Asia/Kolkata')->toDateString(),
+            'party_type' => 'customer',
+            'party_id' => $cust->id,
+            'amount' => '84000.00',
+            'mode' => 'bank_transfer',
+            'bank_account_id' => $ba1->id,
+            'gateway_ref' => 'UTR-84K-DUP',
+        ])->assertStatus(201)->json('data');
+
+        $je = \App\Models\JournalEntry::with('lines')->findOrFail($rc['journal_entry_id']);
+        $debitLine = $je->lines->first(fn ($l) => (float) $l->debit > 0 && $l->account_id === $bankGl1->id);
+        $this->assertNotNull($debitLine);
+
+        $today = now('Asia/Kolkata')->toDateString();
+        $csvSame = "{$today},NEFT 84K Receipt,84000.00,credit,UTR-84K-DUP";
+
+        // 1. First import creates 1 row
+        $imp1 = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $ba1->id,
+            'csv' => $csvSame,
+        ])->assertStatus(201);
+        $this->assertCount(1, $imp1->json('data'));
+        $txn1Id = $imp1->json('data.0.id');
+
+        // 2. Re-importing same CSV skips duplicate (0 new rows, skipped_duplicates = 1)
+        $imp2 = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $ba1->id,
+            'csv' => $csvSame,
+        ])->assertStatus(200);
+        $this->assertCount(0, $imp2->json('data'));
+        $this->assertEquals(1, $imp2->json('meta.skipped_duplicates'));
+
+        // 3. Genuine 2nd transaction on same date & amount with different bank_ref is NOT merged
+        $imp3 = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $ba1->id,
+            'csv' => "{$today},NEFT 84K Second Genuine,84000.00,credit,UTR-84K-GENUINE-2",
+        ])->assertStatus(201);
+        $this->assertCount(1, $imp3->json('data'));
+        $txn2Id = $imp3->json('data.0.id');
+
+        // 4. Wrong bank account mismatch is rejected (422)
+        $impWrong = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $baWrong->id,
+            'csv' => "{$today},Wrong Bank Line,84000.00,credit,UTR-WRONG-BA",
+        ])->assertStatus(201)->json('data.0.id');
+        $this->withToken($this->adminToken)->postJson('/api/v1/bank-matches', [
+            'bank_transaction_id' => $impWrong,
+            'journal_line_id' => $debitLine->id,
+            'matched_amount' => '84000.00',
+        ])->assertStatus(422);
+
+        // 5. Match 84,000 against GL line -> succeeds; matching 2nd 84,000 row against same GL line is rejected (422)
+        $this->withToken($this->adminToken)->postJson('/api/v1/bank-matches', [
+            'bank_transaction_id' => $txn1Id,
+            'journal_line_id' => $debitLine->id,
+            'matched_amount' => '84000.00',
+        ])->assertStatus(201);
+
+        $this->withToken($this->adminToken)->postJson('/api/v1/bank-matches', [
+            'bank_transaction_id' => $txn2Id,
+            'journal_line_id' => $debitLine->id,
+            'matched_amount' => '84000.00',
+        ])->assertStatus(422);
+
+        $totalMatchedOnGl = \App\Models\BankMatch::where('journal_line_id', $debitLine->id)->sum('matched_amount');
+        $this->assertEquals('84000.00', number_format((float) $totalMatchedOnGl, 2, '.', ''));
+    }
+
+    public function test_bank_statement_import_rejects_bad_amount_and_blank_date_without_inventing_dates_and_retries_cleanly(): void
+    {
+        $bankGl = \App\Models\Account::resolveCode($this->companyId, '1200');
+        $ba = \App\Models\BankAccount::create([
+            'company_id' => $this->companyId,
+            'account_id' => $bankGl->id,
+            'bank_name' => 'HDFC Import Validation QA',
+            'account_name' => 'JUST Tours Validation',
+            'account_number' => '998877665599',
+            'account_number_last4' => '5599',
+            'ifsc' => 'HDFC0000199',
+            'opening_balance' => '0.00',
+            'status' => 'active',
+        ]);
+
+        $badCsv = implode("\n", [
+            'txn_date,narration,amount,direction,bank_ref',
+            '2026-12-20,A,10,credit,QA1',
+            '2026-12-20,B,BAD,credit,QA2',
+            ',C,22,credit,QA3',
+        ]);
+
+        // 1. Invalid CSV must return 422 with row-level errors for both row 2 (BAD amount) and row 3 (blank date), and insert 0 rows
+        $res = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $ba->id,
+            'csv' => $badCsv,
+        ])->assertStatus(422);
+
+        $csvErrors = $res->json('field_errors.csv') ?? [];
+        $joined = implode(' | ', $csvErrors);
+        $this->assertStringContainsString('Row 2', $joined);
+        $this->assertStringContainsString('Row 3', $joined);
+        $this->assertEquals(0, \App\Models\BankTransaction::where('bank_account_id', $ba->id)->count());
+
+        // 2. Structured rows payload must also reject blank date and non-numeric amount with 422
+        $rowsRes = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $ba->id,
+            'rows' => [
+                ['txn_date' => '2026-12-20', 'narration' => 'A', 'amount' => '10', 'direction' => 'credit', 'bank_ref' => 'QA1'],
+                ['txn_date' => '2026-12-20', 'narration' => 'B', 'amount' => 'BAD', 'direction' => 'credit', 'bank_ref' => 'QA2'],
+                ['txn_date' => '', 'narration' => 'C', 'amount' => '22', 'direction' => 'credit', 'bank_ref' => 'QA3'],
+            ],
+        ])->assertStatus(422);
+        $rowsJoined = implode(' | ', $rowsRes->json('field_errors.rows') ?? []);
+        $this->assertStringContainsString('Row 2', $rowsJoined);
+        $this->assertStringContainsString('Row 3', $rowsJoined);
+        $this->assertEquals(0, \App\Models\BankTransaction::where('bank_account_id', $ba->id)->count());
+
+        // 3. Corrected CSV retry imports all 3 rows cleanly with exact dates and total = 47.00
+        $validCsv = implode("\n", [
+            'txn_date,narration,amount,direction,bank_ref',
+            '2026-12-20,A,10,credit,QA1',
+            '2026-12-20,B,15,credit,QA2',
+            '2026-12-21,C,22,credit,QA3',
+        ]);
+
+        $okRes = $this->withToken($this->adminToken)->postJson('/api/v1/bank-transactions/import', [
+            'bank_account_id' => $ba->id,
+            'csv' => $validCsv,
+        ])->assertStatus(201);
+
+        $this->assertEquals(3, $okRes->json('meta.imported_count'));
+        $this->assertEquals(0, $okRes->json('meta.skipped_duplicates'));
+
+        $txns = \App\Models\BankTransaction::where('bank_account_id', $ba->id)->orderBy('bank_ref')->get();
+        $this->assertCount(3, $txns);
+        $this->assertEquals('47.00', number_format((float) $txns->sum('amount'), 2, '.', ''));
+        $this->assertEquals('2026-12-21', $txns->firstWhere('bank_ref', 'QA3')->txn_date->toDateString());
+    }
 }

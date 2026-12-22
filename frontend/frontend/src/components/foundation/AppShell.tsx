@@ -544,7 +544,7 @@ export default function AppShell() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 overflow-y-auto overflow-x-hidden space-y-4">
           {!user?.is_platform_admin && user?.subscription && !user.subscription.is_expired && (user.subscription.is_trial || user.subscription.is_expiring_soon) && (
             <div
               className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${

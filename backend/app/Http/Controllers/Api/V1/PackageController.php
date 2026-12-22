@@ -229,14 +229,40 @@ class PackageController extends Controller
             'day_ids.*' => ['uuid'],
         ]);
 
-        DB::transaction(function () use ($package, $data) {
+        $submittedIds = array_values($data['day_ids']);
+        if (count($submittedIds) !== count(array_unique($submittedIds))) {
+            throw ValidationException::withMessages([
+                'day_ids' => ['Duplicate day IDs are not allowed when reordering itinerary days.'],
+            ]);
+        }
+
+        DB::transaction(function () use ($package, $submittedIds) {
+            $existingIds = PackageDay::where('package_id', $package->id)
+                ->lockForUpdate()
+                ->pluck('id')
+                ->all();
+
+            $extra = array_values(array_diff($submittedIds, $existingIds));
+            if (!empty($extra)) {
+                throw ValidationException::withMessages([
+                    'day_ids' => ['One or more day IDs do not belong to this package or were already deleted (stale itinerary). Please refresh and try again.'],
+                ]);
+            }
+
+            $missing = array_values(array_diff($existingIds, $submittedIds));
+            if (!empty($missing)) {
+                throw ValidationException::withMessages([
+                    'day_ids' => ['All itinerary days of this package must be included exactly once when reordering. Please refresh and try again.'],
+                ]);
+            }
+
             // Offset first to avoid unique (package_id, day_no) collision
-            foreach ($data['day_ids'] as $idx => $dayId) {
+            foreach ($submittedIds as $idx => $dayId) {
                 PackageDay::where('package_id', $package->id)
                     ->where('id', $dayId)
                     ->update(['day_no' => 10000 + $idx + 1]);
             }
-            foreach ($data['day_ids'] as $idx => $dayId) {
+            foreach ($submittedIds as $idx => $dayId) {
                 PackageDay::where('package_id', $package->id)
                     ->where('id', $dayId)
                     ->update(['day_no' => $idx + 1]);

@@ -412,60 +412,152 @@ class SettlementController extends Controller
         $companyId = $bankAccount->company_id;
         $imported = [];
 
-        $rows = $data['rows'] ?? null;
-        if (!$rows && !empty($data['csv'])) {
-            $lines = preg_split('/\r\n|\r|\n/', trim($data['csv']));
-            $rows = [];
-            foreach ($lines as $i => $line) {
-                if (trim($line) === '') continue;
-                $cols = str_getcsv($line);
-                if ($i === 0 && strtolower(trim($cols[0] ?? '')) === 'txn_date') continue;
-                if (count($cols) < 4) continue;
+        $usingRowsPayload = array_key_exists('rows', $data) && $data['rows'] !== null;
+        $errorField = $usingRowsPayload ? 'rows' : 'csv';
+        $rowErrors = [];
+        $rows = [];
+
+        if ($usingRowsPayload) {
+            foreach (array_values($data['rows']) as $idx => $r) {
+                $rowNo = $idx + 1;
+                if (!is_array($r)) {
+                    $rowErrors[] = "Row {$rowNo}: invalid row structure.";
+                    continue;
+                }
                 $rows[] = [
-                    'txn_date' => trim($cols[0]),
-                    'narration' => trim($cols[1]),
-                    'amount' => trim($cols[2]),
-                    'direction' => strtolower(trim($cols[3])),
-                    'bank_ref' => isset($cols[4]) ? trim($cols[4]) : null,
+                    '_row_no' => $rowNo,
+                    'txn_date' => $r['txn_date'] ?? '',
+                    'narration' => $r['narration'] ?? '',
+                    'amount' => $r['amount'] ?? '',
+                    'direction' => $r['direction'] ?? '',
+                    'bank_ref' => $r['bank_ref'] ?? null,
+                ];
+            }
+        } elseif (!empty($data['csv'])) {
+            $lines = preg_split('/\r\n|\r|\n/', trim($data['csv']));
+            $dataRowNo = 0;
+            $firstNonEmptySeen = false;
+            foreach ($lines as $line) {
+                if (trim($line) === '') {
+                    continue;
+                }
+                $cols = str_getcsv($line);
+                if (!$firstNonEmptySeen) {
+                    $firstNonEmptySeen = true;
+                    if (strtolower(trim((string) ($cols[0] ?? ''))) === 'txn_date') {
+                        continue;
+                    }
+                }
+                $dataRowNo++;
+                if (count($cols) < 4) {
+                    $rowErrors[] = "Row {$dataRowNo}: expected at least 4 columns (txn_date, narration, amount, direction).";
+                    continue;
+                }
+                $rows[] = [
+                    '_row_no' => $dataRowNo,
+                    'txn_date' => trim((string) $cols[0]),
+                    'narration' => trim((string) $cols[1]),
+                    'amount' => trim((string) $cols[2]),
+                    'direction' => strtolower(trim((string) $cols[3])),
+                    'bank_ref' => isset($cols[4]) ? trim((string) $cols[4]) : null,
                 ];
             }
         }
 
-        if (empty($rows)) {
-            throw ValidationException::withMessages(['csv' => ['No valid statement rows found. Expected: YYYY-MM-DD, Narration, Amount, credit|debit, Ref']]);
+        if (empty($rows) && empty($rowErrors)) {
+            throw ValidationException::withMessages([$errorField => ['No valid statement rows found. Expected: YYYY-MM-DD, Narration, Amount, credit|debit, Ref']]);
         }
 
-        DB::transaction(function () use ($rows, $bankAccount, $companyId, &$imported) {
-            foreach ($rows as $idx => $r) {
-                $amt = number_format((float) ($r['amount'] ?? 0), 2, '.', '');
-                if (bccomp($amt, '0.00', 2) <= 0) continue;
-                try {
-                    $txnDate = Carbon::parse((string) ($r['txn_date'] ?? ''))->toDateString();
-                } catch (\Throwable) {
-                    throw ValidationException::withMessages(['csv' => ["Row " . ($idx + 1) . " has an invalid date ({$r['txn_date']})."]]);
+        $validatedRows = [];
+        foreach ($rows as $r) {
+            $rowNo = $r['_row_no'];
+            $rawDate = trim((string) ($r['txn_date'] ?? ''));
+            $txnDate = null;
+            if ($rawDate === '') {
+                $rowErrors[] = "Row {$rowNo}: txn_date is required and cannot be blank.";
+            } else {
+                $parsedDate = Carbon::createFromFormat('Y-m-d', $rawDate);
+                $lastErrors = Carbon::getLastErrors();
+                if (
+                    !$parsedDate
+                    || ($lastErrors && ($lastErrors['warning_count'] > 0 || $lastErrors['error_count'] > 0))
+                    || $parsedDate->format('Y-m-d') !== $rawDate
+                ) {
+                    $rowErrors[] = "Row {$rowNo}: invalid txn_date '{$rawDate}' (expected YYYY-MM-DD).";
+                } else {
+                    $txnDate = $parsedDate->toDateString();
                 }
-                $dir = strtolower(trim((string) ($r['direction'] ?? 'credit')));
-                if (!in_array($dir, ['credit', 'debit'], true)) {
-                    throw ValidationException::withMessages(['csv' => ["Row " . ($idx + 1) . " direction must be 'credit' or 'debit'."]]);
+            }
+
+            $rawAmount = trim((string) ($r['amount'] ?? ''));
+            $amt = null;
+            if ($rawAmount === '' || !preg_match('/^-?\d+(?:\.\d+)?$/', $rawAmount)) {
+                $rowErrors[] = "Row {$rowNo}: invalid amount '{$rawAmount}' (expected a positive decimal number).";
+            } else {
+                $amt = number_format((float) $rawAmount, 2, '.', '');
+                if (bccomp($amt, '0.00', 2) <= 0) {
+                    $rowErrors[] = "Row {$rowNo}: amount must be greater than 0.00 (got '{$rawAmount}').";
                 }
-                $imported[] = BankTransaction::create([
-                    'company_id' => $companyId,
-                    'bank_account_id' => $bankAccount->id,
+            }
+
+            $dir = strtolower(trim((string) ($r['direction'] ?? '')));
+            if (!in_array($dir, ['credit', 'debit'], true)) {
+                $rowErrors[] = "Row {$rowNo}: direction must be 'credit' or 'debit' (got '{$dir}').";
+            }
+
+            if ($txnDate !== null && $amt !== null && in_array($dir, ['credit', 'debit'], true)) {
+                $bankRef = isset($r['bank_ref']) && trim((string) $r['bank_ref']) !== '' ? trim((string) $r['bank_ref']) : null;
+                $validatedRows[] = [
                     'txn_date' => $txnDate,
                     'narration' => substr((string) ($r['narration'] ?? ''), 0, 255),
                     'amount' => $amt,
                     'direction' => $dir,
-                    'bank_ref' => $r['bank_ref'] ?? null,
+                    'bank_ref' => $bankRef,
+                ];
+            }
+        }
+
+        if (!empty($rowErrors)) {
+            throw ValidationException::withMessages([$errorField => $rowErrors]);
+        }
+
+        $skippedDuplicates = 0;
+        DB::transaction(function () use ($validatedRows, $bankAccount, $companyId, &$imported, &$skippedDuplicates) {
+            foreach ($validatedRows as $r) {
+                $bankRef = $r['bank_ref'];
+                if ($bankRef !== null) {
+                    $exists = BankTransaction::where('company_id', $companyId)
+                        ->where('bank_account_id', $bankAccount->id)
+                        ->whereDate('txn_date', $r['txn_date'])
+                        ->where('amount', $r['amount'])
+                        ->where('direction', $r['direction'])
+                        ->where('bank_ref', $bankRef)
+                        ->exists();
+                    if ($exists) {
+                        $skippedDuplicates++;
+                        continue;
+                    }
+                }
+                $imported[] = BankTransaction::create([
+                    'company_id' => $companyId,
+                    'bank_account_id' => $bankAccount->id,
+                    'txn_date' => $r['txn_date'],
+                    'narration' => $r['narration'],
+                    'amount' => $r['amount'],
+                    'direction' => $r['direction'],
+                    'bank_ref' => $bankRef,
                     'match_status' => 'unmatched',
                 ]);
             }
         });
 
-        if (empty($imported)) {
-            throw ValidationException::withMessages(['csv' => ['No positive-amount statement rows were imported.']]);
-        }
-
-        return response()->json(['data' => $imported], 201);
+        return response()->json([
+            'data' => $imported,
+            'meta' => [
+                'imported_count' => count($imported),
+                'skipped_duplicates' => $skippedDuplicates,
+            ],
+        ], empty($imported) ? 200 : 201);
     }
 
     public function matchBankTransaction(Request $request): JsonResponse
@@ -480,14 +572,19 @@ class SettlementController extends Controller
         $this->ensureSameTenant($txnCheck, $request->user());
 
         $match = DB::transaction(function () use ($data, $request) {
-            $txn = BankTransaction::lockForUpdate()->findOrFail($data['bank_transaction_id']);
-            $jl = JournalLine::with('journalEntry')->findOrFail($data['journal_line_id']);
+            $txn = BankTransaction::lockForUpdate()->with('bankAccount')->findOrFail($data['bank_transaction_id']);
+            $jl = JournalLine::lockForUpdate()->with('journalEntry')->findOrFail($data['journal_line_id']);
 
             if (!$jl->journalEntry || $jl->journalEntry->company_id !== $txn->company_id) {
                 throw ValidationException::withMessages(['journal_line_id' => ['Journal line does not belong to this company.']]);
             }
             if ($jl->journalEntry->status !== 'posted') {
                 throw ValidationException::withMessages(['journal_line_id' => ['Only posted journal lines can be matched.']]);
+            }
+            if ($txn->bankAccount && $txn->bankAccount->account_id && $jl->account_id !== $txn->bankAccount->account_id) {
+                throw ValidationException::withMessages([
+                    'journal_line_id' => ['Selected journal line belongs to a different GL account than this bank account.'],
+                ]);
             }
 
             $amt = number_format((float) $data['matched_amount'], 2, '.', '');

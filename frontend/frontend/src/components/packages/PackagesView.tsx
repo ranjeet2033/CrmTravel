@@ -61,7 +61,7 @@ import {
 import { useTaxCodesQuery } from '../../api/useStep11Api';
 import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, formatRoomAllocation } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
 const HOTEL_CATEGORIES = ['3_star', '4_star', '5_star', 'luxury', 'houseboat'];
@@ -74,6 +74,8 @@ export default function PackagesView() {
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [starFilter, setStarFilter] = useState('');
+  const [destRepoFilter, setDestRepoFilter] = useState('');
   const [page, setPage] = useState(1);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -106,6 +108,7 @@ export default function PackagesView() {
   const [dayNo, setDayNo] = useState(1);
   const [dayDestId, setDayDestId] = useState('');
   const [dayHotelId, setDayHotelId] = useState('');
+  const [dayHotelStarFilter, setDayHotelStarFilter] = useState('');
   const [dayTitle, setDayTitle] = useState('');
   const [dayMeals, setDayMeals] = useState('Breakfast & Dinner');
   const [dayTransport, setDayTransport] = useState('Private Sedan Cab');
@@ -149,12 +152,12 @@ export default function PackagesView() {
   });
   const { data: detailRes, isLoading: detailLoading } = usePackageDetailQuery(selectedId);
   const { data: previewRes } = usePackagePreviewQuery(previewId);
-  const { data: companyRes } = useCompanyQuery();
+  const { data: companyRes } = useCompanyQuery(can('company', 'view'));
 
   // Supply Masters & Tax Codes for dynamic dropdowns
-  const { data: destinationsRes } = useDestinationsQuery(Boolean(selectedId));
-  const { data: hotelsRes } = useHotelsQuery();
-  const { data: vendorsRes } = useVendorsQuery({ page_size: 100 });
+  const { data: destinationsRes } = useDestinationsQuery(can('suppliers', 'view'));
+  const { data: hotelsRes } = useHotelsQuery(can('suppliers', 'view'));
+  const { data: vendorsRes } = useVendorsQuery({ page_size: 100 }, can('suppliers', 'view'));
   const { data: hotelRatesRes } = useHotelRatesQuery({}, Boolean(selectedId));
   const { data: transportRatesRes } = useTransportRatesQuery({}, Boolean(selectedId));
   const { data: activityRatesRes } = useActivityRatesQuery({}, Boolean(selectedId));
@@ -163,9 +166,11 @@ export default function PackagesView() {
   const destinations = destinationsRes?.data || [];
   const hotels = hotelsRes?.data || [];
   const vendors = vendorsRes?.data || [];
-  const hotelRates: HotelVendorRateRecord[] = hotelRatesRes?.data || [];
-  const transportRates: HotelVendorRateRecord[] = transportRatesRes?.data || [];
-  const activityRates: HotelVendorRateRecord[] = activityRatesRes?.data || [];
+  const activeVendors = vendors.filter((v) => !v.status || v.status === 'active');
+  const activeVendorIds = new Set(activeVendors.map((v) => v.id));
+  const hotelRates: HotelVendorRateRecord[] = (hotelRatesRes?.data || []).filter((r) => !r.vendor_id || activeVendorIds.has(r.vendor_id));
+  const transportRates: HotelVendorRateRecord[] = (transportRatesRes?.data || []).filter((r) => !r.vendor_id || activeVendorIds.has(r.vendor_id));
+  const activityRates: HotelVendorRateRecord[] = (activityRatesRes?.data || []).filter((r) => !r.vendor_id || activeVendorIds.has(r.vendor_id));
   const taxCodes = taxCodesRes?.data || [];
 
   const createMut = useCreatePackageMutation();
@@ -182,6 +187,24 @@ export default function PackagesView() {
   const cloneMut = useClonePackageMutation();
 
   const packages = listRes?.data || [];
+  const filteredRepoPackages = useMemo(
+    () =>
+      packages.filter((p) => {
+        if (starFilter && (p.hotel_category || '').toLowerCase() !== starFilter) return false;
+        if (destRepoFilter && !(p.destinations || []).some((d) => d.id === destRepoFilter || d.name === destRepoFilter)) return false;
+        return true;
+      }),
+    [packages, starFilter, destRepoFilter]
+  );
+  const filteredDayHotels = useMemo(() => {
+    return hotels
+      .filter((h) => {
+        if (dayDestId && h.destination_id !== dayDestId) return false;
+        if (dayHotelStarFilter && h.category !== dayHotelStarFilter) return false;
+        return true;
+      })
+      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  }, [hotels, dayDestId, dayHotelStarFilter]);
   const meta = listRes?.meta;
   const detail = detailRes?.data;
   const preview = previewRes?.data;
@@ -750,11 +773,37 @@ export default function PackagesView() {
           <option value="draft">Draft</option>
           <option value="inactive">Inactive</option>
         </select>
+        <select
+          value={starFilter}
+          onChange={(e) => setStarFilter(e.target.value)}
+          className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}
+        >
+          <option value="">All Star Categories</option>
+          <option value="3_star">3 Star</option>
+          <option value="4_star">4 Star</option>
+          <option value="5_star">5 Star</option>
+          <option value="resort">Resort</option>
+          <option value="boutique">Boutique</option>
+        </select>
+        {destinations.length > 0 && (
+          <select
+            value={destRepoFilter}
+            onChange={(e) => setDestRepoFilter(e.target.value)}
+            className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}
+          >
+            <option value="">All Destinations</option>
+            {destinations.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       <DataTable
         columns={columns}
-        data={packages}
+        data={filteredRepoPackages}
         isLoading={isLoading}
         isError={isError}
         onRetry={refetch}
@@ -1136,7 +1185,16 @@ export default function PackagesView() {
                         <span className="text-[10px] font-bold uppercase text-slate-500">Destination</span>
                         <select
                           value={dayDestId}
-                          onChange={(e) => setDayDestId(e.target.value)}
+                          onChange={(e) => {
+                            const nextDest = e.target.value;
+                            setDayDestId(nextDest);
+                            if (nextDest && dayHotelId) {
+                              const currentHotel = hotels.find((h) => h.id === dayHotelId);
+                              if (currentHotel && currentHotel.destination_id !== nextDest) {
+                                setDayHotelId('');
+                              }
+                            }
+                          }}
                           className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                         >
                           <option value="">Select Destination (DB Master)</option>
@@ -1148,16 +1206,38 @@ export default function PackagesView() {
                         </select>
                       </label>
                       <label className="sm:col-span-5 space-y-1">
-                        <span className="text-[10px] font-bold uppercase text-slate-500">Hotel Stay</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">
+                            Hotel Stay {dayDestId ? `(${destinations.find((d) => d.id === dayDestId)?.name || 'Location'})` : ''}
+                          </span>
+                          <select
+                            aria-label="Filter hotels by star category"
+                            value={dayHotelStarFilter}
+                            onChange={(e) => setDayHotelStarFilter(e.target.value)}
+                            className={`px-1.5 py-0.5 rounded-lg border text-[10px] ${inputBg}`}
+                          >
+                            <option value="">All Stars</option>
+                            <option value="3_star">3 Star</option>
+                            <option value="4_star">4 Star</option>
+                            <option value="5_star">5 Star</option>
+                            <option value="resort">Resort</option>
+                            <option value="boutique">Boutique</option>
+                          </select>
+                        </div>
                         <select
                           value={dayHotelId}
                           onChange={(e) => setDayHotelId(e.target.value)}
                           className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                         >
-                          <option value="">Select Hotel Stay (DB Master)</option>
-                          {hotels.map((h) => (
+                          <option value="">
+                            {filteredDayHotels.length === 0 && dayDestId
+                              ? `No hotels linked to ${destinations.find((d) => d.id === dayDestId)?.name || 'this destination'}`
+                              : 'Select Hotel Stay (DB Master)'}
+                          </option>
+                          {filteredDayHotels.map((h) => (
                             <option key={h.id} value={h.id}>
-                              {h.name} ({h.category})
+                              {h.name} · {h.category.replace('_', ' ').toUpperCase()}
+                              {h.destination?.name ? ` (${h.destination.name})` : ''}
                             </option>
                           ))}
                         </select>
@@ -1387,7 +1467,7 @@ export default function PackagesView() {
                             className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                           >
                             <option value="">All Vendors / Direct Supplier</option>
-                            {vendors.map((v) => (
+                            {activeVendors.map((v) => (
                               <option key={v.id} value={v.id}>
                                 {v.name}
                               </option>
@@ -1794,6 +1874,9 @@ export default function PackagesView() {
                         <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
                           {svcType === 'hotel' ? (
                             <>
+                              <span className="block text-[11px] font-sans font-semibold text-blue-600 dark:text-blue-400 mb-0.5">
+                                Room Requirement: {formatRoomAllocation(Number(svcQty || 1), svcExtraPersons, svcChildrenNoBed)}
+                              </span>
                               Per Night = ({Number(svcQty || 0)} × {formatINR(svcCost)}) + ({svcExtraPersons} × {formatINR(svcExtraRate)}) + ({svcChildrenNoBed} × {formatINR(svcCnbRate)}) ={' '}
                               <strong>
                                 {formatINR(

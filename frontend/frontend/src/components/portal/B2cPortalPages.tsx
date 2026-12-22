@@ -796,6 +796,7 @@ export function B2cPaymentsPage() {
   const [bookingId, setBookingId] = useState('');
   const [amount, setAmount] = useState('5000.00');
   const [payError, setPayError] = useState<string | null>(null);
+  const [activeCheckout, setActiveCheckout] = useState<{ order_ref: string; checkout_url: string; amount: string } | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [simulatingId, setSimulatingId] = useState<string | null>(null);
   const inFlightRef = useRef(false);
@@ -838,6 +839,11 @@ export function B2cPaymentsPage() {
       });
       setPolling(true);
       idempotencyKeyRef.current = makeIdempotencyKey('pay');
+      const checkoutUrl = res.data.checkout_url;
+      if (checkoutUrl) {
+        setActiveCheckout({ order_ref: res.data.order_ref, checkout_url: checkoutUrl, amount: res.data.amount });
+        window.open(checkoutUrl, '_blank', 'noopener,noreferrer');
+      }
       addToast(`Hosted checkout initiated: ${res.data.order_ref}`, 'info');
     } catch (err) {
       const parsed = parseApiError(err, 'Could not initiate payment session.');
@@ -857,6 +863,7 @@ export function B2cPaymentsPage() {
     setCancellingId(sessionId);
     try {
       await cancelMut.mutateAsync(sessionId);
+      setActiveCheckout(null);
       addToast('Checkout session cancelled. You can start a new session anytime.', 'info');
     } catch (err) {
       const parsed = parseApiError(err, 'Failed to cancel checkout session.');
@@ -878,6 +885,11 @@ export function B2cPaymentsPage() {
         idempotencyKey: makeIdempotencyKey('pay-retry'),
       });
       setPolling(true);
+      const checkoutUrl = res.data.checkout_url;
+      if (checkoutUrl) {
+        setActiveCheckout({ order_ref: res.data.order_ref, checkout_url: checkoutUrl, amount: res.data.amount });
+        window.open(checkoutUrl, '_blank', 'noopener,noreferrer');
+      }
       addToast(`New checkout session initiated: ${res.data.order_ref}`, 'success');
     } catch (err) {
       const parsed = parseApiError(err, 'Failed to retry payment session.');
@@ -895,6 +907,7 @@ export function B2cPaymentsPage() {
     try {
       const res = await simTestMut.mutateAsync({ sessionId, status });
       setPolling(false);
+      setActiveCheckout(null);
       if (res.data.webhook_result.session_status === 'successful') {
         addToast('Test payment verified! Receipt recorded and booking balance updated.', 'success');
       } else {
@@ -914,6 +927,36 @@ export function B2cPaymentsPage() {
       <h1 className="text-xl sm:text-2xl font-bold">Hosted Payments & Receipts</h1>
       <form onSubmit={handlePaymentSubmit} noValidate className={`${ui.card} rounded-xl p-4 space-y-3`}>
         <ErrorBanner message={payError} />
+        {activeCheckout && (
+          <div className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-blue-500/30 bg-blue-500/10 text-xs`}>
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-semibold text-blue-400">
+                Checkout Link Ready: <span className="font-mono">{activeCheckout.order_ref}</span> (<MoneyText value={activeCheckout.amount} />)
+              </div>
+              <div className={`font-mono truncate ${ui.muted}`}>{activeCheckout.checkout_url}</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={activeCheckout.checkout_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium"
+              >
+                Open Hosted Checkout
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(activeCheckout.checkout_url);
+                  addToast('Payment link copied to clipboard.', 'info');
+                }}
+                className={`px-3 py-1.5 rounded border ${ui.divider} hover:bg-blue-500/10 cursor-pointer`}
+              >
+                Copy Link
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row gap-3">
           <select
             value={bookingId}
@@ -968,6 +1011,16 @@ export function B2cPaymentsPage() {
                   <StatusBadge status={s.status} />
                   {['initiated', 'pending'].includes(s.status) && (
                     <>
+                      {s.checkout_url && (
+                        <a
+                          href={s.checkout_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white"
+                        >
+                          Open Checkout
+                        </a>
+                      )}
                       <button
                         type="button"
                         disabled={simulatingId === s.id || cancellingId === s.id}
