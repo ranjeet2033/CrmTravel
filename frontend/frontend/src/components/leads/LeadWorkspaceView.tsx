@@ -24,6 +24,7 @@ import {
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
 import FormField from '../common/FormField';
+import PackageSuggestionsPanel from '../quotations/PackageSuggestionsPanel';
 import {
   useAddFollowupMutation,
   useAddLeadNoteMutation,
@@ -242,6 +243,14 @@ export default function LeadWorkspaceView() {
     return { totalSelling, totalReceived, totalPending, totalSupplier, totalExpenses, grossProfit };
   }, [lead?.bookings]);
 
+  const leadDurationDays = useMemo(() => {
+    if (!lead?.travel_start || !lead?.travel_end) return null;
+    const start = new Date(lead.travel_start);
+    const end = new Date(lead.travel_end);
+    const diff = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    return Number.isFinite(diff) && diff > 0 ? diff : null;
+  }, [lead?.travel_start, lead?.travel_end]);
+
   const cardBg = isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
   const subCardBg = isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200';
   const inputBg = isDark ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-white border-slate-300 text-slate-900';
@@ -268,7 +277,7 @@ export default function LeadWorkspaceView() {
 
   const handleOpenProposalModal = () => {
     setProposalForm({
-      package_id: packages[0]?.id || '',
+      package_id: '',
       issue_date: toLocalDateInputValue(0),
       valid_until: toLocalDateInputValue(7),
       service_type: lead.service_type || 'Full Package',
@@ -291,6 +300,7 @@ export default function LeadWorkspaceView() {
     const travelStart = lead.travel_start ? lead.travel_start.slice(0, 10) : undefined;
     const rawTravelEnd = lead.travel_end ? lead.travel_end.slice(0, 10) : undefined;
     const travelEnd = rawTravelEnd && (!travelStart || rawTravelEnd >= travelStart) ? rawTravelEnd : undefined;
+    const usingPackageTemplate = Boolean(proposalForm.package_id);
     try {
       await createQuoteMut.mutateAsync({
         lead_id: lead.id,
@@ -302,16 +312,18 @@ export default function LeadWorkspaceView() {
         travel_start: travelStart,
         travel_end: travelEnd,
         terms: proposalForm.terms,
-        items: [
-          {
-            service_type: proposalForm.service_type || 'Package',
-            description: proposalForm.description || `${destinationLabel} Itinerary`,
-            qty: 1,
-            unit_rate: Number(proposalForm.unit_rate || 0),
-            discount: Number(proposalForm.discount || 0),
-            tax_amount: Number(proposalForm.tax_amount || 0),
-          },
-        ],
+        items: usingPackageTemplate
+          ? undefined
+          : [
+              {
+                service_type: proposalForm.service_type || 'Package',
+                description: proposalForm.description || `${destinationLabel} Itinerary`,
+                qty: 1,
+                unit_rate: Number(proposalForm.unit_rate || 0),
+                discount: Number(proposalForm.discount || 0),
+                tax_amount: Number(proposalForm.tax_amount || 0),
+              },
+            ],
       });
       setProposalOpen(false);
       addToast('Proposal / Quotation created for this query.', 'success');
@@ -1996,27 +2008,82 @@ export default function LeadWorkspaceView() {
       {/* Create Proposal Modal */}
       {proposalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className={`w-full max-w-lg rounded-2xl border p-6 shadow-2xl ${cardBg}`}>
+          <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border p-6 shadow-2xl ${cardBg}`}>
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-base font-bold font-display">Create Proposal for {lead.lead_no}</h3>
+              <div>
+                <h3 className="text-base font-bold font-display">Create Proposal for {lead.lead_no}</h3>
+                <p className="text-[11px] text-slate-400">
+                  Suggested packages are ranked automatically by {destinationLabel}
+                  {leadDurationDays ? ` · ${leadDurationDays}D` : ''}.
+                </p>
+              </div>
               <button type="button" onClick={() => setProposalOpen(false)}><X className="h-4 w-4" /></button>
             </div>
             <form onSubmit={handleCreateProposal} className="mt-4 space-y-3">
-              <FormField label="Clone / Link Package Template (optional)">
-                <select
-                  value={proposalForm.package_id}
-                  onChange={(e) => setProposalForm({ ...proposalForm, package_id: e.target.value })}
-                  className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
-                >
-                  <option value="">Custom Proposal (No Template)</option>
-                  {packages.map((p) => (
-                    <option key={p.id} value={p.id}>{p.package_code} · {p.name} ({p.duration_nights}N/{p.duration_days}D)</option>
-                  ))}
-                </select>
+              <FormField label="Suggested Packages (Destination & Duration Match — optional)">
+                <div className="space-y-2">
+                  {proposalForm.package_id && (
+                    <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-blue-600/10 border border-blue-500/30 text-xs">
+                      <span className="truncate font-semibold text-blue-600 dark:text-blue-400">
+                        Selected: {(() => {
+                          const p = packages.find((x) => x.id === proposalForm.package_id);
+                          return p ? `${p.package_code} — ${p.name} (${p.duration_nights}N/${p.duration_days}D)` : 'Selected package';
+                        })()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setProposalForm((prev) => ({ ...prev, package_id: '' }))}
+                        className="text-[11px] text-slate-500 hover:text-rose-500 font-semibold cursor-pointer ml-2 shrink-0"
+                      >
+                        Clear (Custom)
+                      </button>
+                    </div>
+                  )}
+                  <PackageSuggestionsPanel
+                    selectedPackageId={proposalForm.package_id}
+                    destinationHint={destinationLabel !== 'Destination TBD' ? destinationLabel : null}
+                    durationDaysHint={leadDurationDays}
+                    theme={theme}
+                    actionLabel="Use Package"
+                    onSelect={(pkg) => {
+                      const nextId = proposalForm.package_id === pkg.id ? '' : pkg.id;
+                      setProposalForm((prev) => ({
+                        ...prev,
+                        package_id: nextId,
+                        description: nextId ? `${pkg.name} (${pkg.duration_nights}N/${pkg.duration_days}D)` : `${destinationLabel} (${lead.adults}A/${lead.children}C)`,
+                        unit_rate: nextId && Number(pkg.selling_price || 0) > 0 ? String(pkg.selling_price) : (lead.budget || '25000'),
+                      }));
+                    }}
+                  />
+                </div>
               </FormField>
-              <FormField label="Service Type" required>
-                <input required value={proposalForm.service_type} onChange={(e) => setProposalForm({ ...proposalForm, service_type: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
-              </FormField>
+
+              {proposalForm.package_id ? (
+                <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300">
+                  Selected package&apos;s day-by-day itinerary, hotels, inclusions, and priced service lines will be cloned automatically into this draft proposal.
+                </div>
+              ) : (
+                <>
+                  <FormField label="Service Type" required>
+                    <input required value={proposalForm.service_type} onChange={(e) => setProposalForm({ ...proposalForm, service_type: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                  </FormField>
+                  <FormField label="Proposal Line Description" required>
+                    <input required value={proposalForm.description} onChange={(e) => setProposalForm({ ...proposalForm, description: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
+                  </FormField>
+                  <div className="grid grid-cols-3 gap-2">
+                    <FormField label="Amount (INR)" required>
+                      <input required type="number" step="0.01" min="1" value={proposalForm.unit_rate} onChange={(e) => setProposalForm({ ...proposalForm, unit_rate: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    </FormField>
+                    <FormField label="Discount">
+                      <input type="number" step="0.01" min="0" value={proposalForm.discount} onChange={(e) => setProposalForm({ ...proposalForm, discount: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    </FormField>
+                    <FormField label="GST / Tax">
+                      <input type="number" step="0.01" min="0" value={proposalForm.tax_amount} onChange={(e) => setProposalForm({ ...proposalForm, tax_amount: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    </FormField>
+                  </div>
+                </>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Issue Date" required>
                   <input
@@ -2043,20 +2110,6 @@ export default function LeadWorkspaceView() {
                     onChange={(e) => setProposalForm({ ...proposalForm, valid_until: e.target.value })}
                     className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
                   />
-                </FormField>
-              </div>
-              <FormField label="Proposal Line Description" required>
-                <input required value={proposalForm.description} onChange={(e) => setProposalForm({ ...proposalForm, description: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
-              </FormField>
-              <div className="grid grid-cols-3 gap-2">
-                <FormField label="Amount (INR)" required>
-                  <input required type="number" step="0.01" min="1" value={proposalForm.unit_rate} onChange={(e) => setProposalForm({ ...proposalForm, unit_rate: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
-                </FormField>
-                <FormField label="Discount">
-                  <input type="number" step="0.01" min="0" value={proposalForm.discount} onChange={(e) => setProposalForm({ ...proposalForm, discount: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
-                </FormField>
-                <FormField label="GST / Tax">
-                  <input type="number" step="0.01" min="0" value={proposalForm.tax_amount} onChange={(e) => setProposalForm({ ...proposalForm, tax_amount: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
                 </FormField>
               </div>
               <FormField label="Terms & Conditions">

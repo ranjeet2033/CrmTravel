@@ -1163,23 +1163,51 @@ export function generateQuotationPdf(
     q.isB2B ? 'PARTNER TRAVEL PROPOSAL' : 'CUSTOM HOLIDAY ITINERARY',
     `${q.quotation_no} (Rev ${q.revision_no})`,
     co,
-    q.status ? `Status: ${q.status.toUpperCase()}` : undefined
+    q.status ? `Status: ${q.status.replace(/_/g, ' ').toUpperCase()}` : undefined
   );
 
-  if (q.title) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(14);
-    doc.setTextColor(15, 23, 42);
-    doc.text(pdfSafeText(q.title), margin, y);
-    y += 6.5;
-  }
-
   const party = q.agent?.trading_name || q.lead?.contact_name || q.customer?.name || 'Valued Guest';
-  const paxLine = `Travellers: ${q.pax_adults ?? 2} Adults${(q.pax_children ?? 0) > 0 ? `, ${q.pax_children} Children` : ''}${(q.pax_infants ?? 0) > 0 ? `, ${q.pax_infants} Infants` : ''}`;
+  const paxLine = `${q.pax_adults ?? 2} Adults${(q.pax_children ?? 0) > 0 ? `, ${q.pax_children} Children` : ''}${(q.pax_infants ?? 0) > 0 ? `, ${q.pax_infants} Infants` : ''}`;
   const dateRange =
     q.travel_start || q.travel_end
       ? `${formatDate(q.travel_start)} to ${formatDate(q.travel_end)}`
       : 'Flexible Travel Dates';
+
+  // Hero Proposal Banner with Left Accent + Right Total Pill
+  const heroTitle = q.title || (q.destinations_route ? `${q.destinations_route} Travel Proposal` : 'Curated Travel Proposal');
+  const titleLines = doc.splitTextToSize(pdfSafeText(heroTitle), usableW - 62) as string[];
+  const heroH = Math.max(20, 11 + titleLines.length * 5.2);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(margin, y, usableW, heroH, 2, 2, 'FD');
+  doc.setFillColor(37, 99, 235);
+  doc.rect(margin, y, 2.5, heroH, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(titleLines, margin + 6, y + 7.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  const subStrip = `${q.destinations_route || 'Custom Route'}  |  ${dateRange}  |  ${paxLine}`;
+  doc.text(pdfSafeText(subStrip).slice(0, 82), margin + 6, y + heroH - 3.5);
+
+  // Right-side Investment Badge inside Hero
+  const priceBoxW = 50;
+  const priceBoxX = pageWidth - margin - priceBoxW - 3;
+  doc.setFillColor(239, 246, 255);
+  doc.setDrawColor(147, 197, 253);
+  doc.roundedRect(priceBoxX, y + 3, priceBoxW, heroH - 6, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(37, 99, 235);
+  doc.text(pdfSafeText((customTotalLabel || 'TOTAL PACKAGE PRICE').toUpperCase()).slice(0, 26), priceBoxX + priceBoxW / 2, y + 7.2, { align: 'center' });
+  doc.setFontSize(11);
+  doc.setTextColor(30, 58, 138);
+  doc.text(moneyPdf(q.grand_total), priceBoxX + priceBoxW / 2, y + 13.5, { align: 'center' });
+  y += heroH + 5;
 
   y = drawKeyValueGrid(
     doc,
@@ -1188,11 +1216,11 @@ export function generateQuotationPdf(
     [
       `${party}${q.lead?.mobile ? ` (${q.lead.mobile})` : ''}`,
       `Route: ${q.destinations_route || 'Custom Curated Route'}`,
-      `Dates: ${dateRange}  |  ${paxLine}`,
+      `Travellers: ${paxLine}`,
     ],
-    'PACKAGE INVESTMENT',
+    'PROPOSAL DETAILS',
     [
-      `${customTotalLabel || 'Total Package Price'}: ${moneyPdf(q.grand_total)}`,
+      `Proposal No: ${q.quotation_no} (Rev ${q.revision_no})`,
       `Issue Date: ${q.issue_date ? formatDate(q.issue_date) : '—'}`,
       `Valid Until: ${q.valid_until ? formatDate(q.valid_until) : '—'}`,
     ]
@@ -1216,45 +1244,54 @@ export function generateQuotationPdf(
     doc.text('DAY-BY-DAY CURATED ITINERARY', margin, y);
     y += 5;
 
+    const getTagStyle = (serviceType?: string): { tag: string; fill: [number, number, number]; text: [number, number, number] } => {
+      const sLower = (serviceType || '').toLowerCase();
+      if (sLower.includes('accom') || sLower.includes('hotel')) return { tag: 'STAY', fill: [224, 231, 255], text: [55, 48, 163] };
+      if (sLower.includes('trans') || sLower.includes('cab')) return { tag: 'CAB', fill: [254, 243, 199], text: [146, 64, 14] };
+      if (sLower.includes('act') || sLower.includes('sight')) return { tag: 'EXCURSION', fill: [209, 250, 229], text: [6, 95, 70] };
+      if (sLower.includes('flight')) return { tag: 'FLIGHT', fill: [224, 242, 254], text: [7, 89, 133] };
+      return { tag: (serviceType || 'SERVICE').toUpperCase().slice(0, 10), fill: [241, 245, 249], text: [51, 65, 85] };
+    };
+
     q.days.forEach((day) => {
       if (y > pageHeight - 36) { doc.addPage(); y = 20; }
       doc.setFillColor(30, 58, 138);
-      doc.roundedRect(margin, y, usableW, 7.5, 1.5, 1.5, 'F');
+      doc.roundedRect(margin, y, usableW, 8, 1.5, 1.5, 'F');
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.setTextColor(255, 255, 255);
       const dayTitle = `DAY ${day.day_no}${day.destination_name ? ` : ${day.destination_name}` : ''}${day.title ? ` — ${day.title}` : ''}`;
-      doc.text(pdfSafeText(dayTitle).slice(0, 72), margin + 3.5, y + 5.1);
+      doc.text(pdfSafeText(dayTitle).slice(0, 74), margin + 3.5, y + 5.4);
       if (day.day_date) {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         doc.setTextColor(191, 219, 254);
-        doc.text(formatDate(day.day_date), pageWidth - margin - 3.5, y + 5.1, { align: 'right' });
+        doc.text(formatDate(day.day_date), pageWidth - margin - 3.5, y + 5.4, { align: 'right' });
       }
-      y += 10;
+      y += 10.5;
 
+      const bodyStartY = y;
       if (day.description) {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8.2);
         doc.setTextColor(51, 65, 85);
-        const dayWrapped = doc.splitTextToSize(pdfSafeText(day.description), usableW - 6) as string[];
-        doc.text(dayWrapped, margin + 3, y);
-        y += dayWrapped.length * 4.2 + 2;
+        const dayWrapped = doc.splitTextToSize(pdfSafeText(day.description), usableW - 8) as string[];
+        doc.text(dayWrapped, margin + 5, y);
+        y += dayWrapped.length * 4.2 + 2.5;
       }
 
       const dItems = q.items.filter((it) => Number(it.day_no || 1) === day.day_no);
       dItems.forEach((it) => {
         if (y > pageHeight - 24) { doc.addPage(); y = 20; }
-        const sLower = (it.service_type || '').toLowerCase();
-        const tag = sLower.includes('accom') || sLower.includes('hotel')
-          ? 'STAY'
-          : sLower.includes('trans') || sLower.includes('cab')
-          ? 'CAB'
-          : sLower.includes('act') || sLower.includes('sight')
-          ? 'EXCURSION'
-          : sLower.includes('flight')
-          ? 'FLIGHT'
-          : (it.service_type || 'SERVICE').toUpperCase();
+        const style = getTagStyle(it.service_type);
+        const badgeW = 20;
+        doc.setFillColor(...style.fill);
+        doc.roundedRect(margin + 5, y - 3.2, badgeW, 4.5, 1, 1, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.6);
+        doc.setTextColor(...style.text);
+        doc.text(style.tag, margin + 5 + badgeW / 2, y, { align: 'center' });
+
         const opt = it.hotel_option ? ` [Option ${it.hotel_option}]` : '';
         const metaParts = [
           it.room_type ? `Room: ${it.room_type}` : '',
@@ -1263,23 +1300,30 @@ export function generateQuotationPdf(
           it.season_name ? it.season_name : '',
           it.check_in && it.check_out ? `${formatDate(it.check_in)} to ${formatDate(it.check_out)}` : '',
         ].filter(Boolean);
-        const line = `[${tag}] ${it.description}${opt}${metaParts.length ? `  (${metaParts.join(' · ')})` : ''}`;
-        const wrapped = doc.splitTextToSize(pdfSafeText(line), usableW - 8) as string[];
+        const line = `${it.description}${opt}${metaParts.length ? `  (${metaParts.join(' · ')})` : ''}`;
+        const wrapped = doc.splitTextToSize(pdfSafeText(line), usableW - badgeW - 12) as string[];
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.1);
         doc.setTextColor(15, 23, 42);
-        doc.text(wrapped, margin + 4, y);
-        y += wrapped.length * 4.2 + 0.8;
+        doc.text(wrapped, margin + 5 + badgeW + 3, y);
+        y += wrapped.length * 4.2 + 1.2;
         if (it.notes) {
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7.6);
+          doc.setFontSize(7.5);
           doc.setTextColor(100, 116, 139);
-          const noteWrap = doc.splitTextToSize(pdfSafeText(it.notes), usableW - 12) as string[];
-          doc.text(noteWrap, margin + 7, y);
-          y += noteWrap.length * 3.8 + 1;
+          const noteWrap = doc.splitTextToSize(pdfSafeText(it.notes), usableW - badgeW - 14) as string[];
+          doc.text(noteWrap, margin + 5 + badgeW + 3, y);
+          y += noteWrap.length * 3.8 + 1.2;
         }
       });
-      y += 3;
+
+      if (y > bodyStartY) {
+        doc.setDrawColor(147, 197, 253);
+        doc.setLineWidth(0.7);
+        doc.line(margin + 2, bodyStartY - 1.5, margin + 2, y - 1.5);
+        doc.setLineWidth(0.2);
+      }
+      y += 4;
     });
   } else if (q.items.length > 0) {
     doc.setFont('helvetica', 'bold');
@@ -1321,6 +1365,36 @@ export function generateQuotationPdf(
     });
     y += 6;
   }
+
+  // Investment & Bank Summary Card
+  if (y > pageHeight - 42) { doc.addPage(); y = 20; }
+  const invBoxH = co.bank_details?.bank_name ? 24 : 16;
+  doc.setFillColor(239, 246, 255);
+  doc.setDrawColor(147, 197, 253);
+  doc.roundedRect(margin, y, usableW, invBoxH, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(30, 58, 138);
+  doc.text(pdfSafeText((customTotalLabel || 'TOTAL PACKAGE INVESTMENT').toUpperCase()), margin + 4, y + 6);
+  doc.setFontSize(12);
+  doc.text(moneyPdf(q.grand_total), pageWidth - margin - 4, y + 6.5, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(51, 65, 85);
+  doc.text(pdfSafeText(`In Words: ${amountInWordsINR(q.grand_total)}`), margin + 4, y + 12);
+  if (co.bank_details?.bank_name) {
+    const bankLine = [
+      `Bank: ${co.bank_details.bank_name}`,
+      co.bank_details.account_name ? `A/C: ${co.bank_details.account_name}` : '',
+      co.bank_details.account_number ? `No: ${co.bank_details.account_number}` : '',
+      co.bank_details.ifsc ? `IFSC: ${co.bank_details.ifsc}` : '',
+    ].filter(Boolean).join('  |  ');
+    doc.setFontSize(7.4);
+    doc.setTextColor(71, 85, 105);
+    doc.text(pdfSafeText(bankLine), margin + 4, y + 18.5);
+  }
+  y += invBoxH + 6;
 
   // Inclusions / Exclusions / Terms blocks
   if (q.inclusions || q.exclusions || q.terms || q.cancellation_policy) {

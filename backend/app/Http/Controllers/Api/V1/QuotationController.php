@@ -993,10 +993,13 @@ class QuotationController extends Controller
 
     public function library(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $companyId = $this->tenantCompanyId($user);
         $section = $request->string('section_type')->trim()->toString();
         $search = $request->string('search')->trim()->toString();
 
-        $libQuery = ItineraryLibraryItem::where('is_active', true);
+        $libQuery = ItineraryLibraryItem::where('is_active', true)
+            ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')));
         if ($section !== '') {
             $libQuery->where('section_type', $section);
         }
@@ -1024,7 +1027,7 @@ class QuotationController extends Controller
 
         // Also surface real Hotels & Vehicles from Supply Masters when matching section
         if ($section === '' || $section === 'Accommodation') {
-            $hq = Hotel::with('destination:id,name')->where('is_active', true);
+            $hq = $this->scopeCompany(Hotel::with('destination:id,name')->where('is_active', true), $user);
             if ($search !== '') {
                 $hq->where('name', 'like', "%{$search}%");
             }
@@ -1046,7 +1049,7 @@ class QuotationController extends Controller
         }
 
         if ($section === '' || $section === 'Transportation') {
-            $vq = Vehicle::query();
+            $vq = $this->scopeCompany(Vehicle::query(), $user);
             if ($search !== '') {
                 $vq->where('category', 'like', "%{$search}%");
             }
