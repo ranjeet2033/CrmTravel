@@ -138,7 +138,6 @@ export default function AppShell() {
     '/communication': 'communication',
     '/marketing': 'marketing',
     '/support-tickets': 'support_tickets',
-    '/hr': 'hr',
     '/reports': 'reports',
   };
 

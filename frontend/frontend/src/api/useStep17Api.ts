@@ -55,8 +55,21 @@ export function useB2cProfileQuery() {
 export function useAddB2cTravellerMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { full_name: string; dob?: string; nationality?: string; document_ref?: string }) =>
-      apiRequest('/portal/customer/travellers', { method: 'POST', body: JSON.stringify(payload) }),
+    mutationFn: ({
+      idempotencyKey,
+      ...payload
+    }: {
+      full_name: string;
+      dob?: string;
+      nationality?: string;
+      document_ref?: string;
+      idempotencyKey?: string;
+    }) =>
+      apiRequest('/portal/customer/travellers', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-profile'] }),
   });
 }
@@ -71,9 +84,25 @@ export function useB2cEnquiriesQuery() {
 export function useCreateB2cEnquiryMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { adults: number; travel_start?: string; travel_end?: string; special_requirements?: string }) =>
-      apiRequest('/portal/customer/enquiries', { method: 'POST', body: JSON.stringify(payload) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-enquiries'] }),
+    mutationFn: ({
+      idempotencyKey,
+      ...payload
+    }: {
+      adults: number;
+      travel_start?: string;
+      travel_end?: string;
+      special_requirements?: string;
+      idempotencyKey?: string;
+    }) =>
+      apiRequest('/portal/customer/enquiries', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['b2c-enquiries'] });
+      qc.invalidateQueries({ queryKey: ['b2c-dashboard'] });
+    },
   });
 }
 
@@ -104,11 +133,16 @@ export function useReviseB2cQuotationMutation() {
 export function useConvertB2cBookingMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (quotation_id: string) =>
-      apiRequest('/portal/customer/bookings', { method: 'POST', body: JSON.stringify({ quotation_id }) }),
+    mutationFn: ({ quotation_id, idempotencyKey }: { quotation_id: string; idempotencyKey?: string }) =>
+      apiRequest('/portal/customer/bookings', {
+        method: 'POST',
+        body: JSON.stringify({ quotation_id }),
+        idempotencyKey,
+      }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['b2c-bookings'] });
       qc.invalidateQueries({ queryKey: ['b2c-quotations'] });
+      qc.invalidateQueries({ queryKey: ['b2c-dashboard'] });
     },
   });
 }
@@ -116,15 +150,53 @@ export function useConvertB2cBookingMutation() {
 export function useB2cBookingsQuery() {
   return useQuery({
     queryKey: ['b2c-bookings'],
-    queryFn: () => apiRequest<{ data: Array<{ id: string; booking_no: string; total: string; balance: string; financial_status: string; operations_status: string }> }>('/portal/customer/bookings'),
+    queryFn: () =>
+      apiRequest<{
+        data: Array<{
+          id: string;
+          booking_no: string;
+          total: string;
+          balance: string;
+          financial_status: string;
+          operations_status: string;
+          amendments?: Array<{
+            id: string;
+            amendment_no: number;
+            reason: string;
+            status?: string;
+            approval_status?: string;
+            created_at?: string | null;
+          }>;
+        }>;
+      }>('/portal/customer/bookings'),
   });
 }
 
 export function useB2cAmendmentRequestMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ bookingId, reason }: { bookingId: string; reason: string }) =>
-      apiRequest(`/portal/customer/bookings/${bookingId}/amendment-request`, { method: 'POST', body: JSON.stringify({ reason }) }),
+    mutationFn: ({
+      bookingId,
+      reason,
+      travel_start,
+      travel_end,
+      idempotencyKey,
+    }: {
+      bookingId: string;
+      reason: string;
+      travel_start?: string;
+      travel_end?: string;
+      idempotencyKey?: string;
+    }) =>
+      apiRequest(`/portal/customer/bookings/${bookingId}/amendment-request`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason,
+          ...(travel_start ? { travel_start } : {}),
+          ...(travel_end ? { travel_end } : {}),
+        }),
+        idempotencyKey,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-bookings'] }),
   });
 }
@@ -146,9 +218,43 @@ export function useB2cPaymentsQuery(poll = false) {
 export function useCreatePaymentSessionMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { booking_id: string; amount: string }) =>
-      apiRequest<{ data: PaymentSessionRecord }>('/portal/customer/payments/session', { method: 'POST', body: JSON.stringify(payload) }),
+    mutationFn: ({ idempotencyKey, ...payload }: { booking_id: string; amount: string; idempotencyKey?: string }) =>
+      apiRequest<{ data: PaymentSessionRecord }>('/portal/customer/payments/session', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-payments'] }),
+  });
+}
+
+export function useCancelPaymentSessionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      apiRequest<{ data: PaymentSessionRecord }>(`/portal/customer/payments/sessions/${sessionId}/cancel`, {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-payments'] }),
+  });
+}
+
+export function useSimulateTestPaymentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, status }: { sessionId: string; status: 'successful' | 'failed' }) =>
+      apiRequest<{ data: { session: PaymentSessionRecord; webhook_result: { session_status: string; receipt_id: string | null } } }>(
+        `/portal/customer/payments/sessions/${sessionId}/simulate-test`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ status }),
+        }
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['b2c-payments'] });
+      qc.invalidateQueries({ queryKey: ['b2c-bookings'] });
+      qc.invalidateQueries({ queryKey: ['b2c-dashboard'] });
+    },
   });
 }
 
@@ -179,8 +285,12 @@ export function useB2cTicketsQuery() {
 export function useReplyB2cTicketMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: string }) =>
-      apiRequest(`/portal/customer/support-tickets/${id}/messages`, { method: 'POST', body: JSON.stringify({ body }) }),
+    mutationFn: ({ id, body, idempotencyKey }: { id: string; body: string; idempotencyKey?: string }) =>
+      apiRequest(`/portal/customer/support-tickets/${id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ body }),
+        idempotencyKey,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-tickets'] }),
   });
 }
@@ -188,9 +298,24 @@ export function useReplyB2cTicketMutation() {
 export function useCreateB2cTicketMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { subject: string; category: string; message: string }) =>
-      apiRequest('/portal/customer/support-tickets', { method: 'POST', body: JSON.stringify(payload) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-tickets'] }),
+    mutationFn: ({
+      idempotencyKey,
+      ...payload
+    }: {
+      subject: string;
+      category: string;
+      message: string;
+      idempotencyKey?: string;
+    }) =>
+      apiRequest('/portal/customer/support-tickets', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['b2c-tickets'] });
+      qc.invalidateQueries({ queryKey: ['b2c-dashboard'] });
+    },
   });
 }
 
@@ -204,8 +329,20 @@ export function useB2cFeedbackQuery() {
 export function useCreateB2cFeedbackMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { booking_id: string; rating: number; comment?: string }) =>
-      apiRequest('/portal/customer/feedback', { method: 'POST', body: JSON.stringify(payload) }),
+    mutationFn: ({
+      idempotencyKey,
+      ...payload
+    }: {
+      booking_id: string;
+      rating: number;
+      comment?: string;
+      idempotencyKey?: string;
+    }) =>
+      apiRequest('/portal/customer/feedback', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        idempotencyKey,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['b2c-feedback'] }),
   });
 }

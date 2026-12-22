@@ -15,6 +15,10 @@ export interface ReceiptRecord {
   receipt_date: string;
   party_type: string;
   party_id: string;
+  party_name?: string | null;
+  party_code?: string | null;
+  party_archived?: boolean;
+  party_missing?: boolean;
   booking_id: string | null;
   amount: string;
   unallocated_amount: string;
@@ -23,7 +27,7 @@ export interface ReceiptRecord {
   is_advance: boolean;
   status: string;
   allocations: ReceiptAllocationRecord[];
-  booking?: { id: string; booking_no: string } | null;
+  booking?: { id: string; booking_no: string; total?: string; advance_received?: string; balance?: string } | null;
 }
 
 export interface PaymentAllocationRecord {
@@ -91,16 +95,33 @@ export interface BankAccountRecord {
   status: string;
 }
 
+export interface BankMatchRecord {
+  id: string;
+  bank_transaction_id: string;
+  journal_line_id: string;
+  matched_amount: string;
+  journal_line?: {
+    id: string;
+    debit: string;
+    credit: string;
+    account?: { id: string; account_code: string; name: string } | null;
+    journal_entry?: { id: string; voucher_no: string | null; voucher_date: string } | null;
+  } | null;
+}
+
 export interface BankTransactionRecord {
   id: string;
   bank_account_id: string;
   txn_date: string;
   narration: string;
   amount: string;
+  matched_total?: string;
+  remaining_amount?: string;
   direction: string;
   bank_ref: string | null;
   match_status: string;
   bank_account?: { id: string; bank_name: string; account_number_last4: string };
+  matches?: BankMatchRecord[];
 }
 
 export interface AgeingRow {
@@ -176,6 +197,7 @@ export function useAllocateReceiptMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['receipts'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
       qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
     },
   });
@@ -192,6 +214,7 @@ export function useUnallocateReceiptMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['receipts'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
       qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
     },
   });
@@ -395,6 +418,14 @@ export function useMatchBankTransactionMutation() {
   return useMutation({
     mutationFn: (payload: { bank_transaction_id: string; journal_line_id: string; matched_amount: string }) =>
       apiRequest('/bank-matches', { method: 'POST', body: JSON.stringify(payload) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['bank-transactions'] }),
+  });
+}
+
+export function useUnmatchBankTransactionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (matchId: string) => apiRequest(`/bank-matches/${matchId}/unmatch`, { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['bank-transactions'] }),
   });
 }

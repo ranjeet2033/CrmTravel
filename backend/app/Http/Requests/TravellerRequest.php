@@ -14,10 +14,10 @@ class TravellerRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'full_name' => ['required', 'string', 'max:180'],
+            'full_name' => ['required', 'string', 'max:120'],
             'dob' => ['nullable', 'date', 'before:today'],
-            'nationality' => ['sometimes', 'string', 'max:80'],
-            'document_ref' => ['nullable', 'string', 'max:80'],
+            'nationality' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'document_ref' => ['nullable', 'string', 'max:60'],
             'document_expiry' => ['nullable', 'date'],
         ];
     }

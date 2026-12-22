@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import { generateInvoicePdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
 import { GuestInvoicePreviewModal } from '../common/GuestDocumentPreviewModal';
@@ -20,7 +20,9 @@ import {
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
+import { apiRequest } from '../../api/justToursClient';
 import {
+  BookingInvoicePrefillData,
   PurchaseInvoiceRecord,
   SalesInvoiceRecord,
   TaxCodeRecord,
@@ -113,14 +115,30 @@ export default function GstInvoicingView() {
   const [tcTo, setTcTo] = useState('');
 
   // ACC-010 Sales Invoice form state
+  interface DraftInvItem {
+    description: string;
+    qty: string;
+    rate: string;
+    tax_code_id: string;
+    tax_inclusive?: boolean;
+    resolution?: string;
+    resolution_note?: string;
+  }
   const [invType, setInvType] = useState<'tax_invoice' | 'bill_of_supply' | 'credit_note'>('tax_invoice');
   const [invDate, setInvDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [invDueDate, setInvDueDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [invBookingId, setInvBookingId] = useState('');
   const [invCustomerId, setInvCustomerId] = useState('');
   const [invAgentId, setInvAgentId] = useState('');
-  const [invPos, setInvPos] = useState('27');
-  const [invItems, setInvItems] = useState([{ description: 'Tour Package Services', qty: '1', rate: '10000.00', tax_code_id: '' }]);
+  const [invPos, setInvPos] = useState(() => companyRes?.data?.state_code || '27');
+  const [invItems, setInvItems] = useState<DraftInvItem[]>([
+    { description: 'Tour Package Services', qty: '1', rate: '10000.00', tax_code_id: '', tax_inclusive: false },
+  ]);
+  const [prefillLoading, setPrefillLoading] = useState(false);
+  const [prefillData, setPrefillData] = useState<BookingInvoicePrefillData | null>(null);
+  const [allowVariance, setAllowVariance] = useState(false);
+  const [varianceReason, setVarianceReason] = useState('');
+  const prefillSeqRef = useRef(0);
   const [validationResult, setValidationResult] = useState<{ invoiceId: string; valid: boolean; errors: string[] } | null>(null);
 
   // ACC-011 Purchase Invoice form state
@@ -132,22 +150,128 @@ export default function GstInvoicingView() {
   const [piTaxable, setPiTaxable] = useState('5000.00');
   const [piTaxCodeId, setPiTaxCodeId] = useState('');
 
-  const handleBookingSelect = (bookingId: string) => {
+  const handleBookingSelect = async (bookingId: string) => {
+    const seq = ++prefillSeqRef.current;
     setInvBookingId(bookingId);
-    const bk = bookings.find((b) => b.id === bookingId);
-    if (bk) {
-      setInvCustomerId(bk.customer_id || '');
-      setInvAgentId(bk.agent_id || '');
+    setAllowVariance(false);
+    setVarianceReason('');
+    setPrefillData(null);
+
+    if (!bookingId) {
+      setPrefillLoading(false);
+      setInvCustomerId('');
+      setInvAgentId('');
+      setInvPos(companyRes?.data?.state_code || '27');
+      setInvItems([{ description: 'Tour Package Services', qty: '1', rate: '10000.00', tax_code_id: '', tax_inclusive: false }]);
+      return;
+    }
+
+    setPrefillLoading(true);
+    // Reset previous form's tax codes & party immediately so nothing stale leaks across bookings
+    setInvCustomerId('');
+    setInvAgentId('');
+    setInvItems([]);
+
+    try {
+      const res = await apiRequest<{ data: BookingInvoicePrefillData }>(
+        `/bookings/${bookingId}/invoice-prefill?invoice_date=${encodeURIComponent(invDate)}`
+      );
+      if (seq !== prefillSeqRef.current) return;
+      const p = res.data;
+      setPrefillData(p);
+      setInvCustomerId(p.customer_id || '');
+      setInvAgentId(p.agent_id || '');
+      setInvPos(p.place_of_supply || companyRes?.data?.state_code || '27');
+      setInvItems(
+        p.items.map((it) => ({
+          description: it.description,
+          qty: it.qty,
+          rate: it.rate,
+          tax_code_id: it.tax_code_id || '',
+          tax_inclusive: Boolean(it.tax_inclusive),
+          resolution: it.resolution,
+          resolution_note: it.resolution_note,
+        }))
+      );
+      if (p.unresolved_line_count > 0) {
+        addToast(`${p.unresolved_line_count} line(s) need explicit tax code selection before saving.`, 'info');
+      }
+    } catch (err) {
+      if (seq !== prefillSeqRef.current) return;
+      const bk = bookings.find((b) => b.id === bookingId);
+      setInvCustomerId(bk?.customer_id || '');
+      setInvAgentId(bk?.agent_id || '');
       setInvItems([
         {
-          description: `Tour Booking ${bk.booking_no}`,
+          description: bk ? `Tour Booking ${bk.booking_no}` : 'Tour Package Services',
           qty: '1',
-          rate: bk.selling_value || '0.00',
-          tax_code_id: invItems[0]?.tax_code_id || taxCodes[0]?.id || '',
+          rate: bk?.selling_value || '0.00',
+          tax_code_id: '',
+          tax_inclusive: false,
+          resolution: 'unresolved',
+          resolution_note: 'Could not auto-resolve tax mapping. Please select a tax code explicitly.',
         },
       ]);
+      addToast(err instanceof Error ? err.message : 'Could not prefill booking tax mapping', 'error');
+    } finally {
+      if (seq === prefillSeqRef.current) setPrefillLoading(false);
     }
   };
+
+  const draftPreview = useMemo(() => {
+    const compState = (companyRes?.data?.state_code || '27').trim();
+    const isIntra = compState === invPos.trim();
+    let taxable = 0;
+    let cgst = 0;
+    let sgst = 0;
+    let igst = 0;
+    let unresolved = 0;
+
+    for (const it of invItems) {
+      const qty = Math.max(0, Number(it.qty) || 0);
+      const rate = Math.max(0, Number(it.rate) || 0);
+      const raw = Math.round(qty * rate * 100) / 100;
+      const tc = taxCodes.find((t) => t.id === it.tax_code_id);
+      if (!tc) {
+        unresolved++;
+        taxable += raw;
+        continue;
+      }
+      const pct = Number(tc.rate) || 0;
+      if (it.tax_inclusive && pct > 0) {
+        const lineTaxable = Math.round((raw / (1 + pct / 100)) * 100) / 100;
+        const lineTax = Math.round((raw - lineTaxable) * 100) / 100;
+        taxable += lineTaxable;
+        if (isIntra) {
+          const half = Math.round((lineTax / 2) * 100) / 100;
+          cgst += half;
+          sgst += Math.round((lineTax - half) * 100) / 100;
+        } else {
+          igst += lineTax;
+        }
+      } else {
+        const lineTax = Math.round(raw * (pct / 100) * 100) / 100;
+        taxable += raw;
+        if (isIntra) {
+          const half = Math.round((lineTax / 2) * 100) / 100;
+          cgst += half;
+          sgst += Math.round((lineTax - half) * 100) / 100;
+        } else {
+          igst += lineTax;
+        }
+      }
+    }
+
+    const totalTax = Math.round((cgst + sgst + igst) * 100) / 100;
+    const grandTotal = Math.round((taxable + totalTax) * 100) / 100;
+    const bookingTotal = prefillData ? Number(prefillData.booking_total || 0) : null;
+    const alreadyInvoiced = prefillData ? Number(prefillData.existing_invoiced_total || 0) : 0;
+    const projectedTotal = Math.round((alreadyInvoiced + grandTotal) * 100) / 100;
+    const diff = bookingTotal !== null ? Math.round((projectedTotal - bookingTotal) * 100) / 100 : null;
+    const exceedsBooking = diff !== null && invType !== 'credit_note' && bookingTotal !== null && bookingTotal > 0 && diff > 1;
+    const isPartial = diff !== null && invType !== 'credit_note' && bookingTotal !== null && bookingTotal > 0 && diff < -1;
+    return { taxable, cgst, sgst, igst, totalTax, grandTotal, unresolved, bookingTotal, alreadyInvoiced, projectedTotal, diff, exceedsBooking, isPartial, isIntra };
+  }, [invItems, taxCodes, invPos, companyRes?.data?.state_code, prefillData, invType]);
 
   const handleCreateTaxCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,6 +294,14 @@ export default function GstInvoicingView() {
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (invItems.some((it) => !it.tax_code_id)) {
+      addToast('Please select a valid tax code for every unresolved line item before saving.', 'error');
+      return;
+    }
+    if (draftPreview.exceedsBooking && (!allowVariance || varianceReason.trim().length < 5)) {
+      addToast('Invoice exceeds booking total. Review tax codes or acknowledge the variance with a reason (min 5 chars).', 'error');
+      return;
+    }
     try {
       await createInvoiceMut.mutateAsync({
         invoice_type: invType,
@@ -179,11 +311,19 @@ export default function GstInvoicingView() {
         agent_id: invAgentId || null,
         booking_id: invBookingId || null,
         place_of_supply: invPos,
+        ...(allowVariance && varianceReason.trim().length >= 5
+          ? { allow_booking_variance: true, variance_reason: varianceReason.trim() }
+          : {}),
         items: invItems.map((it) => ({
-          ...it,
-          tax_code_id: it.tax_code_id || taxCodes[0]?.id || '',
+          description: it.description,
+          qty: it.qty,
+          rate: it.rate,
+          tax_code_id: it.tax_code_id,
+          tax_inclusive: Boolean(it.tax_inclusive),
         })),
       });
+      setAllowVariance(false);
+      setVarianceReason('');
       addToast('Draft invoice created.', 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to create invoice', 'error');
@@ -248,7 +388,7 @@ export default function GstInvoicingView() {
   }, [invoices, invSearch]);
 
   const invoiceStats = useMemo(() => {
-    const posted = invoices.filter((i) => i.status === 'posted');
+    const posted = invoices.filter((i) => ['posted', 'partially_paid', 'paid'].includes(i.status));
     const drafts = invoices.filter((i) => i.status === 'draft');
     const postedSum = posted.reduce((acc, i) => acc + Number(i.grand_total || 0), 0);
     const gstSum = invoices.reduce((acc, i) => acc + Number(i.tax_total || 0), 0);
@@ -710,72 +850,202 @@ export default function GstInvoicingView() {
                 </div>
               </div>
 
+              {prefillLoading && (
+                <div className="mb-3 p-3 rounded-lg border border-blue-500/30 bg-blue-500/10 text-xs text-blue-600 dark:text-blue-300">
+                  Loading saved booking/quotation service lines and resolving GST tax mapping...
+                </div>
+              )}
+
+              {prefillData && (() => {
+                const liveWarnings = prefillData.warnings
+                  .filter((w) => !w.includes('require explicit tax code selection before saving'))
+                  .concat(draftPreview.unresolved > 0 ? [`${draftPreview.unresolved} line(s) require explicit tax code selection before saving.`] : []);
+                if (liveWarnings.length === 0) return null;
+                return (
+                  <div className={`mb-3 p-3 rounded-lg border text-xs space-y-1 ${isDark ? 'bg-amber-950/30 border-amber-700 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+                    {liveWarnings.map((w, i) => (
+                      <div key={i} className="flex items-start gap-2">
+                        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                        <span>{w}</span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
               <div className="space-y-2 mb-4">
-                {invItems.map((it, idx) => (
-                  <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
-                    <div className="md:col-span-4">
-                      <label className={labelClass}>Description</label>
-                      <input
-                        type="text"
-                        value={it.description}
-                        onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, description: e.target.value } : p)))}
-                        className={inputClass}
-                        required
-                      />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className={labelClass}>Qty</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={it.qty}
-                        onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, qty: e.target.value } : p)))}
-                        className={inputClass}
-                        required
-                      />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className={labelClass}>Rate (INR)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={it.rate}
-                        onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, rate: e.target.value } : p)))}
-                        className={inputClass}
-                        required
-                      />
-                    </div>
-                    <div className="md:col-span-3">
-                      <label className={labelClass}>Tax Code (BR-013)</label>
-                      <select
-                        value={it.tax_code_id || taxCodes[0]?.id || ''}
-                        onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, tax_code_id: e.target.value } : p)))}
-                        className={inputClass}
-                        required
-                      >
-                        {taxCodes.map((tc) => (
-                          <option key={tc.id} value={tc.id}>
-                            {tc.code} ({tc.rate}% · SAC {tc.sac})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="md:col-span-1 flex justify-end pb-1">
-                      {invItems.length > 1 && (
-                        <button
-                          type="button"
-                          title="Remove Line"
-                          onClick={() => setInvItems((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-2 rounded-lg hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                {invItems.map((it, idx) => {
+                  const isUnresolved = !it.tax_code_id;
+                  return (
+                    <div key={idx} className={`p-2.5 rounded-lg border ${isUnresolved ? 'border-amber-500/60 bg-amber-500/5' : isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200 bg-slate-50/70'} space-y-1.5`}>
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                        <div className="md:col-span-4">
+                          <label className={labelClass}>Description</label>
+                          <input
+                            type="text"
+                            value={it.description}
+                            onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, description: e.target.value } : p)))}
+                            className={inputClass}
+                            required
+                          />
+                        </div>
+                        <div className="md:col-span-1">
+                          <label className={labelClass}>Qty</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={it.qty}
+                            onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, qty: e.target.value } : p)))}
+                            className={inputClass}
+                            required
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className={labelClass}>Rate (INR)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={it.rate}
+                            onChange={(e) => setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, rate: e.target.value } : p)))}
+                            className={inputClass}
+                            required
+                          />
+                        </div>
+                        <div className="md:col-span-3">
+                          <label className={labelClass}>Tax Code (BR-013)</label>
+                          <select
+                            value={it.tax_code_id}
+                            onChange={(e) =>
+                              setInvItems((prev) =>
+                                prev.map((p, i) =>
+                                  i === idx
+                                    ? {
+                                        ...p,
+                                        tax_code_id: e.target.value,
+                                        resolution: e.target.value ? 'manual' : 'unresolved',
+                                        resolution_note: e.target.value ? undefined : 'Please select a tax code.',
+                                      }
+                                    : p
+                                )
+                              )
+                            }
+                            className={`${inputClass} ${isUnresolved ? 'border-amber-500 ring-1 ring-amber-500/40' : ''}`}
+                            required
+                          >
+                            <option value="">— Select Tax Code —</option>
+                            {taxCodes.map((tc) => (
+                              <option key={tc.id} value={tc.id}>
+                                {tc.code} ({tc.rate}% · SAC {tc.sac})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="md:col-span-1 flex items-center gap-1 pb-2">
+                          <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer whitespace-nowrap" title="Rate includes GST">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(it.tax_inclusive)}
+                              onChange={(e) =>
+                                setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, tax_inclusive: e.target.checked } : p)))
+                              }
+                            />
+                            Incl.
+                          </label>
+                        </div>
+                        <div className="md:col-span-1 flex justify-end pb-1">
+                          {invItems.length > 1 && (
+                            <button
+                              type="button"
+                              title="Remove Line"
+                              onClick={() => setInvItems((prev) => prev.filter((_, i) => i !== idx))}
+                              className="p-2 rounded-lg hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {it.resolution_note && (
+                        <div className={`text-[11px] ${isUnresolved ? 'text-amber-600 dark:text-amber-400 font-medium' : isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {it.resolution_note}
+                        </div>
                       )}
                     </div>
+                  );
+                })}
+              </div>
+
+              {/* Live Draft & Booking Reconciliation Bar */}
+              <div className={`mb-4 p-3.5 rounded-xl border text-xs space-y-2 ${draftPreview.exceedsBooking ? (isDark ? 'bg-rose-950/30 border-rose-700' : 'bg-rose-50 border-rose-300') : isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400 font-semibold">Draft Taxable</div>
+                    <div className="font-mono font-bold">{formatINR(draftPreview.taxable)}</div>
                   </div>
-                ))}
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400 font-semibold">
+                      {draftPreview.isIntra ? 'CGST + SGST' : 'IGST'}
+                    </div>
+                    <div className="font-mono font-bold text-blue-500">{formatINR(draftPreview.totalTax)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400 font-semibold">Proposed Total</div>
+                    <div className="font-mono font-bold">{formatINR(draftPreview.grandTotal)}</div>
+                  </div>
+                  {draftPreview.bookingTotal !== null && (
+                    <>
+                      <div>
+                        <div className="text-[10px] uppercase text-slate-400 font-semibold">Booking Total</div>
+                        <div className="font-mono font-bold">
+                          {formatINR(draftPreview.bookingTotal)}
+                          {draftPreview.alreadyInvoiced > 0 && (
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              Prior invoiced: {formatINR(draftPreview.alreadyInvoiced)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase text-slate-400 font-semibold">Difference</div>
+                        <div className={`font-mono font-bold ${draftPreview.exceedsBooking ? 'text-rose-500' : draftPreview.isPartial ? 'text-blue-500' : 'text-emerald-500'}`}>
+                          {draftPreview.diff === null ? '—' : `${draftPreview.diff > 0 ? '+' : ''}${formatINR(draftPreview.diff)}`}
+                          <span className="block text-[10px] font-normal">
+                            {draftPreview.exceedsBooking
+                              ? 'Exceeds Booking'
+                              : draftPreview.isPartial
+                              ? 'Partial Invoice'
+                              : 'Reconciled'}
+                          </span>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+                {draftPreview.exceedsBooking && (
+                  <div className="pt-2 border-t border-rose-500/30 space-y-2">
+                    <label className="inline-flex items-center gap-2 font-medium text-rose-600 dark:text-rose-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowVariance}
+                        onChange={(e) => setAllowVariance(e.target.checked)}
+                      />
+                      I confirm this intentional override / revised invoice exceeding the booking total
+                    </label>
+                    {allowVariance && (
+                      <input
+                        type="text"
+                        value={varianceReason}
+                        onChange={(e) => setVarianceReason(e.target.value)}
+                        placeholder="Mandatory reason for invoice exceeding booking total (min 5 chars)..."
+                        className={inputClass}
+                        required
+                        minLength={5}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -784,7 +1054,7 @@ export default function GstInvoicingView() {
                   onClick={() =>
                     setInvItems((prev) => [
                       ...prev,
-                      { description: 'Additional Service', qty: '1', rate: '0.00', tax_code_id: taxCodes[0]?.id || '' },
+                      { description: 'Additional Service', qty: '1', rate: '0.00', tax_code_id: '', tax_inclusive: false },
                     ])
                   }
                   className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
@@ -793,7 +1063,7 @@ export default function GstInvoicingView() {
                 </button>
                 <button
                   type="submit"
-                  disabled={createInvoiceMut.isPending}
+                  disabled={createInvoiceMut.isPending || prefillLoading}
                   className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
                 >
                   {createInvoiceMut.isPending ? 'Creating...' : 'Save Draft Invoice'}

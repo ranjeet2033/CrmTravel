@@ -13,6 +13,7 @@ use App\Models\BookingStatusHistory;
 use App\Models\BookingTraveller;
 use App\Models\Company;
 use App\Models\CreditDebitNote;
+use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Lead;
 use App\Models\Quotation;
@@ -26,6 +27,7 @@ use App\Services\SettlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -57,8 +59,14 @@ class BookingController extends Controller
 
         $paginated = $query->orderByDesc('created_at')->paginate($perPage);
 
+        $rows = collect($paginated->items())->map(function (Booking $b) {
+            $arr = $b->toArray();
+            $arr['financial_summary'] = $this->settlementService->bookingFinancialSummary($b);
+            return $arr;
+        })->all();
+
         return response()->json([
-            'data' => $paginated->items(),
+            'data' => $rows,
             'meta' => [
                 'current_page' => $paginated->currentPage(),
                 'last_page' => $paginated->lastPage(),
@@ -95,7 +103,7 @@ class BookingController extends Controller
         $quotation = null;
 
         if (!empty($data['quotation_id'])) {
-            $quotation = Quotation::with('items')->findOrFail($data['quotation_id']);
+            $quotation = Quotation::with(['items', 'lead'])->findOrFail($data['quotation_id']);
             if ($quotation->status !== 'accepted') {
                 throw ValidationException::withMessages([
                     'quotation_id' => ['Only an accepted quotation revision can be converted to a booking.'],
@@ -115,6 +123,45 @@ class BookingController extends Controller
 
         $booking = DB::transaction(function () use ($data, $company, $quotation, $user) {
             $bookingNo = $this->numberingService->nextNumber($company->id, 'booking');
+
+            $lead = $quotation?->lead;
+            $agentId = $data['agent_id'] ?? $quotation?->agent_id ?? $lead?->agent_id;
+            $customerId = $data['customer_id'] ?? $quotation?->customer_id ?? $lead?->customer_id;
+            $bookingType = $data['booking_type'] ?? ($agentId ? 'B2B' : 'B2C');
+
+            if ($bookingType === 'B2C' && !$agentId && !$customerId && $lead && !empty($lead->contact_name)) {
+                $existingCustomer = Customer::where('company_id', $company->id)
+                    ->where(function ($q) use ($lead) {
+                        if (!empty($lead->mobile)) {
+                            $q->where('mobile', $lead->mobile);
+                        }
+                        if (!empty($lead->email)) {
+                            $q->orWhere('email', $lead->email);
+                        }
+                    })
+                    ->first();
+
+                if ($existingCustomer) {
+                    $customerId = $existingCustomer->id;
+                } else {
+                    $createdCustomer = Customer::create([
+                        'company_id' => $company->id,
+                        'customer_code' => 'CUST-' . strtoupper(Str::random(6)),
+                        'name' => $lead->contact_name,
+                        'mobile' => $lead->mobile,
+                        'email' => $lead->email,
+                        'status' => 'active',
+                    ]);
+                    $customerId = $createdCustomer->id;
+                }
+
+                if (!$lead->customer_id) {
+                    $lead->update(['customer_id' => $customerId]);
+                }
+            }
+            if ($quotation && $customerId && !$quotation->customer_id) {
+                $quotation->update(['customer_id' => $customerId]);
+            }
 
             $selling = $quotation ? (string) $quotation->subtotal : '0.00';
             $discount = $quotation ? (string) $quotation->discount_total : '0.00';
@@ -138,12 +185,12 @@ class BookingController extends Controller
             $booking = Booking::create([
                 'company_id' => $company->id,
                 'booking_no' => $bookingNo,
-                'booking_type' => $data['booking_type'] ?? ($quotation?->agent_id ? 'B2B' : 'B2C'),
+                'booking_type' => $bookingType,
                 'lead_id' => $quotation?->lead_id,
                 'quotation_id' => $quotation?->id,
                 'accepted_revision' => $quotation ? ($quotation->accepted_revision ?? $quotation->revision_no) : null,
-                'customer_id' => $data['customer_id'] ?? $quotation?->customer_id,
-                'agent_id' => $data['agent_id'] ?? $quotation?->agent_id,
+                'customer_id' => $customerId,
+                'agent_id' => $agentId,
                 'booking_date' => $data['booking_date'] ?? now('Asia/Kolkata')->toDateString(),
                 'travel_start' => $data['travel_start'] ?? $quotation?->travel_start,
                 'travel_end' => $data['travel_end'] ?? $quotation?->travel_end,
@@ -209,7 +256,10 @@ class BookingController extends Controller
             'statusHistory',
         ]);
 
-        return response()->json(['data' => $booking]);
+        $data = $booking->toArray();
+        $data['financial_summary'] = $this->settlementService->bookingFinancialSummary($booking);
+
+        return response()->json(['data' => $data]);
     }
 
     public function confirm(Request $request, Booking $booking): JsonResponse
@@ -637,21 +687,61 @@ class BookingController extends Controller
     {
         $this->authorizeBookingAccess($request->user(), $booking);
         $company = Company::active();
-        $taxCode = \App\Models\TaxCode::where('company_id', $company->id)->where('is_active', true)->first();
+        $activeTaxCodes = \App\Models\TaxCode::where('company_id', $company->id)->where('is_active', true)->get();
+        $taxCode = $activeTaxCodes->first();
         if (!$taxCode) {
             throw new HttpException(422, 'No active tax code configured.');
         }
+
+        $booking->loadMissing(['quotation', 'lead']);
+        $customerId = $booking->customer_id ?? $booking->lead?->customer_id;
+        if ($customerId && !$booking->customer_id) {
+            $booking->update(['customer_id' => $customerId]);
+        }
+
+        $grandTotal = number_format((float) $booking->total, 2, '.', '');
+        $bookingTax = number_format((float) $booking->tax, 2, '.', '');
+        $hasTax = bccomp($bookingTax, '0.00', 2) > 0 && bccomp($grandTotal, $bookingTax, 2) > 0;
+        $taxableTotal = $hasTax ? bcsub($grandTotal, $bookingTax, 2) : $grandTotal;
+        $taxTotal = $hasTax ? $bookingTax : '0.00';
+
+        $cgst = '0.00';
+        $sgst = '0.00';
+        $igst = '0.00';
+        if ($hasTax) {
+            $q = $booking->quotation;
+            $qCgst = number_format((float) ($q?->cgst_total ?? 0), 2, '.', '');
+            $qSgst = number_format((float) ($q?->sgst_total ?? 0), 2, '.', '');
+            $qIgst = number_format((float) ($q?->igst_total ?? 0), 2, '.', '');
+            if ($q && bccomp(bcadd(bcadd($qCgst, $qSgst, 2), $qIgst, 2), $taxTotal, 2) === 0) {
+                $cgst = $qCgst;
+                $sgst = $qSgst;
+                $igst = $qIgst;
+            } else {
+                $cgst = number_format(round((float) $taxTotal / 2, 2), 2, '.', '');
+                $sgst = bcsub($taxTotal, $cgst, 2);
+            }
+
+            if ((float) $taxableTotal > 0) {
+                $impliedRate = round(((float) $taxTotal / (float) $taxableTotal) * 100, 2);
+                $matched = $activeTaxCodes->sortBy(fn ($tc) => abs((float) $tc->rate - $impliedRate))->first();
+                if ($matched && abs((float) $matched->rate - $impliedRate) < 0.25) {
+                    $taxCode = $matched;
+                }
+            }
+        }
+
         $inv = \App\Models\Invoice::create([
             'company_id' => $company->id,
             'invoice_type' => 'tax_invoice',
             'invoice_date' => now('Asia/Kolkata')->toDateString(),
-            'customer_id' => $booking->customer_id,
+            'customer_id' => $customerId,
             'agent_id' => $booking->agent_id,
             'booking_id' => $booking->id,
             'place_of_supply' => $company->state_code ?? '27',
-            'taxable_total' => $booking->total,
-            'tax_total' => '0.00',
-            'grand_total' => $booking->total,
+            'taxable_total' => $taxableTotal,
+            'tax_total' => $taxTotal,
+            'grand_total' => $grandTotal,
             'status' => 'draft',
         ]);
         \App\Models\InvoiceItem::create([
@@ -659,14 +749,14 @@ class BookingController extends Controller
             'description' => "Booking {$booking->booking_no}",
             'sac' => $taxCode->sac,
             'qty' => '1.00',
-            'rate' => $booking->total,
-            'taxable_value' => $booking->total,
+            'rate' => $taxableTotal,
+            'taxable_value' => $taxableTotal,
             'tax_code_id' => $taxCode->id,
-            'cgst' => '0.00',
-            'sgst' => '0.00',
-            'igst' => '0.00',
+            'cgst' => $cgst,
+            'sgst' => $sgst,
+            'igst' => $igst,
             'cess' => '0.00',
-            'total' => $booking->total,
+            'total' => $grandTotal,
         ]);
         return response()->json(['data' => $inv->fresh('items')], 201);
     }

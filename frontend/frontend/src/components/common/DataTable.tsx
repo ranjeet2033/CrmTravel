@@ -73,7 +73,7 @@ export default function DataTable<T extends { id?: string | number } = Record<st
   onSort,
   currentPage = 1,
   totalPages = 1,
-  totalRecords = 0,
+  totalRecords,
   perPage = 10,
   onPageChange,
   onPerPageChange,
@@ -334,7 +334,7 @@ export default function DataTable<T extends { id?: string | number } = Record<st
         <div className="flex items-center gap-3">
           <span>
             Showing page <strong className={resolvedTheme === 'dark' ? 'text-slate-200' : 'text-slate-900'}>{currentPage}</strong> of{' '}
-            <strong className={resolvedTheme === 'dark' ? 'text-slate-200' : 'text-slate-900'}>{totalPages || 1}</strong> ({totalRecords} records)
+            <strong className={resolvedTheme === 'dark' ? 'text-slate-200' : 'text-slate-900'}>{totalPages || 1}</strong> ({totalRecords ?? data.length} records)
           </span>
 
           {onPerPageChange && (

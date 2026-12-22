@@ -30,6 +30,34 @@ export interface BookingRecord {
   agent?: { id: string; trading_name: string } | null;
   lead?: { id: string; contact_name: string } | null;
   quotation?: { id: string; quotation_no: string; revision_no: number } | null;
+  financial_summary?: BookingFinancialSummary;
+}
+
+export interface BookingFinancialSummary {
+  booking_total: string;
+  invoiced_total: string;
+  draft_invoiced_total: string;
+  received_total: string;
+  allocated_total: string;
+  unapplied_total: string;
+  invoice_open_balance: string;
+  booking_balance: string;
+  booking_vs_invoice_variance: string;
+  received_beyond_booking: string;
+  excess_credit_beyond_target: string;
+  reconciliation_status: 'reconciled' | 'partial' | 'over_invoiced' | 'over_received' | 'unallocated_credit' | 'awaiting_payment';
+  explanation: string;
+  variance_sources: Array<{
+    invoice_id: string;
+    invoice_no: string;
+    invoice_type: string;
+    status: string;
+    taxable_total: string;
+    tax_total: string;
+    grand_total: string;
+    allocated_amount: string;
+    open_balance: string;
+  }>;
 }
 
 export interface BookingDetailRecord extends BookingRecord {

@@ -4,17 +4,24 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\Agent;
+use App\Models\Booking;
 use App\Models\Company;
+use App\Models\CreditDebitNote;
+use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseInvoiceItem;
+use App\Models\ReceiptAllocation;
 use App\Models\TaxCode;
 use App\Models\TaxTransaction;
 use App\Services\AccountingService;
 use App\Services\AuditService;
 use App\Services\GstService;
 use App\Services\NumberingService;
+use App\Services\QuotationService;
+use App\Services\SettlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +34,9 @@ class GstInvoiceController extends Controller
         private readonly GstService $gstService,
         private readonly AccountingService $accountingService,
         private readonly NumberingService $numberingService,
-        private readonly AuditService $auditService
+        private readonly AuditService $auditService,
+        private readonly QuotationService $quotationService,
+        private readonly SettlementService $settlementService
     ) {}
 
     // Tax Codes (SCR-146)
@@ -72,19 +81,333 @@ class GstInvoiceController extends Controller
     }
 
     // Sales Invoices (ACC-010)
+    public function bookingInvoicePrefill(Request $request, Booking $booking): JsonResponse
+    {
+        $this->ensureSameTenant($booking, $request->user());
+        $booking->loadMissing(['services', 'quotation.items', 'customer', 'agent', 'lead']);
+
+        $company = Company::findOrFail($booking->company_id);
+        $companyState = $company->state_code ?? '27';
+        $invoiceDate = $request->string('invoice_date')->trim()->toString() ?: now('Asia/Kolkata')->toDateString();
+
+        $activeTaxCodes = TaxCode::where('company_id', $company->id)
+            ->where('is_active', true)
+            ->where('effective_from', '<=', $invoiceDate)
+            ->where(function ($q) use ($invoiceDate) {
+                $q->whereNull('effective_to')->orWhere('effective_to', '>=', $invoiceDate);
+            })
+            ->orderBy('rate')
+            ->orderBy('code')
+            ->get();
+
+        $partyStateCode = null;
+        $partyGstin = $booking->agent?->gstin ?? $booking->customer?->gstin;
+        if ($partyGstin && preg_match('/^(\d{2})/', $partyGstin, $m)) {
+            $partyStateCode = $m[1];
+        } elseif (!empty($booking->agent?->state) && preg_match('/^\d{2}$/', trim($booking->agent->state))) {
+            $partyStateCode = trim($booking->agent->state);
+        } elseif (!empty($booking->customer?->state) && preg_match('/^\d{2}$/', trim($booking->customer->state))) {
+            $partyStateCode = trim($booking->customer->state);
+        }
+
+        $q = $booking->quotation;
+        $pos = $partyStateCode ?? $companyState;
+        $warnings = [];
+
+        if ($q && (float) $q->igst_percent > 0 && (float) $q->cgst_percent == 0 && (float) $q->sgst_percent == 0 && !$partyStateCode) {
+            $warnings[] = 'Quotation used IGST, but the recipient has no 2-digit state code/GSTIN on file. Verify Place of Supply before posting.';
+        }
+
+        $matchTaxCode = function (float $rate) use ($activeTaxCodes): array {
+            $matches = $activeTaxCodes->filter(fn (TaxCode $tc) => abs((float) $tc->rate - $rate) <= 0.05)->values();
+            if ($matches->count() === 1) {
+                $tc = $matches->first();
+                return [
+                    'tax_code_id' => $tc->id,
+                    'resolution' => $rate == 0.0 ? 'zero_tax' : 'matched_rate',
+                    'candidate_tax_code_ids' => [$tc->id],
+                    'resolution_note' => "Matched {$tc->code} ({$tc->rate}% · SAC {$tc->sac})",
+                ];
+            }
+            if ($matches->count() > 1) {
+                return [
+                    'tax_code_id' => '',
+                    'resolution' => 'ambiguous',
+                    'candidate_tax_code_ids' => $matches->pluck('id')->all(),
+                    'resolution_note' => "Multiple active tax codes match {$rate}%. Please select the exact SAC/tax code.",
+                ];
+            }
+            return [
+                'tax_code_id' => '',
+                'resolution' => 'unresolved',
+                'candidate_tax_code_ids' => [],
+                'resolution_note' => $rate == 0.0
+                    ? 'Zero-tax line detected, but no active 0% tax code is configured. Select or create a 0% tax code.'
+                    : "No active tax code matches implied rate {$rate}%. Please select a tax code manually.",
+            ];
+        };
+
+        $bookingTaxableBase = bcsub((string) $booking->selling_value, (string) ($booking->discount ?? '0.00'), 2);
+        if (bccomp($bookingTaxableBase, '0.00', 2) < 0) {
+            $bookingTaxableBase = '0.00';
+        }
+        $bookingTax = number_format((float) $booking->tax, 2, '.', '');
+        $bookingTotal = number_format((float) $booking->total, 2, '.', '');
+        $bookingImpliedRate = (float) $bookingTaxableBase > 0
+            ? round(((float) $bookingTax / (float) $bookingTaxableBase) * 100, 2)
+            : 0.0;
+
+        $items = [];
+        $ratesSeen = [];
+        $unresolvedCount = 0;
+
+        $qItems = $q ? $this->quotationService->selectedItemsForBooking($q) : collect();
+        $isMarkupGst = $q && $q->gst_mode === 'on_markup';
+
+        if ($isMarkupGst) {
+            $warnings[] = 'Quotation uses GST on markup/margin mode. Review each line tax code and taxable amount before saving.';
+        }
+
+        if ($qItems->isNotEmpty()) {
+            $qRate = $q
+                ? round((float) ($q->cgst_percent ?? 0) + (float) ($q->sgst_percent ?? 0) + (float) ($q->igst_percent ?? 0), 2)
+                : 0.0;
+            $qItemsSumTotal = (float) $qItems->sum(fn ($it) => (float) ($it->total ?? 0));
+            $qItemsSumTaxable = (float) $qItems->sum(fn ($it) => (float) ($it->taxable_value ?? 0));
+            $qHeaderTaxExclusive = $q
+                && (float) $q->tax_total > 0
+                && abs(((float) $q->taxable_total + (float) $q->tax_total) - (float) $q->grand_total) <= 0.05
+                && abs($qItemsSumTotal - (float) $q->taxable_total) <= 0.05
+                && abs($qItemsSumTaxable - (float) $q->taxable_total) <= 0.05;
+
+            foreach ($qItems as $qi) {
+                $qty = (float) ($qi->qty ?: 1);
+                $lineTaxable = (float) ($qi->taxable_value ?: ($qty * (float) $qi->unit_rate - (float) ($qi->discount ?? 0)));
+                $lineTax = (float) ($qi->tax_amount ?? 0);
+                $lineTotal = (float) ($qi->total ?? ($lineTaxable + $lineTax));
+                $taxInclusive = !$qHeaderTaxExclusive
+                    && $lineTax > 0
+                    && abs($lineTotal - $lineTaxable) <= 0.02
+                    && $lineTotal > $lineTax
+                    && $q && abs($qItemsSumTotal - (float) $q->grand_total) <= 0.05;
+
+                $effectiveBase = $taxInclusive ? max(0.0, $lineTotal - $lineTax) : $lineTaxable;
+                $unitRate = $qty > 0 ? ($taxInclusive ? round($lineTotal / $qty, 2) : round($effectiveBase / $qty, 2)) : 0.0;
+
+                if (!empty($qi->tax_code_id)) {
+                    $tc = $activeTaxCodes->firstWhere('id', $qi->tax_code_id);
+                    if ($tc) {
+                        $res = [
+                            'tax_code_id' => $tc->id,
+                            'resolution' => 'exact_tax_code',
+                            'candidate_tax_code_ids' => [$tc->id],
+                            'resolution_note' => "From quotation item: {$tc->code} ({$tc->rate}%)",
+                        ];
+                        $impliedRate = (float) $tc->rate;
+                    } else {
+                        $res = [
+                            'tax_code_id' => '',
+                            'resolution' => 'unresolved',
+                            'candidate_tax_code_ids' => [],
+                            'resolution_note' => 'Saved quotation tax code is inactive or expired for this invoice date. Select a valid tax code.',
+                        ];
+                        $impliedRate = null;
+                    }
+                } elseif ($isMarkupGst) {
+                    $res = [
+                        'tax_code_id' => '',
+                        'resolution' => 'unresolved',
+                        'candidate_tax_code_ids' => [],
+                        'resolution_note' => 'Quotation used GST on markup. Explicit tax code selection required.',
+                    ];
+                    $impliedRate = null;
+                } elseif ($lineTax > 0 && $effectiveBase > 0) {
+                    $impliedRate = round(($lineTax / $effectiveBase) * 100, 2);
+                    $res = $matchTaxCode($impliedRate);
+                } elseif ($lineTax == 0.0 && $qRate > 0 && bccomp($bookingTax, '0.00', 2) > 0) {
+                    $impliedRate = $qRate;
+                    $res = $matchTaxCode($impliedRate);
+                } elseif ($lineTax == 0.0 && bccomp($bookingTax, '0.00', 2) > 0 && $bookingImpliedRate > 0) {
+                    $impliedRate = $bookingImpliedRate;
+                    $res = $matchTaxCode($impliedRate);
+                } elseif ($lineTax == 0.0) {
+                    $impliedRate = 0.0;
+                    $res = $matchTaxCode(0.0);
+                } else {
+                    $impliedRate = null;
+                    $res = [
+                        'tax_code_id' => '',
+                        'resolution' => 'unresolved',
+                        'candidate_tax_code_ids' => [],
+                        'resolution_note' => 'Could not determine tax rate reliably. Please select a tax code manually.',
+                    ];
+                }
+
+                if ($impliedRate !== null) {
+                    $ratesSeen[(string) $impliedRate] = true;
+                }
+                if ($res['tax_code_id'] === '') {
+                    $unresolvedCount++;
+                }
+
+                $items[] = [
+                    'description' => $qi->description,
+                    'qty' => number_format($qty, 2, '.', ''),
+                    'rate' => number_format($unitRate, 2, '.', ''),
+                    'tax_code_id' => $res['tax_code_id'],
+                    'tax_inclusive' => $taxInclusive,
+                    'implied_rate' => $impliedRate !== null ? number_format($impliedRate, 2, '.', '') : null,
+                    'source_tax_amount' => number_format($lineTax, 2, '.', ''),
+                    'resolution' => $res['resolution'],
+                    'resolution_note' => $res['resolution_note'],
+                    'candidate_tax_code_ids' => $res['candidate_tax_code_ids'],
+                ];
+            }
+        } elseif ($booking->services->isNotEmpty()) {
+            $svcSum = (float) $booking->services->sum('selling_value');
+            $servicesAreTaxInclusive = bccomp($bookingTax, '0.00', 2) > 0 && abs($svcSum - (float) $bookingTotal) <= 0.05;
+
+            if ($servicesAreTaxInclusive) {
+                $warnings[] = 'Booking service amounts appear tax-inclusive (sum matches booking grand total). Tax-inclusive mode enabled for prefilled lines.';
+            }
+
+            foreach ($booking->services as $svc) {
+                $svcAmt = (float) $svc->selling_value;
+                if (!empty($svc->tax_code_id)) {
+                    $tc = $activeTaxCodes->firstWhere('id', $svc->tax_code_id);
+                    $res = $tc
+                        ? [
+                            'tax_code_id' => $tc->id,
+                            'resolution' => 'exact_tax_code',
+                            'candidate_tax_code_ids' => [$tc->id],
+                            'resolution_note' => "From booking service: {$tc->code} ({$tc->rate}%)",
+                        ]
+                        : [
+                            'tax_code_id' => '',
+                            'resolution' => 'unresolved',
+                            'candidate_tax_code_ids' => [],
+                            'resolution_note' => 'Booking service tax code is inactive or expired for this invoice date.',
+                        ];
+                    $impliedRate = $tc ? (float) $tc->rate : null;
+                } elseif (bccomp($bookingTax, '0.00', 2) > 0 && $bookingImpliedRate > 0) {
+                    $impliedRate = $bookingImpliedRate;
+                    $res = $matchTaxCode($impliedRate);
+                } elseif (bccomp($bookingTax, '0.00', 2) === 0) {
+                    $impliedRate = 0.0;
+                    $res = $matchTaxCode(0.0);
+                } else {
+                    $impliedRate = null;
+                    $res = [
+                        'tax_code_id' => '',
+                        'resolution' => 'unresolved',
+                        'candidate_tax_code_ids' => [],
+                        'resolution_note' => 'Booking service has no reliable tax code mapping. Please select explicitly.',
+                    ];
+                }
+
+                if ($impliedRate !== null) {
+                    $ratesSeen[(string) $impliedRate] = true;
+                }
+                if ($res['tax_code_id'] === '') {
+                    $unresolvedCount++;
+                }
+
+                $items[] = [
+                    'description' => $svc->description,
+                    'qty' => '1.00',
+                    'rate' => number_format($svcAmt, 2, '.', ''),
+                    'tax_code_id' => $res['tax_code_id'],
+                    'tax_inclusive' => $servicesAreTaxInclusive,
+                    'implied_rate' => $impliedRate !== null ? number_format($impliedRate, 2, '.', '') : null,
+                    'source_tax_amount' => null,
+                    'resolution' => $res['resolution'],
+                    'resolution_note' => $res['resolution_note'],
+                    'candidate_tax_code_ids' => $res['candidate_tax_code_ids'],
+                ];
+            }
+        } else {
+            $res = bccomp($bookingTax, '0.00', 2) > 0 && $bookingImpliedRate > 0
+                ? $matchTaxCode($bookingImpliedRate)
+                : $matchTaxCode(0.0);
+            if ($res['tax_code_id'] === '') {
+                $unresolvedCount++;
+            }
+            $items[] = [
+                'description' => "Tour Booking {$booking->booking_no}",
+                'qty' => '1.00',
+                'rate' => $bookingTaxableBase,
+                'tax_code_id' => $res['tax_code_id'],
+                'tax_inclusive' => false,
+                'implied_rate' => bccomp($bookingTax, '0.00', 2) > 0 ? number_format($bookingImpliedRate, 2, '.', '') : '0.00',
+                'source_tax_amount' => $bookingTax,
+                'resolution' => $res['resolution'],
+                'resolution_note' => $res['resolution_note'],
+                'candidate_tax_code_ids' => $res['candidate_tax_code_ids'],
+            ];
+        }
+
+        if (count($ratesSeen) > 1) {
+            $warnings[] = 'Mixed GST rates detected across booking lines. Each line kept its own rate instead of collapsing into a single code.';
+        }
+
+        $summary = $this->settlementService->bookingFinancialSummary($booking);
+        if (bccomp($summary['invoiced_total'], '0.00', 2) > 0) {
+            $warnings[] = "Existing posted invoice(s) total ₹{$summary['invoiced_total']} against booking total ₹{$bookingTotal}. Remaining to invoice: ₹" . (bccomp(bcsub($bookingTotal, $summary['invoiced_total'], 2), '0.00', 2) > 0 ? bcsub($bookingTotal, $summary['invoiced_total'], 2) : '0.00') . '.';
+        }
+        if ($unresolvedCount > 0) {
+            $warnings[] = "{$unresolvedCount} line(s) require explicit tax code selection before saving.";
+        }
+
+        $remainingToInvoice = bcsub($bookingTotal, $summary['invoiced_total'], 2);
+        if (bccomp($remainingToInvoice, '0.00', 2) < 0) {
+            $remainingToInvoice = '0.00';
+        }
+
+        return response()->json([
+            'data' => [
+                'booking_id' => $booking->id,
+                'booking_no' => $booking->booking_no,
+                'booking_type' => $booking->booking_type,
+                'customer_id' => $booking->customer_id,
+                'agent_id' => $booking->agent_id,
+                'party_name' => $booking->agent?->trading_name ?? $booking->customer?->name ?? $booking->lead?->contact_name,
+                'company_state_code' => $companyState,
+                'place_of_supply' => $pos,
+                'tax_treatment' => $pos === $companyState ? 'intra_state' : 'inter_state',
+                'booking_selling_value' => number_format((float) $booking->selling_value, 2, '.', ''),
+                'booking_discount' => number_format((float) ($booking->discount ?? 0), 2, '.', ''),
+                'booking_tax' => $bookingTax,
+                'booking_total' => $bookingTotal,
+                'existing_invoiced_total' => $summary['invoiced_total'],
+                'existing_draft_total' => $summary['draft_invoiced_total'],
+                'remaining_to_invoice' => $remainingToInvoice,
+                'unresolved_line_count' => $unresolvedCount,
+                'warnings' => $warnings,
+                'items' => $items,
+            ],
+        ]);
+    }
+
     public function invoices(Request $request): JsonResponse
     {
         $perPage = min(max((int) $request->integer('page_size', 20), 1), 100);
         $paginated = $this->scopeCompany(
-            Invoice::with(['customer:id,name', 'agent:id,trading_name', 'booking:id,booking_no', 'items']),
+            Invoice::with(['customer:id,name', 'agent:id,trading_name', 'booking:id,booking_no,total,tax,selling_value', 'items']),
             $request->user()
         )
             ->orderByDesc('invoice_date')
             ->orderByDesc('created_at')
             ->paginate($perPage);
 
+        $rows = collect($paginated->items())->map(function (Invoice $inv) {
+            $arr = $inv->toArray();
+            $arr['allocated_total'] = number_format((float) ReceiptAllocation::where('invoice_id', $inv->id)->sum('allocated_amount'), 2, '.', '');
+            $arr['open_balance'] = $inv->status === 'draft' ? number_format((float) $inv->grand_total, 2, '.', '') : $this->settlementService->invoiceOpenBalance($inv);
+            return $arr;
+        })->all();
+
         return response()->json([
-            'data' => $paginated->items(),
+            'data' => $rows,
             'meta' => [
                 'current_page' => $paginated->currentPage(),
                 'last_page' => $paginated->lastPage(),
@@ -104,20 +427,121 @@ class GstInvoiceController extends Controller
             'booking_id' => ['nullable', 'uuid', 'exists:bookings,id'],
             'place_of_supply' => ['required', 'string', 'regex:/^\d{2}$/'],
             'due_date' => ['nullable', 'date', 'after_or_equal:invoice_date'],
+            'allow_booking_variance' => ['sometimes', 'boolean'],
+            'variance_reason' => ['nullable', 'string', 'max:500'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.description' => ['required', 'string', 'max:255'],
             'items.*.qty' => ['required', 'numeric', 'min:0.01'],
             'items.*.rate' => ['required', 'numeric', 'min:0'],
             'items.*.tax_code_id' => ['required', 'uuid', 'exists:tax_codes,id'],
+            'items.*.tax_inclusive' => ['sometimes', 'boolean'],
         ]);
 
         $company = Company::active();
         $companyState = $company->state_code ?? '27';
+        $invType = $data['invoice_type'] ?? 'tax_invoice';
 
-        $invoice = DB::transaction(function () use ($data, $company, $companyState) {
+        $booking = null;
+        if (!empty($data['booking_id'])) {
+            $booking = Booking::findOrFail($data['booking_id']);
+            $this->ensureSameTenant($booking, $request->user());
+            if ($booking->agent_id && ($data['agent_id'] ?? null) !== $booking->agent_id) {
+                throw ValidationException::withMessages([
+                    'agent_id' => ["Invoice party must match booking {$booking->booking_no}'s B2B agent."],
+                ]);
+            }
+            if (!$booking->agent_id && $booking->customer_id && ($data['customer_id'] ?? null) !== $booking->customer_id) {
+                throw ValidationException::withMessages([
+                    'customer_id' => ["Invoice party must match booking {$booking->booking_no}'s customer."],
+                ]);
+            }
+        }
+
+        // Compute line items before insert so we can validate booking reconciliation cleanly
+        $computedLines = [];
+        $taxableTotal = '0.00';
+        $taxTotal = '0.00';
+        $grandTotal = '0.00';
+
+        foreach ($data['items'] as $item) {
+            $tc = TaxCode::where('company_id', $company->id)->findOrFail($item['tax_code_id']);
+            $this->gstService->assertEffectiveOn($tc, $data['invoice_date']);
+
+            $rawLine = $this->gstService->round2(bcmul((string) $item['qty'], (string) $item['rate'], 4));
+            $taxInclusive = (bool) ($item['tax_inclusive'] ?? false);
+
+            if ($taxInclusive && (float) $tc->rate > 0) {
+                $divisor = bcadd('1', bcdiv((string) $tc->rate, '100', 6), 6);
+                $taxable = $this->gstService->round2(bcdiv($rawLine, $divisor, 6));
+                $taxFromInclusive = bcsub($rawLine, $taxable, 2);
+                $isIntra = trim($companyState) === trim($data['place_of_supply']);
+                if ($isIntra) {
+                    $half = $this->gstService->round2(bcdiv($taxFromInclusive, '2', 4));
+                    $otherHalf = bcsub($taxFromInclusive, $half, 2);
+                    $comp = [
+                        'cgst' => $half,
+                        'sgst' => $otherHalf,
+                        'igst' => '0.00',
+                        'cess' => '0.00',
+                        'tax_total' => $taxFromInclusive,
+                        'line_total' => $rawLine,
+                    ];
+                } else {
+                    $comp = [
+                        'cgst' => '0.00',
+                        'sgst' => '0.00',
+                        'igst' => $taxFromInclusive,
+                        'cess' => '0.00',
+                        'tax_total' => $taxFromInclusive,
+                        'line_total' => $rawLine,
+                    ];
+                }
+            } else {
+                $taxable = $rawLine;
+                $comp = $this->gstService->computeComponents($tc, $companyState, $data['place_of_supply'], $taxable);
+            }
+
+            $computedLines[] = [
+                'description' => $item['description'],
+                'sac' => $tc->sac,
+                'qty' => $item['qty'],
+                'rate' => $item['rate'],
+                'taxable_value' => $taxable,
+                'tax_code_id' => $tc->id,
+                'cgst' => $comp['cgst'],
+                'sgst' => $comp['sgst'],
+                'igst' => $comp['igst'],
+                'cess' => $comp['cess'],
+                'total' => $comp['line_total'],
+            ];
+
+            $taxableTotal = bcadd($taxableTotal, $taxable, 2);
+            $taxTotal = bcadd($taxTotal, $comp['tax_total'], 2);
+            $grandTotal = bcadd($grandTotal, $comp['line_total'], 2);
+        }
+
+        $allowVariance = (bool) ($data['allow_booking_variance'] ?? false);
+        $varianceReason = trim((string) ($data['variance_reason'] ?? ''));
+
+        if ($booking && $invType !== 'credit_note' && bccomp((string) $booking->total, '0.00', 2) > 0) {
+            $summary = $this->settlementService->bookingFinancialSummary($booking);
+            $projected = bcadd($summary['invoiced_total'], $grandTotal, 2);
+            $diff = bcsub($projected, (string) $booking->total, 2);
+            if (bccomp($diff, '1.00', 2) > 0) {
+                if (!$allowVariance || mb_strlen($varianceReason) < 5) {
+                    throw ValidationException::withMessages([
+                        'booking_id' => [
+                            "Proposed invoice total (₹{$grandTotal}, plus prior invoiced ₹{$summary['invoiced_total']}) exceeds confirmed booking {$booking->booking_no} total (₹{$booking->total}) by ₹{$diff}. Verify the tax code / line amounts, or explicitly acknowledge the variance with a reason (min 5 characters).",
+                        ],
+                    ]);
+                }
+            }
+        }
+
+        $invoice = DB::transaction(function () use ($data, $company, $invType, $computedLines, $taxableTotal, $taxTotal, $grandTotal, $allowVariance, $varianceReason) {
             $inv = Invoice::create([
                 'company_id' => $company->id,
-                'invoice_type' => $data['invoice_type'] ?? 'tax_invoice',
+                'invoice_type' => $invType,
                 'invoice_date' => $data['invoice_date'],
                 'customer_id' => $data['customer_id'] ?? null,
                 'agent_id' => $data['agent_id'] ?? null,
@@ -125,46 +549,21 @@ class GstInvoiceController extends Controller
                 'place_of_supply' => $data['place_of_supply'],
                 'due_date' => $data['due_date'] ?? $data['invoice_date'],
                 'status' => 'draft',
-            ]);
-
-            $taxableTotal = '0.00';
-            $taxTotal = '0.00';
-            $grandTotal = '0.00';
-
-            foreach ($data['items'] as $item) {
-                $tc = TaxCode::findOrFail($item['tax_code_id']);
-                $this->gstService->assertEffectiveOn($tc, $data['invoice_date']);
-
-                $taxable = $this->gstService->round2(bcmul((string) $item['qty'], (string) $item['rate'], 4));
-                $comp = $this->gstService->computeComponents($tc, $companyState, $data['place_of_supply'], $taxable);
-
-                InvoiceItem::create([
-                    'invoice_id' => $inv->id,
-                    'description' => $item['description'],
-                    'sac' => $tc->sac,
-                    'qty' => $item['qty'],
-                    'rate' => $item['rate'],
-                    'taxable_value' => $taxable,
-                    'tax_code_id' => $tc->id,
-                    'cgst' => $comp['cgst'],
-                    'sgst' => $comp['sgst'],
-                    'igst' => $comp['igst'],
-                    'cess' => $comp['cess'],
-                    'total' => $comp['line_total'],
-                ]);
-
-                $taxableTotal = bcadd($taxableTotal, $taxable, 2);
-                $taxTotal = bcadd($taxTotal, $comp['tax_total'], 2);
-                $grandTotal = bcadd($grandTotal, $comp['line_total'], 2);
-            }
-
-            $inv->update([
                 'taxable_total' => $taxableTotal,
                 'tax_total' => $taxTotal,
                 'grand_total' => $grandTotal,
             ]);
 
-            $this->auditService->log('invoice.create', 'invoice', $inv->id, null, $inv->fresh()->toArray());
+            foreach ($computedLines as $line) {
+                InvoiceItem::create(['invoice_id' => $inv->id, ...$line]);
+            }
+
+            $auditAfter = $inv->fresh()->toArray();
+            if ($allowVariance && $varianceReason !== '') {
+                $auditAfter['allow_booking_variance'] = true;
+                $auditAfter['variance_reason'] = $varianceReason;
+            }
+            $this->auditService->log('invoice.create', 'invoice', $inv->id, null, $auditAfter);
             return $inv->fresh('items');
         });
 
@@ -174,16 +573,8 @@ class GstInvoiceController extends Controller
     public function validateInvoice(Request $request, Invoice $invoice): JsonResponse
     {
         $this->ensureSameTenant($invoice, $request->user());
-        $errors = [];
-        if ($invoice->items()->count() === 0) {
-            $errors[] = 'Invoice has no line items.';
-        }
-        if (bccomp((string) $invoice->grand_total, '0.00', 2) <= 0) {
-            $errors[] = 'Invoice grand total must be greater than zero.';
-        }
-        foreach ($invoice->items as $item) {
-            $this->gstService->assertEffectiveOn($item->taxCode, $invoice->invoice_date->toDateString());
-        }
+        $invoice->loadMissing(['items.taxCode', 'booking']);
+        $errors = $this->collectInvoiceValidationErrors($invoice, $request);
 
         return response()->json([
             'data' => [
@@ -193,11 +584,84 @@ class GstInvoiceController extends Controller
         ]);
     }
 
+    private function collectInvoiceValidationErrors(Invoice $invoice, ?Request $request = null): array
+    {
+        $errors = [];
+        if ($invoice->items->count() === 0) {
+            $errors[] = 'Invoice has no line items.';
+        }
+        if (bccomp((string) $invoice->grand_total, '0.00', 2) <= 0) {
+            $errors[] = 'Invoice grand total must be greater than zero.';
+        }
+
+        $sumTaxable = '0.00';
+        $sumTax = '0.00';
+        $sumTotal = '0.00';
+        foreach ($invoice->items as $item) {
+            if ($item->taxCode) {
+                try {
+                    $this->gstService->assertEffectiveOn($item->taxCode, $invoice->invoice_date->toDateString());
+                } catch (ValidationException $e) {
+                    $errors[] = collect($e->errors())->flatten()->implode(' ');
+                }
+            }
+            $sumTaxable = bcadd($sumTaxable, (string) $item->taxable_value, 2);
+            $lineTax = bcadd(bcadd((string) $item->cgst, (string) $item->sgst, 2), (string) $item->igst, 2);
+            $sumTax = bcadd($sumTax, $lineTax, 2);
+            $sumTotal = bcadd($sumTotal, (string) $item->total, 2);
+        }
+
+        if (bccomp($sumTaxable, (string) $invoice->taxable_total, 2) !== 0) {
+            $errors[] = "Line taxable sum (₹{$sumTaxable}) does not match invoice taxable total (₹{$invoice->taxable_total}).";
+        }
+        if (bccomp($sumTax, (string) $invoice->tax_total, 2) !== 0) {
+            $errors[] = "Line GST sum (₹{$sumTax}) does not match invoice tax total (₹{$invoice->tax_total}).";
+        }
+        if (bccomp($sumTotal, (string) $invoice->grand_total, 2) !== 0) {
+            $errors[] = "Line grand total sum (₹{$sumTotal}) does not match invoice grand total (₹{$invoice->grand_total}).";
+        }
+
+        if ($invoice->booking && $invoice->invoice_type !== 'credit_note' && bccomp((string) $invoice->booking->total, '0.00', 2) > 0) {
+            if ($invoice->booking->agent_id && $invoice->agent_id !== $invoice->booking->agent_id) {
+                $errors[] = "Invoice B2B agent does not match booking {$invoice->booking->booking_no}.";
+            }
+            if (!$invoice->booking->agent_id && $invoice->booking->customer_id && $invoice->customer_id !== $invoice->booking->customer_id) {
+                $errors[] = "Invoice customer does not match booking {$invoice->booking->booking_no}.";
+            }
+
+            $summary = $this->settlementService->bookingFinancialSummary($invoice->booking);
+            $projected = bcadd($summary['invoiced_total'], (string) $invoice->grand_total, 2);
+            $diff = bcsub($projected, (string) $invoice->booking->total, 2);
+
+            if (bccomp($diff, '1.00', 2) > 0) {
+                $reqAck = $request && filter_var($request->input('allow_booking_variance', false), FILTER_VALIDATE_BOOLEAN)
+                    && mb_strlen(trim((string) $request->input('variance_reason', ''))) >= 5;
+                $createAck = \App\Models\AuditLog::where('entity_type', 'invoice')
+                    ->where('entity_id', $invoice->id)
+                    ->where('action', 'invoice.create')
+                    ->get()
+                    ->contains(fn ($log) => !empty($log->after_json['allow_booking_variance']) && !empty($log->after_json['variance_reason']));
+
+                if (!$reqAck && !$createAck) {
+                    $errors[] = "Invoice total (₹{$invoice->grand_total}, cumulative ₹{$projected}) exceeds confirmed booking {$invoice->booking->booking_no} total (₹{$invoice->booking->total}) by ₹{$diff}. Fix tax codes/amounts or acknowledge variance with a reason before posting.";
+                }
+            }
+        }
+
+        return $errors;
+    }
+
     public function postInvoice(Request $request, Invoice $invoice): JsonResponse
     {
         $this->ensureSameTenant($invoice, $request->user());
         if ($invoice->status !== 'draft') {
             throw new HttpException(400, 'Only draft invoices can be posted.');
+        }
+
+        $invoice->loadMissing(['items.taxCode', 'booking']);
+        $validationErrors = $this->collectInvoiceValidationErrors($invoice, $request);
+        if (!empty($validationErrors)) {
+            throw ValidationException::withMessages(['invoice' => $validationErrors]);
         }
 
         $user = $request->user();

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Booking;
+use Database\Seeders\AccountingSeeder;
 use Database\Seeders\FoundationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -149,5 +150,54 @@ class Step8BookingsGateTest extends TestCase
         $this->getJson("/api/v1/bookings/{$bk['id']}", $headers)
             ->assertStatus(200)
             ->assertJsonCount(2, 'data.status_history');
+    }
+
+    public function test_b2c_lead_booking_links_customer_and_generate_invoice_preserves_gst(): void
+    {
+        $this->seed(AccountingSeeder::class);
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+
+        $lead = $this->postJson('/api/v1/leads', [
+            'lead_type' => 'B2C',
+            'contact_name' => 'Invoice GST Guest',
+            'mobile' => '+919877772233',
+            'email' => 'invoice.gst@example.com',
+            'adults' => 2,
+        ], $headers)->assertStatus(201)->json('data');
+
+        $q = $this->postJson('/api/v1/quotations', [
+            'lead_id' => $lead['id'],
+            'issue_date' => now()->toDateString(),
+            'valid_until' => now()->addDays(10)->toDateString(),
+            'items' => [
+                [
+                    'service_type' => 'transport',
+                    'description' => 'Innova Charter',
+                    'qty' => '1',
+                    'unit_rate' => '20000.00',
+                    'tax_amount' => '1000.00',
+                ],
+            ],
+        ], $headers)->assertStatus(201)->json('data');
+
+        $this->postJson("/api/v1/quotations/{$q['id']}/accept", [], $headers)->assertStatus(200);
+
+        $bk = $this->postJson('/api/v1/bookings', [
+            'quotation_id' => $q['id'],
+        ], $headers)->assertStatus(201)->json('data');
+
+        // B2C customer should be automatically linked onto booking and quotation
+        $this->assertNotEmpty($bk['customer_id']);
+        $this->assertEquals('Invoice GST Guest', $bk['customer']['name']);
+
+        $inv = $this->postJson("/api/v1/bookings/{$bk['id']}/generate-invoice", [], $headers)
+            ->assertStatus(201)
+            ->json('data');
+
+        $this->assertEquals($bk['customer_id'], $inv['customer_id']);
+        $this->assertEquals('20000.00', $inv['taxable_total']);
+        $this->assertEquals('1000.00', $inv['tax_total']);
+        $this->assertEquals('21000.00', $inv['grand_total']);
     }
 }

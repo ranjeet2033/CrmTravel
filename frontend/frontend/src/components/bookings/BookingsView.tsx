@@ -412,11 +412,35 @@ export default function BookingsView() {
 
             <div className="text-xs space-y-3">
               {activeTab === 'overview' && (
-                <div className={`grid grid-cols-2 gap-3 p-3 rounded-xl border ${borderCls}`}>
-                  <div><span className="text-slate-500 dark:text-slate-400">Booking Date:</span> <span className="font-mono">{formatDate(detail.booking_date)}</span></div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Travel:</span> <span className="font-mono">{formatDate(detail.travel_start)} → {formatDate(detail.travel_end)}</span></div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Advance Required:</span> <MoneyText value={detail.advance_required} /></div>
-                  <div><span className="text-slate-500 dark:text-slate-400">Advance Received:</span> <MoneyText value={detail.advance_received} /></div>
+                <div className="space-y-3">
+                  <div className={`grid grid-cols-2 gap-3 p-3 rounded-xl border ${borderCls}`}>
+                    <div><span className="text-slate-500 dark:text-slate-400">Booking Date:</span> <span className="font-mono">{formatDate(detail.booking_date)}</span></div>
+                    <div><span className="text-slate-500 dark:text-slate-400">Travel:</span> <span className="font-mono">{formatDate(detail.travel_start)} → {formatDate(detail.travel_end)}</span></div>
+                    <div><span className="text-slate-500 dark:text-slate-400">Advance Required:</span> <MoneyText value={detail.advance_required} /></div>
+                    <div><span className="text-slate-500 dark:text-slate-400">Advance Received:</span> <MoneyText value={detail.advance_received} /></div>
+                  </div>
+                  {detail.financial_summary && (
+                    <div className={`p-3 rounded-xl border space-y-2 ${Number(detail.financial_summary.booking_vs_invoice_variance) > 0 ? (isDark ? 'bg-amber-950/30 border-amber-700' : 'bg-amber-50 border-amber-300') : borderCls}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[11px] uppercase tracking-wider">Booking &amp; Invoice Settlement Reconciliation</span>
+                        <StatusBadge status={detail.financial_summary.reconciliation_status} />
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+                        <div><span className="block text-slate-400">Booking Value</span><MoneyText value={detail.financial_summary.booking_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Invoiced (Net)</span><MoneyText value={detail.financial_summary.invoiced_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Received</span><MoneyText value={detail.financial_summary.received_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Allocated</span><MoneyText value={detail.financial_summary.allocated_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Unapplied Credit</span><MoneyText value={detail.financial_summary.unapplied_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Invoice Open</span><MoneyText value={detail.financial_summary.invoice_open_balance} className="font-bold" /></div>
+                      </div>
+                      {Number(detail.financial_summary.booking_vs_invoice_variance) !== 0 && (
+                        <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          Variance: {Number(detail.financial_summary.booking_vs_invoice_variance) > 0 ? '+' : ''}
+                          <MoneyText value={detail.financial_summary.booking_vs_invoice_variance} /> · {detail.financial_summary.explanation}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -507,6 +531,23 @@ export default function BookingsView() {
                 const sortedSchedules = [...detail.payment_schedules].sort((a, b) => a.due_date.localeCompare(b.due_date));
                 return (
                 <div className="space-y-3">
+                  {detail.financial_summary && (
+                    <div className={`p-3 rounded-xl border space-y-1.5 text-[11px] ${Number(detail.financial_summary.booking_vs_invoice_variance) > 0 ? (isDark ? 'bg-amber-950/30 border-amber-700' : 'bg-amber-50 border-amber-300') : borderCls}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold uppercase tracking-wider">Settlement Summary</span>
+                        <StatusBadge status={detail.financial_summary.reconciliation_status} />
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                        <div><span className="block text-slate-400">Booking</span><MoneyText value={detail.financial_summary.booking_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Invoiced</span><MoneyText value={detail.financial_summary.invoiced_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Received</span><MoneyText value={detail.financial_summary.received_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Allocated</span><MoneyText value={detail.financial_summary.allocated_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Unapplied</span><MoneyText value={detail.financial_summary.unapplied_total} className="font-bold" /></div>
+                        <div><span className="block text-slate-400">Open Balance</span><MoneyText value={detail.financial_summary.invoice_open_balance} className="font-bold" /></div>
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300">{detail.financial_summary.explanation}</div>
+                    </div>
+                  )}
                   {!isCancelled && (
                     <form
                       onSubmit={async (e) => {
@@ -529,7 +570,7 @@ export default function BookingsView() {
                       <input required type="date" value={schedDate} onChange={(e) => setSchedDate(e.target.value)} className={`px-3 py-1.5 rounded-lg border ${inputBg}`} />
                       <input required type="number" step="0.01" min="0.01" placeholder="Amount INR" value={schedAmt} onChange={(e) => setSchedAmt(e.target.value)} className={`px-3 py-1.5 rounded-lg border font-mono ${inputBg}`} />
                       <button type="submit" disabled={schedMut.isPending} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold cursor-pointer">+ Schedule Payment</button>
-                      <button type="button" onClick={() => navigate('/accounting')} className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}>
+                      <button type="button" onClick={() => navigate('/settlement')} className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${secBtnCls}`}>
                         <ExternalLink className="h-3.5 w-3.5" /> Record Receipt
                       </button>
                     </form>

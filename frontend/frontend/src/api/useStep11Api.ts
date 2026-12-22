@@ -45,10 +45,47 @@ export interface SalesInvoiceRecord {
   status: string;
   journal_entry_id: string | null;
   posted_at: string | null;
+  allocated_total?: string;
+  open_balance?: string;
   customer?: { id: string; name: string } | null;
   agent?: { id: string; trading_name: string } | null;
-  booking?: { id: string; booking_no: string } | null;
+  booking?: { id: string; booking_no: string; total?: string; tax?: string; selling_value?: string } | null;
   items: InvoiceItemRecord[];
+}
+
+export interface BookingInvoicePrefillItem {
+  description: string;
+  qty: string;
+  rate: string;
+  tax_code_id: string;
+  tax_inclusive: boolean;
+  implied_rate: string | null;
+  source_tax_amount: string | null;
+  resolution: 'exact_tax_code' | 'matched_rate' | 'zero_tax' | 'ambiguous' | 'unresolved';
+  resolution_note: string;
+  candidate_tax_code_ids: string[];
+}
+
+export interface BookingInvoicePrefillData {
+  booking_id: string;
+  booking_no: string;
+  booking_type: string;
+  customer_id: string | null;
+  agent_id: string | null;
+  party_name: string | null;
+  company_state_code: string;
+  place_of_supply: string;
+  tax_treatment: 'intra_state' | 'inter_state';
+  booking_selling_value: string;
+  booking_discount: string;
+  booking_tax: string;
+  booking_total: string;
+  existing_invoiced_total: string;
+  existing_draft_total: string;
+  remaining_to_invoice: string;
+  unresolved_line_count: number;
+  warnings: string[];
+  items: BookingInvoicePrefillItem[];
 }
 
 export interface PurchaseInvoiceItemRecord {
@@ -150,7 +187,9 @@ export function useCreateInvoiceMutation() {
       agent_id?: string | null;
       booking_id?: string | null;
       place_of_supply: string;
-      items: Array<{ description: string; qty: string; rate: string; tax_code_id: string }>;
+      allow_booking_variance?: boolean;
+      variance_reason?: string;
+      items: Array<{ description: string; qty: string; rate: string; tax_code_id: string; tax_inclusive?: boolean }>;
     }) =>
       apiRequest<{ data: SalesInvoiceRecord }>('/invoices', {
         method: 'POST',
@@ -171,18 +210,24 @@ export function useValidateInvoiceMutation() {
 export function usePostInvoiceMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      apiRequest<{ data: SalesInvoiceRecord }>(`/invoices/${id}/post`, {
+    mutationFn: (arg: string | { id: string; allow_booking_variance?: boolean; variance_reason?: string }) => {
+      const id = typeof arg === 'string' ? arg : arg.id;
+      const body = typeof arg === 'string' ? undefined : JSON.stringify({ allow_booking_variance: arg.allow_booking_variance, variance_reason: arg.variance_reason });
+      return apiRequest<{ data: SalesInvoiceRecord }>(`/invoices/${id}/post`, {
         method: 'POST',
         headers: { 'Idempotency-Key': crypto.randomUUID() },
-      }),
+        ...(body ? { body } : {}),
+      });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
       qc.invalidateQueries({ queryKey: ['gst-register'] });
       qc.invalidateQueries({ queryKey: ['gstr1-working'] });
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
       qc.invalidateQueries({ queryKey: ['trial-balance'] });
       qc.invalidateQueries({ queryKey: ['ledger'] });
+      qc.invalidateQueries({ queryKey: ['receivables-ageing'] });
     },
   });
 }

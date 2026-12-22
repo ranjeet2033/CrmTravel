@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Save,
   Send,
+  Settings,
   Sparkles,
   Trash2,
   Upload,
@@ -42,6 +43,7 @@ import {
   AiExtractedDocument,
   useAiDocumentDetailQuery,
   useAiDocumentsQuery,
+  useAiSettingsQuery,
   useAnalyzeAiDocumentMutation,
   useCommitAiDocumentPackageMutation,
   useCommitAiDocumentQuotationMutation,
@@ -149,6 +151,11 @@ export default function DocumentItineraryView() {
   const { data: customersRes } = useCustomersQuery({ page_size: 50 });
   const { data: agentsRes } = useAgentsQuery({ page_size: 50 }, can('agents', 'view'));
   const { data: draftQuotesRes } = useQuotationsQuery({ status: 'draft', page_size: 50 });
+  const { data: aiSettingsRes } = useAiSettingsQuery(can('company', 'edit'));
+  const aiSettings = aiSettingsRes?.data;
+  const aiSetupMissing = Boolean(
+    aiSettings && (!aiSettings.enabled || !aiSettings.is_configured || aiSettings.features?.document_analyzer === false)
+  );
 
   const analyzeMut = useAnalyzeAiDocumentMutation();
   const reanalyzeMut = useReanalyzeAiDocumentMutation();
@@ -534,6 +541,14 @@ export default function DocumentItineraryView() {
           {activeJob && (
             <StatusBadge status={activeJob.status} />
           )}
+          {can('company', 'edit') && (
+            <Link
+              to="/ai/settings"
+              className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/60"
+            >
+              <Settings className="h-3.5 w-3.5 text-blue-500" /> AI Settings
+            </Link>
+          )}
           {activeJob && canEditDraft && (step === 2 || step === 3) && (
             <button
               type="button"
@@ -549,6 +564,27 @@ export default function DocumentItineraryView() {
       </div>
 
       {/* 5-Step Progress Bar */}
+      {aiSetupMissing && (
+        <div className="p-3.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {!aiSettings?.enabled
+                ? 'AI features are currently disabled for your organization.'
+                : aiSettings.features?.document_analyzer === false
+                ? 'AI Document Analyzer feature is currently turned off in AI Settings.'
+                : 'No API key configured for the selected AI provider yet.'}
+            </span>
+          </div>
+          <Link
+            to="/ai/settings"
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold whitespace-nowrap"
+          >
+            Configure AI Provider Settings →
+          </Link>
+        </div>
+      )}
+
       <div className={`p-3 rounded-2xl border overflow-x-auto ${cardBg}`}>
         <div className="grid grid-cols-5 min-w-[640px] gap-2">
           {STEPS.map((s) => {

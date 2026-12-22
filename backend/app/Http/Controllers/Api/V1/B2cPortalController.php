@@ -198,8 +198,8 @@ class B2cPortalController extends Controller
         ]);
 
         $lead = Lead::create([
-            'company_id' => Company::active()->id,
-            'lead_no' => $this->numberingService->nextNumber(Company::active()->id, 'lead'),
+            'company_id' => $c->company_id,
+            'lead_no' => $this->numberingService->nextNumber($c->company_id, 'lead'),
             'lead_type' => 'B2C',
             'customer_id' => $c->id,
             'contact_name' => $c->name,
@@ -317,7 +317,7 @@ class B2cPortalController extends Controller
     public function bookings(Request $request): JsonResponse
     {
         $c = $this->resolveCustomer($request->user());
-        $rows = Booking::with('services')->where('customer_id', $c->id)->orderByDesc('created_at')->get()->map(fn (Booking $b) => [
+        $rows = Booking::with(['services', 'amendments'])->where('customer_id', $c->id)->orderByDesc('created_at')->get()->map(fn (Booking $b) => [
             'id' => $b->id,
             'booking_no' => $b->booking_no,
             'booking_date' => $b->booking_date?->toDateString(),
@@ -328,6 +328,13 @@ class B2cPortalController extends Controller
             'balance' => $b->balance,
             'financial_status' => $b->financial_status,
             'operations_status' => $b->operations_status,
+            'amendments' => $b->amendments->map(fn (BookingAmendment $a) => [
+                'id' => $a->id,
+                'amendment_no' => $a->amendment_no,
+                'reason' => $a->reason,
+                'status' => $a->status,
+                'created_at' => $a->created_at?->toIso8601String(),
+            ])->values(),
         ]);
         return response()->json(['data' => $rows]);
     }
@@ -348,11 +355,11 @@ class B2cPortalController extends Controller
             throw new HttpException(409, 'A booking already exists for this accepted quotation revision.');
         }
 
-        $company = Company::active();
-        $booking = DB::transaction(function () use ($quotation, $c, $company, $request) {
+        $companyId = $c->company_id;
+        $booking = DB::transaction(function () use ($quotation, $c, $companyId, $request) {
             $bk = Booking::create([
-                'company_id' => $company->id,
-                'booking_no' => $this->numberingService->nextNumber($company->id, 'booking'),
+                'company_id' => $companyId,
+                'booking_no' => $this->numberingService->nextNumber($companyId, 'booking'),
                 'booking_type' => 'b2c',
                 'lead_id' => $quotation->lead_id,
                 'quotation_id' => $quotation->id,
@@ -449,7 +456,21 @@ class B2cPortalController extends Controller
             throw new HttpException(403, 'Forbidden: booking belongs to another customer.');
         }
 
+        $outstanding = number_format((float) $booking->balance, 2, '.', '');
+        $requestedAmount = number_format((float) $data['amount'], 2, '.', '');
+        if (bccomp($outstanding, '0.00', 2) <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => ['This booking has no remaining balance to pay.'],
+            ]);
+        }
+        if (bccomp($requestedAmount, $outstanding, 2) > 0) {
+            throw ValidationException::withMessages([
+                'amount' => ["Amount cannot exceed the outstanding booking balance of ₹{$outstanding}."],
+            ]);
+        }
+
         $session = $this->gatewayService->createHostedSession([
+            'company_id' => $c->company_id,
             'customer_id' => $c->id,
             'booking_id' => $booking->id,
             'invoice_id' => $data['invoice_id'] ?? null,
@@ -457,6 +478,69 @@ class B2cPortalController extends Controller
         ]);
 
         return response()->json(['data' => $session], 201);
+    }
+
+    public function cancelPaymentSession(Request $request, PaymentSession $session): JsonResponse
+    {
+        $c = $this->resolveCustomer($request->user());
+        if ($session->customer_id !== $c->id) {
+            throw new HttpException(403, 'Forbidden: payment session belongs to another customer.');
+        }
+        if (!in_array($session->status, ['initiated', 'pending'], true)) {
+            throw ValidationException::withMessages(['status' => ['Only pending checkout sessions can be cancelled.']]);
+        }
+
+        $session->update(['status' => 'cancelled']);
+        $this->auditService->log('payment_session.cancelled', 'payment_session', $session->id, null, [
+            'customer_id' => $c->id,
+            'order_ref' => $session->order_ref,
+        ]);
+
+        return response()->json(['data' => $session->fresh()]);
+    }
+
+    public function simulateTestPaymentSession(Request $request, PaymentSession $session): JsonResponse
+    {
+        $testModeEnabled = !app()->isProduction()
+            || (bool) config('app.debug', false)
+            || filter_var(env('PAYMENT_GATEWAY_TEST_MODE', false), FILTER_VALIDATE_BOOLEAN);
+        if (!$testModeEnabled) {
+            throw new HttpException(403, 'Payment gateway test mode is disabled in production.');
+        }
+
+        $c = $this->resolveCustomer($request->user());
+        if ($session->customer_id !== $c->id) {
+            throw new HttpException(403, 'Forbidden: payment session belongs to another customer.');
+        }
+        if (!in_array($session->status, ['initiated', 'pending'], true)) {
+            throw ValidationException::withMessages(['status' => ['Only pending checkout sessions can be completed in test mode.']]);
+        }
+
+        $data = $request->validate([
+            'status' => ['required', 'in:successful,failed'],
+        ]);
+
+        $payload = [
+            'order_ref' => $session->order_ref,
+            'provider_ref' => 'TESTPAY-' . strtoupper(\Illuminate\Support\Str::random(10)),
+            'amount' => (float) $session->amount,
+            'currency' => $session->currency,
+            'status' => $data['status'],
+        ];
+        $secret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $result = $this->gatewayService->handleWebhook(
+            $session->provider ?: 'razorpay_hosted',
+            $secret,
+            $payload,
+            json_encode($payload) ?: '{}'
+        );
+
+        return response()->json([
+            'data' => [
+                'session' => $session->fresh(),
+                'webhook_result' => $result,
+            ],
+        ]);
     }
 
     public function paymentWebhook(Request $request, string $provider): JsonResponse
@@ -526,7 +610,7 @@ class B2cPortalController extends Controller
         ]);
 
         $t = SupportTicket::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $c->company_id,
             'ticket_no' => 'TKT-' . strtoupper(Str::random(8)),
             'requester_type' => 'customer',
             'requester_id' => $c->id,
@@ -581,7 +665,7 @@ class B2cPortalController extends Controller
         }
 
         $fb = Feedback::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $c->company_id,
             'booking_id' => $booking->id,
             'customer_id' => $c->id,
             'rating' => $data['rating'],

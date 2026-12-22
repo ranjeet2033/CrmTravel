@@ -96,6 +96,135 @@ class SettlementService
         }
     }
 
+    public function bookingFinancialSummary(Booking $booking): array
+    {
+        $bookingTotal = number_format((float) $booking->total, 2, '.', '');
+
+        $nonDraftInvoices = Invoice::where('booking_id', $booking->id)
+            ->where('status', '!=', 'draft')
+            ->orderBy('invoice_date')
+            ->orderBy('created_at')
+            ->get();
+
+        $draftInvoiced = number_format((float) Invoice::where('booking_id', $booking->id)
+            ->where('status', 'draft')
+            ->sum('grand_total'), 2, '.', '');
+
+        $invoicedGross = '0.00';
+        $creditedTotal = '0.00';
+        $allocatedToBookingInvoices = '0.00';
+        $invoiceOpenTotal = '0.00';
+        $varianceSources = [];
+
+        foreach ($nonDraftInvoices as $inv) {
+            $invTotal = number_format((float) $inv->grand_total, 2, '.', '');
+            $cnSum = number_format((float) CreditDebitNote::where('original_invoice_id', $inv->id)
+                ->where('note_type', 'credit_note')
+                ->sum('total'), 2, '.', '');
+            $allocSum = number_format((float) ReceiptAllocation::where('invoice_id', $inv->id)->sum('allocated_amount'), 2, '.', '');
+            $open = $this->invoiceOpenBalance($inv);
+
+            if ($inv->invoice_type === 'credit_note') {
+                $creditedTotal = bcadd($creditedTotal, $invTotal, 2);
+            } else {
+                $invoicedGross = bcadd($invoicedGross, $invTotal, 2);
+                $creditedTotal = bcadd($creditedTotal, $cnSum, 2);
+                $allocatedToBookingInvoices = bcadd($allocatedToBookingInvoices, $allocSum, 2);
+                $invoiceOpenTotal = bcadd($invoiceOpenTotal, $open, 2);
+            }
+
+            $varianceSources[] = [
+                'invoice_id' => $inv->id,
+                'invoice_no' => $inv->invoice_no ?? 'DRAFT',
+                'invoice_type' => $inv->invoice_type,
+                'status' => $inv->status,
+                'taxable_total' => number_format((float) $inv->taxable_total, 2, '.', ''),
+                'tax_total' => number_format((float) $inv->tax_total, 2, '.', ''),
+                'grand_total' => $invTotal,
+                'allocated_amount' => $allocSum,
+                'open_balance' => $open,
+            ];
+        }
+
+        $invoicedNet = bcsub($invoicedGross, $creditedTotal, 2);
+        if (bccomp($invoicedNet, '0.00', 2) < 0) {
+            $invoicedNet = '0.00';
+        }
+
+        $receipts = Receipt::where('booking_id', $booking->id)->get(['id', 'amount', 'unallocated_amount']);
+        $receivedTotal = '0.00';
+        $unappliedTotal = '0.00';
+        $allocatedFromBookingReceipts = '0.00';
+        foreach ($receipts as $rc) {
+            $amt = number_format((float) $rc->amount, 2, '.', '');
+            $unapp = number_format((float) $rc->unallocated_amount, 2, '.', '');
+            $receivedTotal = bcadd($receivedTotal, $amt, 2);
+            $unappliedTotal = bcadd($unappliedTotal, $unapp, 2);
+            $allocatedFromBookingReceipts = bcadd($allocatedFromBookingReceipts, bcsub($amt, $unapp, 2), 2);
+        }
+
+        // Variance between confirmed booking total and posted invoices (net of CN)
+        $bookingVsInvoiceVariance = bccomp($invoicedNet, '0.00', 2) > 0
+            ? bcsub($invoicedNet, $bookingTotal, 2)
+            : '0.00';
+
+        // Booking balance before clamping
+        $bookingBalanceRaw = bcsub($bookingTotal, $receivedTotal, 2);
+        $bookingBalance = bccomp($bookingBalanceRaw, '0.00', 2) > 0 ? $bookingBalanceRaw : '0.00';
+        $receivedBeyondBooking = bccomp($receivedTotal, $bookingTotal, 2) > 0
+            ? bcsub($receivedTotal, $bookingTotal, 2)
+            : '0.00';
+
+        // Avoid double-counting money already allocated to a revised/higher invoice as customer credit
+        $allocatedTotal = bccomp($allocatedToBookingInvoices, $allocatedFromBookingReceipts, 2) >= 0
+            ? $allocatedToBookingInvoices
+            : $allocatedFromBookingReceipts;
+        $settlementTarget = bccomp($invoicedNet, $bookingTotal, 2) > 0 ? $invoicedNet : $bookingTotal;
+        $excessCreditBeyondTarget = bccomp($receivedTotal, $settlementTarget, 2) > 0
+            ? bcsub($receivedTotal, $settlementTarget, 2)
+            : '0.00';
+
+        $status = 'awaiting_payment';
+        $explanation = "Booking total is ₹{$bookingTotal}; received ₹{$receivedTotal}.";
+        if (bccomp($bookingVsInvoiceVariance, '0.00', 2) > 0) {
+            $status = 'over_invoiced';
+            $invNos = collect($varianceSources)->pluck('invoice_no')->filter()->implode(', ');
+            $explanation = "Invoiced ₹{$invoicedNet} exceeds booking ₹{$bookingTotal} by ₹{$bookingVsInvoiceVariance}"
+                . ($invNos ? " ({$invNos})" : '')
+                . ". Received ₹{$receivedTotal}, allocated ₹{$allocatedTotal}, genuinely unapplied credit ₹{$unappliedTotal}.";
+        } elseif (bccomp($receivedBeyondBooking, '0.00', 2) > 0) {
+            $status = 'over_received';
+            $explanation = "Received ₹{$receivedTotal} exceeds booking ₹{$bookingTotal} by ₹{$receivedBeyondBooking}. Unapplied credit: ₹{$unappliedTotal}.";
+        } elseif (bccomp($invoicedNet, '0.00', 2) > 0 && bccomp($invoiceOpenTotal, '0.00', 2) <= 0 && bccomp($unappliedTotal, '0.00', 2) <= 0) {
+            $status = 'reconciled';
+            $explanation = "Fully settled: Booking ₹{$bookingTotal}, Invoiced ₹{$invoicedNet}, Allocated ₹{$allocatedTotal}, Open ₹0.00, Unapplied ₹0.00.";
+        } elseif (bccomp($unappliedTotal, '0.00', 2) > 0) {
+            $status = 'unallocated_credit';
+            $explanation = "₹{$unappliedTotal} received against this booking is genuinely unapplied and ready for invoice allocation.";
+        } elseif (bccomp($receivedTotal, '0.00', 2) > 0) {
+            $status = 'partial';
+            $explanation = "Partially paid: Received ₹{$receivedTotal} of ₹{$settlementTarget}. Open balance: ₹"
+                . (bccomp($invoicedNet, '0.00', 2) > 0 ? $invoiceOpenTotal : $bookingBalance) . '.';
+        }
+
+        return [
+            'booking_total' => $bookingTotal,
+            'invoiced_total' => $invoicedNet,
+            'draft_invoiced_total' => $draftInvoiced,
+            'received_total' => $receivedTotal,
+            'allocated_total' => $allocatedTotal,
+            'unapplied_total' => $unappliedTotal,
+            'invoice_open_balance' => $invoiceOpenTotal,
+            'booking_balance' => $bookingBalance,
+            'booking_vs_invoice_variance' => $bookingVsInvoiceVariance,
+            'received_beyond_booking' => $receivedBeyondBooking,
+            'excess_credit_beyond_target' => $excessCreditBeyondTarget,
+            'reconciliation_status' => $status,
+            'explanation' => $explanation,
+            'variance_sources' => $varianceSources,
+        ];
+    }
+
     public function refreshBookingFinancialStatus(Booking $booking): void
     {
         if ($booking->operations_status === 'cancelled') {
@@ -229,6 +358,15 @@ class SettlementService
                     throw ValidationException::withMessages(['invoice_id' => ['Cannot allocate to a draft invoice.']]);
                 }
 
+                // Prevent cross-party receipt allocation
+                $invPartyType = $invoice->agent_id ? 'agent' : 'customer';
+                $invPartyId = $invoice->agent_id ?? $invoice->customer_id;
+                if ($invPartyId && ($invPartyType !== $lockedReceipt->party_type || $invPartyId !== $lockedReceipt->party_id)) {
+                    throw ValidationException::withMessages([
+                        'invoice_id' => ["Receipt party ({$lockedReceipt->party_type}) does not match invoice {$invoice->invoice_no} party ({$invPartyType})."],
+                    ]);
+                }
+
                 $open = $this->invoiceOpenBalance($invoice);
                 if (bccomp($allocAmt, $open, 2) > 0) {
                     throw ValidationException::withMessages([
@@ -249,6 +387,19 @@ class SettlementService
                 ]);
 
                 $this->refreshInvoiceStatus($invoice);
+                if ($invoice->booking_id) {
+                    $invBooking = Booking::lockForUpdate()->find($invoice->booking_id);
+                    if ($invBooking) {
+                        $this->refreshBookingFinancialStatus($invBooking);
+                    }
+                }
+            }
+
+            if ($lockedReceipt->booking_id) {
+                $rcBooking = Booking::lockForUpdate()->find($lockedReceipt->booking_id);
+                if ($rcBooking) {
+                    $this->refreshBookingFinancialStatus($rcBooking);
+                }
             }
 
             $this->auditService->log('receipt.allocate', 'receipt', $lockedReceipt->id, null, ['allocations' => $allocations]);
@@ -269,6 +420,18 @@ class SettlementService
                 'unallocated_amount' => bcadd((string) $lockedReceipt->unallocated_amount, $amt, 2),
             ]);
             $this->refreshInvoiceStatus($invoice);
+            if ($invoice->booking_id) {
+                $invBooking = Booking::lockForUpdate()->find($invoice->booking_id);
+                if ($invBooking) {
+                    $this->refreshBookingFinancialStatus($invBooking);
+                }
+            }
+            if ($lockedReceipt->booking_id && $lockedReceipt->booking_id !== $invoice->booking_id) {
+                $rcBooking = Booking::lockForUpdate()->find($lockedReceipt->booking_id);
+                if ($rcBooking) {
+                    $this->refreshBookingFinancialStatus($rcBooking);
+                }
+            }
 
             $this->auditService->log('receipt.unallocate', 'receipt', $lockedReceipt->id, null, ['allocation_id' => $allocationId]);
             return $lockedReceipt->fresh('allocations');

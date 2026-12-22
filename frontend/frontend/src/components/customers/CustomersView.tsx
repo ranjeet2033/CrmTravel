@@ -506,13 +506,18 @@ export default function CustomersView() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      if (!travName.trim()) return;
+                      const cleanName = travName.trim();
+                      if (!cleanName) return;
+                      if (cleanName.length > 120) {
+                        addToast(`Traveller Full Name cannot exceed 120 characters (${cleanName.length}/120).`, 'error');
+                        return;
+                      }
                       try {
                         await addTravMut.mutateAsync({
                           customerId: selectedCustomer.id,
                           payload: {
-                            full_name: travName.trim(),
-                            nationality: travNat,
+                            full_name: cleanName,
+                            nationality: travNat.trim(),
                             document_ref: travDocRef.trim() || undefined,
                             document_expiry: travExpiry || undefined,
                           },
@@ -527,7 +532,7 @@ export default function CustomersView() {
                     }}
                     className={`grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-xl border ${subCardBg}`}
                   >
-                    <input required value={travName} onChange={(e) => setTravName(e.target.value)} placeholder="Traveller Full Name *" className={`px-3 py-1.5 rounded-lg border text-xs ${inputBg}`} />
+                    <input required value={travName} onChange={(e) => setTravName(e.target.value)} placeholder="Traveller Full Name * (max 120 chars)" className={`px-3 py-1.5 rounded-lg border text-xs ${travName.trim().length > 120 ? 'border-rose-500' : ''} ${inputBg}`} />
                     <input value={travNat} onChange={(e) => setTravNat(e.target.value)} placeholder="Nationality" className={`px-3 py-1.5 rounded-lg border text-xs ${inputBg}`} />
                     <input value={travDocRef} onChange={(e) => setTravDocRef(e.target.value)} placeholder="Passport / ID Ref (encrypted)" className={`px-3 py-1.5 rounded-lg border text-xs font-mono ${inputBg}`} />
                     <div className="flex gap-2">

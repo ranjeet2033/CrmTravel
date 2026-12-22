@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Settings,
   Sparkles,
   Trash2,
   Upload,
@@ -31,6 +32,7 @@ import {
   AiCardExtractedData,
   useAiCardScanDetailQuery,
   useAiCardScansQuery,
+  useAiSettingsQuery,
   useCheckCardDuplicatesMutation,
   useCommitCardLeadMutation,
   useDiscardCardScanMutation,
@@ -102,6 +104,11 @@ export default function BusinessCardScannerView() {
   });
   const { data: detailRes, isLoading: detailLoading, isError: detailError, refetch: refetchDetail } = useAiCardScanDetailQuery(activeScanId);
   const activeScan = detailRes?.data || null;
+  const { data: aiSettingsRes } = useAiSettingsQuery(can('company', 'edit'));
+  const aiSettings = aiSettingsRes?.data;
+  const aiSetupMissing = Boolean(
+    aiSettings && (!aiSettings.enabled || !aiSettings.is_configured || aiSettings.features?.card_scanner === false)
+  );
 
   const scanMut = useScanBusinessCardMutation();
   const updateMut = useUpdateCardScanMutation();
@@ -433,8 +440,39 @@ export default function BusinessCardScannerView() {
             Snap or upload a visiting card → extract details with AI vision → verify duplicates → save as Lead or link existing Customer/Agent.
           </p>
         </div>
-        {activeScan && <StatusBadge status={activeScan.status} />}
+        <div className="flex flex-wrap items-center gap-2">
+          {activeScan && <StatusBadge status={activeScan.status} />}
+          {can('company', 'edit') && (
+            <Link
+              to="/ai/settings"
+              className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/60"
+            >
+              <Settings className="h-3.5 w-3.5 text-blue-500" /> AI Settings
+            </Link>
+          )}
+        </div>
       </div>
+
+      {aiSetupMissing && (
+        <div className="p-3.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {!aiSettings?.enabled
+                ? 'AI features are currently disabled for your organization.'
+                : aiSettings.features?.card_scanner === false
+                ? 'AI Business Card Scanner is currently turned off in AI Settings.'
+                : 'No API key configured for the selected AI provider yet.'}
+            </span>
+          </div>
+          <Link
+            to="/ai/settings"
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold whitespace-nowrap"
+          >
+            Configure AI Provider Settings →
+          </Link>
+        </div>
+      )}
 
       {/* SECTION 1: SCAN BUSINESS CARD */}
       <div className={`p-5 rounded-2xl border grid grid-cols-1 lg:grid-cols-12 gap-5 ${cardBg}`}>

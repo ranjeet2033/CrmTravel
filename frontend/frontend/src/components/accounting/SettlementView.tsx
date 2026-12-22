@@ -42,6 +42,7 @@ import {
   useReceivablesAgeingQuery,
   useRefundsQuery,
   useUnallocateReceiptMutation,
+  useUnmatchBankTransactionMutation,
 } from '../../api/useStep12Api';
 import { useInvoicesQuery, usePurchaseInvoicesQuery } from '../../api/useStep11Api';
 import { useJournalEntriesQuery } from '../../api/useStep10Api';
@@ -121,7 +122,10 @@ export default function SettlementView() {
         .filter((ln) => Boolean(ln.id))
         .map((ln) => ({
           id: ln.id as string,
-          label: `${je.voucher_no || 'JE'} · ${formatDate(je.voucher_date)} · ${ln.account?.name || ln.account_id} (${
+          debit: Number(ln.debit || 0),
+          credit: Number(ln.credit || 0),
+          accountCode: ln.account?.account_code || '',
+          label: `${je.voucher_no || 'JE'} · ${formatDate(je.voucher_date)} · ${ln.account?.account_code || ''} ${ln.account?.name || ln.account_id} (${
             Number(ln.debit) > 0 ? `Dr ₹${ln.debit}` : `Cr ₹${ln.credit}`
           })`,
         }))
@@ -151,6 +155,7 @@ export default function SettlementView() {
   const createBankAccMut = useCreateBankAccountMutation();
   const importBankMut = useImportBankTransactionsMutation();
   const matchBankMut = useMatchBankTransactionMutation();
+  const unmatchBankMut = useUnmatchBankTransactionMutation();
 
   // Receipt Form
   const [rcDate, setRcDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -165,6 +170,8 @@ export default function SettlementView() {
   const [rcAllocAmt, setRcAllocAmt] = useState('');
 
   const overAllocated = rcAllocInvId && rcAllocAmt && Number(rcAllocAmt) > Number(rcAmount);
+  const receiptInFlightRef = React.useRef(false);
+  const [receiptBusy, setReceiptBusy] = useState(false);
 
   // Payment Form
   const [pmDate, setPmDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -233,10 +240,13 @@ export default function SettlementView() {
 
   const handleCreateReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (receiptInFlightRef.current || receiptBusy || createReceiptMut.isPending) return;
     if (overAllocated) {
       addToast('Allocated amount cannot exceed receipt amount', 'error');
       return;
     }
+    receiptInFlightRef.current = true;
+    setReceiptBusy(true);
     try {
       await createReceiptMut.mutateAsync({
         receipt_date: rcDate,
@@ -255,6 +265,9 @@ export default function SettlementView() {
       addToast('Receipt posted to GL & party ledger', 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to post receipt', 'error');
+    } finally {
+      receiptInFlightRef.current = false;
+      setReceiptBusy(false);
     }
   };
 
@@ -330,6 +343,11 @@ export default function SettlementView() {
     }
   };
 
+  const selectedBookingSummary = useMemo(() => {
+    const bk = bookings.find((b) => b.id === rcBookingId);
+    return bk?.financial_summary || null;
+  }, [bookings, rcBookingId]);
+
   const receiptCols: ColumnDef<ReceiptRecord>[] = [
     { key: 'receipt_no', header: 'Receipt #', render: (r) => <span className="font-mono text-xs">{r.receipt_no}</span> },
     { key: 'receipt_date', header: 'Date', render: (r) => <span className="text-xs whitespace-nowrap">{formatDate(r.receipt_date)}</span> },
@@ -337,12 +355,25 @@ export default function SettlementView() {
       key: 'party_type',
       header: 'Party',
       render: (r) => {
-        const partyName = r.party_type === 'customer' ? customerMap.get(r.party_id) : agentMap.get(r.party_id);
+        const lookupName = r.party_type === 'customer' ? customerMap.get(r.party_id) : agentMap.get(r.party_id);
+        const resolvedName = r.party_name || lookupName;
+        const typeLabel = r.party_type === 'agent' ? 'B2B Agent' : 'B2C Customer';
+        const fallbackLabel = r.party_missing
+          ? `Missing ${typeLabel} (${String(r.party_id || '').slice(0, 8)})`
+          : `${typeLabel} (${String(r.party_id || '').slice(0, 8)})`;
         return (
           <div className="text-xs">
-            <div className="font-medium">{partyName || r.party_type}</div>
-            <div className="text-[11px] text-slate-400 capitalize">
-              {r.party_type}
+            <div className="font-medium flex flex-wrap items-center gap-1.5">
+              <span>{resolvedName || fallbackLabel}</span>
+              {r.party_archived && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                  Archived
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {typeLabel}
+              {r.party_code ? ` · ${r.party_code}` : ''}
               {r.booking?.booking_no ? ` · ${r.booking.booking_no}` : ''}
             </div>
           </div>
@@ -516,30 +547,68 @@ export default function SettlementView() {
     { key: 'txn_date', header: 'Date', render: (r) => <span className="text-xs whitespace-nowrap">{formatDate(r.txn_date)}</span> },
     { key: 'narration', header: 'Narration', render: (r) => <span className="text-xs">{r.narration}</span> },
     { key: 'direction', header: 'Dr/Cr', render: (r) => <span className="uppercase text-xs">{r.direction}</span> },
-    { key: 'amount', header: 'Amount', render: (r) => <MoneyText amount={r.amount} /> },
+    {
+      key: 'amount',
+      header: 'Amount',
+      render: (r) => (
+        <div className="text-xs">
+          <MoneyText amount={r.amount} />
+          {r.match_status === 'partially_matched' && r.remaining_amount && (
+            <div className="text-[10px] text-amber-500">Rem: ₹{r.remaining_amount}</div>
+          )}
+        </div>
+      ),
+    },
     { key: 'bank_ref', header: 'Ref', render: (r) => <span className="font-mono text-xs">{r.bank_ref || '—'}</span> },
     { key: 'match_status', header: 'Match', render: (r) => <StatusBadge status={r.match_status} /> },
     {
       key: 'actions',
       header: 'Reconcile',
-      render: (r) =>
-        r.match_status !== 'matched' ? (
-          <button
-            type="button"
-            onClick={() => {
-              setMatchTxnTarget(r);
-              setMatchJournalLineId(postedJournalLines[0]?.id || '');
-              setMatchAmt(r.amount);
-            }}
-            className={`px-2 py-1 text-xs rounded font-medium inline-flex items-center gap-1 ${
-              isDark ? 'bg-blue-600/20 text-blue-300 hover:bg-blue-600/30' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-            }`}
-          >
-            <Link2 className="w-3 h-3" /> Match GL
-          </button>
-        ) : (
-          <span className="text-xs text-emerald-500 font-medium">Reconciled</span>
-        ),
+      render: (r) => {
+        const remaining = r.remaining_amount ?? r.amount;
+        const directionLines = postedJournalLines.filter((jl) => (r.direction === 'credit' ? jl.debit > 0 : jl.credit > 0));
+        return (
+          <div className="space-y-1">
+            {(r.matches || []).map((m) => (
+              <div key={m.id} className="flex items-center gap-1.5 text-[11px]">
+                <span className="font-mono text-emerald-500">
+                  {m.journal_line?.journal_entry?.voucher_no || 'GL'} (₹{m.matched_amount})
+                </span>
+                <button
+                  type="button"
+                  disabled={unmatchBankMut.isPending}
+                  onClick={async () => {
+                    try {
+                      await unmatchBankMut.mutateAsync(m.id);
+                      addToast('Bank match removed', 'info');
+                    } catch (err) {
+                      addToast(err instanceof Error ? err.message : 'Unmatch failed', 'error');
+                    }
+                  }}
+                  className="text-rose-500 hover:underline disabled:opacity-50"
+                >
+                  Unmatch
+                </button>
+              </div>
+            ))}
+            {r.match_status !== 'matched' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMatchTxnTarget(r);
+                  setMatchJournalLineId(directionLines[0]?.id || postedJournalLines[0]?.id || '');
+                  setMatchAmt(remaining);
+                }}
+                className={`px-2 py-1 text-xs rounded font-medium inline-flex items-center gap-1 ${
+                  isDark ? 'bg-blue-600/20 text-blue-300 hover:bg-blue-600/30' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                }`}
+              >
+                <Link2 className="w-3 h-3" /> Match GL
+              </button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -671,11 +740,27 @@ export default function SettlementView() {
               </div>
               <div>
                 <label className={labelClass}>Allocate to Invoice (Optional)</label>
-                <select value={rcAllocInvId} onChange={(e) => setRcAllocInvId(e.target.value)} className={inputClass}>
+                <select
+                  value={rcAllocInvId}
+                  onChange={(e) => {
+                    const invId = e.target.value;
+                    setRcAllocInvId(invId);
+                    const inv = postedInvoices.find((x) => x.id === invId);
+                    if (inv) {
+                      const open = Number(inv.open_balance ?? inv.grand_total);
+                      const recAmt = Number(rcAmount) || 0;
+                      const suggested = recAmt > 0 ? Math.min(recAmt, open) : open;
+                      setRcAllocAmt(suggested > 0 ? suggested.toFixed(2) : '');
+                    } else {
+                      setRcAllocAmt('');
+                    }
+                  }}
+                  className={inputClass}
+                >
                   <option value="">Advance / Unallocated</option>
                   {postedInvoices.map((inv) => (
                     <option key={inv.id} value={inv.id}>
-                      {inv.invoice_no} (Total {inv.grand_total})
+                      {inv.invoice_no} (Total {inv.grand_total} · Open {inv.open_balance ?? inv.grand_total})
                     </option>
                   ))}
                 </select>
@@ -693,6 +778,19 @@ export default function SettlementView() {
                 />
               </div>
             </div>
+            {selectedBookingSummary && (
+              <div className={`mt-3 p-3 rounded-xl border text-xs space-y-2 ${Number(selectedBookingSummary.booking_vs_invoice_variance) > 0 ? (isDark ? 'bg-amber-950/30 border-amber-700 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900') : isDark ? 'bg-slate-950/50 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+                  <div><span className="block text-[10px] uppercase text-slate-400">Booking Value</span><MoneyText amount={selectedBookingSummary.booking_total} className="font-mono font-semibold" /></div>
+                  <div><span className="block text-[10px] uppercase text-slate-400">Invoiced (Net)</span><MoneyText amount={selectedBookingSummary.invoiced_total} className="font-mono font-semibold" /></div>
+                  <div><span className="block text-[10px] uppercase text-slate-400">Received</span><MoneyText amount={selectedBookingSummary.received_total} className="font-mono font-semibold" /></div>
+                  <div><span className="block text-[10px] uppercase text-slate-400">Allocated</span><MoneyText amount={selectedBookingSummary.allocated_total} className="font-mono font-semibold" /></div>
+                  <div><span className="block text-[10px] uppercase text-slate-400">Unapplied Credit</span><MoneyText amount={selectedBookingSummary.unapplied_total} className="font-mono font-semibold" /></div>
+                  <div><span className="block text-[10px] uppercase text-slate-400">Invoice Open</span><MoneyText amount={selectedBookingSummary.invoice_open_balance} className="font-mono font-semibold" /></div>
+                </div>
+                <div className="text-[11px]">{selectedBookingSummary.explanation}</div>
+              </div>
+            )}
             {overAllocated && (
               <div className={`mt-2 text-xs flex items-center gap-1 ${isDark ? 'text-rose-400' : 'text-rose-600'}`}>
                 <AlertTriangle className="w-3.5 h-3.5" /> BR-008: Allocation amount cannot exceed receipt amount.
@@ -700,10 +798,10 @@ export default function SettlementView() {
             )}
             <button
               type="submit"
-              disabled={Boolean(overAllocated) || createReceiptMut.isPending}
+              disabled={Boolean(overAllocated) || receiptBusy || createReceiptMut.isPending}
               className="mt-3 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-500 disabled:opacity-50"
             >
-              {createReceiptMut.isPending ? 'Posting...' : 'Post Receipt'}
+              {receiptBusy || createReceiptMut.isPending ? 'Posting...' : 'Post Receipt'}
             </button>
           </form>
 
@@ -1194,7 +1292,7 @@ export default function SettlementView() {
                   <option value="">— Select Invoice —</option>
                   {postedInvoices.map((inv) => (
                     <option key={inv.id} value={inv.id}>
-                      {inv.invoice_no} (Total {inv.grand_total})
+                      {inv.invoice_no} (Total {inv.grand_total} · Open {inv.open_balance ?? inv.grand_total})
                     </option>
                   ))}
                 </select>
@@ -1310,23 +1408,27 @@ export default function SettlementView() {
                 </div>
               </div>
               <div>
-                <label className={labelClass}>Posted Journal Line</label>
+                <label className={labelClass}>
+                  Posted Journal Line ({matchTxnTarget.direction === 'credit' ? 'GL Debit / Deposit lines' : 'GL Credit / Withdrawal lines'})
+                </label>
                 <select value={matchJournalLineId} onChange={(e) => setMatchJournalLineId(e.target.value)} className={inputClass} required>
                   <option value="">— Select Journal Line —</option>
-                  {postedJournalLines.map((jl) => (
-                    <option key={jl.id} value={jl.id}>
-                      {jl.label}
-                    </option>
-                  ))}
+                  {postedJournalLines
+                    .filter((jl) => (matchTxnTarget.direction === 'credit' ? jl.debit > 0 : jl.credit > 0))
+                    .map((jl) => (
+                      <option key={jl.id} value={jl.id}>
+                        {jl.label}
+                      </option>
+                    ))}
                 </select>
               </div>
               <div>
-                <label className={labelClass}>Matched Amount (INR)</label>
+                <label className={labelClass}>Matched Amount (INR · Remaining ₹{matchTxnTarget.remaining_amount ?? matchTxnTarget.amount})</label>
                 <input
                   type="number"
                   step="0.01"
                   min="0.01"
-                  max={matchTxnTarget.amount}
+                  max={matchTxnTarget.remaining_amount ?? matchTxnTarget.amount}
                   value={matchAmt}
                   onChange={(e) => setMatchAmt(e.target.value)}
                   className={inputClass}

@@ -138,6 +138,34 @@ class Step17B2cPortalPaymentsGateTest extends TestCase
         ])->assertOk()->assertJsonPath('data.session_status', 'failed');
         $this->assertEquals(0, Receipt::count());
 
+        // 6b. Customer cancels an initiated payment session while balance is open; Customer B cannot cancel
+        $cancelSess = $this->withToken($tokenA)->postJson('/api/v1/portal/customer/payments/session', [
+            'booking_id' => $bookingId,
+            'amount' => 1500.00,
+        ])->assertStatus(201)->json('data.id');
+        $this->withToken($tokenB)->postJson("/api/v1/portal/customer/payments/sessions/{$cancelSess}/cancel")->assertStatus(403);
+        $this->withToken($tokenA)->postJson("/api/v1/portal/customer/payments/sessions/{$cancelSess}/cancel")
+            ->assertOk()->assertJsonPath('data.status', 'cancelled');
+
+        // 6c. Test-mode checkout simulator (non-prod): Customer B blocked, Customer A fail -> 0 receipts
+        $simFailSess = $this->withToken($tokenA)->postJson('/api/v1/portal/customer/payments/session', [
+            'booking_id' => $bookingId,
+            'amount' => 1500.00,
+        ])->assertStatus(201)->json('data.id');
+        $this->withToken($tokenB)->postJson("/api/v1/portal/customer/payments/sessions/{$simFailSess}/simulate-test", [
+            'status' => 'successful',
+        ])->assertStatus(403);
+        $this->withToken($tokenA)->postJson("/api/v1/portal/customer/payments/sessions/{$simFailSess}/simulate-test", [
+            'status' => 'failed',
+        ])->assertOk()->assertJsonPath('data.webhook_result.session_status', 'failed');
+        $this->assertEquals(0, Receipt::count());
+
+        // Over-balance payment session rejected (422)
+        $this->withToken($tokenA)->postJson('/api/v1/portal/customer/payments/session', [
+            'booking_id' => $bookingId,
+            'amount' => 25000.00,
+        ])->assertStatus(422)->assertJsonStructure(['field_errors' => ['amount']]);
+
         // 7. TC-020: Verified success webhook creates Receipt & updates booking; duplicate ignored
         $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
             'order_ref' => $orderRef,
@@ -162,11 +190,49 @@ class Step17B2cPortalPaymentsGateTest extends TestCase
         $this->withToken($tokenA)->postJson("/api/v1/portal/customer/bookings/{$bookingId}/amendment-request", [
             'reason' => 'Add 1 extra night',
         ])->assertStatus(201);
+        $this->withToken($tokenA)->getJson('/api/v1/portal/customer/bookings')
+            ->assertOk()
+            ->assertJsonPath('data.0.amendments.0.reason', 'Add 1 extra night');
 
         $this->withToken($tokenA)->postJson('/api/v1/portal/customer/feedback', [
             'booking_id' => $bookingId,
             'rating' => 5,
             'comment' => 'Smooth booking!',
         ])->assertStatus(201);
+
+        // 9. Traveller 120-char save, 121-char 422 validation, idempotent retry, and zero-balance payment guard
+        $valid120 = str_repeat('A', 120);
+        $trav1 = $this->withToken($tokenA)->postJson('/api/v1/portal/customer/travellers', [
+            'full_name' => $valid120,
+            'nationality' => 'Indian',
+        ], ['Idempotency-Key' => 'trav-120-1'])->assertStatus(201)->assertJsonPath('data.full_name', $valid120);
+
+        // Retrying with same Idempotency-Key returns same traveller without duplicate
+        $trav2 = $this->withToken($tokenA)->postJson('/api/v1/portal/customer/travellers', [
+            'full_name' => $valid120,
+            'nationality' => 'Indian',
+        ], ['Idempotency-Key' => 'trav-120-1'])->assertStatus(201);
+        $this->assertEquals($trav1->json('data.id'), $trav2->json('data.id'));
+
+        $this->withToken($tokenA)->postJson('/api/v1/portal/customer/travellers', [
+            'full_name' => str_repeat('B', 121),
+            'nationality' => 'Indian',
+        ])->assertStatus(422)->assertJsonStructure(['field_errors' => ['full_name']]);
+
+        // Staff endpoint enforces same 120-char consistency
+        $adminLogin = $this->postJson('/api/v1/auth/login', [
+            'identifier' => 'admin@justtours.in',
+            'password' => 'Admin@2026!',
+        ])->assertOk();
+        $adminToken = $adminLogin->json('data.access_token');
+        $this->withToken($adminToken)->postJson("/api/v1/customers/{$custAId}/travellers", [
+            'full_name' => str_repeat('C', 121),
+        ])->assertStatus(422)->assertJsonStructure(['field_errors' => ['full_name']]);
+
+        // Fully paid booking rejects new payment session (422)
+        $this->withToken($tokenA)->postJson('/api/v1/portal/customer/payments/session', [
+            'booking_id' => $bookingId,
+            'amount' => 1500.00,
+        ])->assertStatus(422)->assertJsonStructure(['field_errors' => ['amount']]);
     }
 }

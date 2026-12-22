@@ -23,7 +23,7 @@ class PaymentGatewayService
         $amount = number_format((float) $data['amount'], 2, '.', '');
 
         return PaymentSession::create([
-            'company_id' => Company::active()->id,
+            'company_id' => $data['company_id'] ?? Company::active()->id,
             'order_ref' => $orderRef,
             'customer_id' => $data['customer_id'],
             'booking_id' => $data['booking_id'],

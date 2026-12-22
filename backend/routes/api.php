@@ -426,6 +426,7 @@ Route::prefix('v1')->group(function () {
         Route::post('tax-codes', [GstInvoiceController::class, 'storeTaxCode'])->middleware('permission:company,edit');
         Route::patch('tax-codes/{taxCode}', [GstInvoiceController::class, 'updateTaxCode'])->middleware('permission:company,edit');
 
+        Route::get('bookings/{booking}/invoice-prefill', [GstInvoiceController::class, 'bookingInvoicePrefill'])->middleware('permission:invoices,view');
         Route::get('invoices', [GstInvoiceController::class, 'invoices'])->middleware('permission:invoices,view');
         Route::post('invoices', [GstInvoiceController::class, 'storeInvoice'])->middleware(['permission:invoices,create', 'idempotent']);
         Route::post('invoices/{invoice}/validate', [GstInvoiceController::class, 'validateInvoice'])->middleware('permission:invoices,view');
@@ -466,6 +467,7 @@ Route::prefix('v1')->group(function () {
         Route::get('bank-transactions', [SettlementController::class, 'bankTransactions'])->middleware('permission:invoices,view');
         Route::post('bank-transactions/import', [SettlementController::class, 'importBankTransactions'])->middleware('permission:invoices,create');
         Route::post('bank-matches', [SettlementController::class, 'matchBankTransaction'])->middleware('permission:invoices,edit');
+        Route::post('bank-matches/{match}/unmatch', [SettlementController::class, 'unmatchBankTransaction'])->middleware('permission:invoices,edit');
 
         Route::get('reports/receivables-ageing', [SettlementController::class, 'receivablesAgeing'])->middleware('permission:reports,view');
         Route::get('reports/payables-ageing', [SettlementController::class, 'payablesAgeing'])->middleware('permission:reports,view');
@@ -576,23 +578,25 @@ Route::prefix('v1')->group(function () {
         Route::prefix('portal/customer')->middleware('permission:b2c_portal,view')->group(function () {
             Route::get('dashboard', [B2cPortalController::class, 'dashboard']);
             Route::get('profile', [B2cPortalController::class, 'profile']);
-            Route::post('travellers', [B2cPortalController::class, 'storeTraveller']);
+            Route::post('travellers', [B2cPortalController::class, 'storeTraveller'])->middleware('idempotent');
             Route::get('enquiries', [B2cPortalController::class, 'enquiries']);
-            Route::post('enquiries', [B2cPortalController::class, 'storeEnquiry']);
+            Route::post('enquiries', [B2cPortalController::class, 'storeEnquiry'])->middleware('idempotent');
             Route::get('quotations', [B2cPortalController::class, 'quotations']);
             Route::post('quotations/{quotation}/accept', [B2cPortalController::class, 'acceptQuotation']);
             Route::post('quotations/{quotation}/request-revision', [B2cPortalController::class, 'requestQuotationRevision']);
             Route::get('bookings', [B2cPortalController::class, 'bookings']);
-            Route::post('bookings', [B2cPortalController::class, 'storeBookingFromQuotation']);
-            Route::post('bookings/{booking}/amendment-request', [B2cPortalController::class, 'requestAmendment']);
+            Route::post('bookings', [B2cPortalController::class, 'storeBookingFromQuotation'])->middleware('idempotent');
+            Route::post('bookings/{booking}/amendment-request', [B2cPortalController::class, 'requestAmendment'])->middleware('idempotent');
             Route::get('payments', [B2cPortalController::class, 'payments']);
-            Route::post('payments/session', [B2cPortalController::class, 'createPaymentSession']);
+            Route::post('payments/session', [B2cPortalController::class, 'createPaymentSession'])->middleware('idempotent');
+            Route::post('payments/sessions/{session}/cancel', [B2cPortalController::class, 'cancelPaymentSession']);
+            Route::post('payments/sessions/{session}/simulate-test', [B2cPortalController::class, 'simulateTestPaymentSession']);
             Route::get('documents', [B2cPortalController::class, 'documents']);
             Route::get('support-tickets', [B2cPortalController::class, 'supportTickets']);
-            Route::post('support-tickets', [B2cPortalController::class, 'storeSupportTicket']);
-            Route::post('support-tickets/{ticket}/messages', [B2cPortalController::class, 'replySupportTicket']);
+            Route::post('support-tickets', [B2cPortalController::class, 'storeSupportTicket'])->middleware('idempotent');
+            Route::post('support-tickets/{ticket}/messages', [B2cPortalController::class, 'replySupportTicket'])->middleware('idempotent');
             Route::get('feedback', [B2cPortalController::class, 'feedback']);
-            Route::post('feedback', [B2cPortalController::class, 'storeFeedback']);
+            Route::post('feedback', [B2cPortalController::class, 'storeFeedback'])->middleware('idempotent');
         });
 
         // Step 18: Mobile / PWA Push Subscriptions

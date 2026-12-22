@@ -34,17 +34,66 @@ class SettlementController extends Controller
         private readonly AuditService $auditService
     ) {}
 
+    private function attachReceiptParties($receipts, string $companyId): array
+    {
+        $collection = collect($receipts);
+        $customerIds = $collection->where('party_type', 'customer')->pluck('party_id')->filter()->unique()->values()->all();
+        $agentIds = $collection->where('party_type', 'agent')->pluck('party_id')->filter()->unique()->values()->all();
+
+        $customers = !empty($customerIds)
+            ? Customer::withTrashed()->where('company_id', $companyId)->whereIn('id', $customerIds)->get(['id', 'name', 'customer_code', 'status', 'deleted_at'])->keyBy('id')
+            : collect();
+        $agents = !empty($agentIds)
+            ? Agent::withTrashed()->where('company_id', $companyId)->whereIn('id', $agentIds)->get(['id', 'trading_name', 'legal_name', 'agent_code', 'status', 'deleted_at'])->keyBy('id')
+            : collect();
+
+        return $collection->map(function (Receipt $r) use ($customers, $agents) {
+            $arr = $r->toArray();
+            if ($r->party_type === 'agent') {
+                $ag = $agents->get($r->party_id);
+                if ($ag) {
+                    $arr['party_name'] = $ag->trading_name ?: $ag->legal_name;
+                    $arr['party_code'] = $ag->agent_code;
+                    $arr['party_archived'] = $ag->deleted_at !== null || in_array($ag->status, ['inactive', 'blocked'], true);
+                    $arr['party_missing'] = false;
+                } else {
+                    $arr['party_name'] = null;
+                    $arr['party_code'] = null;
+                    $arr['party_archived'] = false;
+                    $arr['party_missing'] = true;
+                }
+            } else {
+                $cu = $customers->get($r->party_id);
+                if ($cu) {
+                    $arr['party_name'] = $cu->name;
+                    $arr['party_code'] = $cu->customer_code;
+                    $arr['party_archived'] = $cu->deleted_at !== null || $cu->status === 'inactive';
+                    $arr['party_missing'] = false;
+                } else {
+                    $arr['party_name'] = null;
+                    $arr['party_code'] = null;
+                    $arr['party_archived'] = false;
+                    $arr['party_missing'] = true;
+                }
+            }
+            return $arr;
+        })->values()->all();
+    }
+
     // Receipts (ACC-020)
     public function receipts(Request $request): JsonResponse
     {
+        $user = $request->user();
         $perPage = min(max((int) $request->integer('page_size', 25), 1), 100);
         $paginated = $this->scopeCompany(
-            Receipt::with(['allocations.invoice:id,invoice_no,grand_total', 'booking:id,booking_no']),
-            $request->user()
+            Receipt::with(['allocations.invoice:id,invoice_no,grand_total,booking_id,status', 'booking:id,booking_no,total,advance_received,balance']),
+            $user
         )->orderByDesc('receipt_date')->orderByDesc('created_at')->paginate($perPage);
 
+        $companyId = $user->company_id ?: Company::active()->id;
+
         return response()->json([
-            'data' => $paginated->items(),
+            'data' => $this->attachReceiptParties($paginated->items(), $companyId),
             'meta' => [
                 'current_page' => $paginated->currentPage(),
                 'last_page' => $paginated->lastPage(),
@@ -77,9 +126,22 @@ class SettlementController extends Controller
         if ($data['party_type'] === 'agent' && !Agent::where('id', $data['party_id'])->exists()) {
             throw ValidationException::withMessages(['party_id' => ['Agent not found.']]);
         }
+        if (!empty($data['booking_id'])) {
+            $booking = Booking::findOrFail($data['booking_id']);
+            $this->ensureSameTenant($booking, $request->user());
+            $bkPartyType = $booking->agent_id ? 'agent' : 'customer';
+            $bkPartyId = $booking->agent_id ?? $booking->customer_id;
+            if ($bkPartyId && ($data['party_type'] !== $bkPartyType || $data['party_id'] !== $bkPartyId)) {
+                throw ValidationException::withMessages([
+                    'party_id' => ["Receipt party must match booking {$booking->booking_no}'s {$bkPartyType}."],
+                ]);
+            }
+        }
 
         $receipt = $this->settlementService->createReceipt($data, $request->user());
-        return response()->json(['data' => $receipt], 201);
+        $receipt->loadMissing(['allocations.invoice:id,invoice_no,grand_total,booking_id,status', 'booking:id,booking_no,total,advance_received,balance']);
+        $companyId = $request->user()->company_id ?: Company::active()->id;
+        return response()->json(['data' => $this->attachReceiptParties([$receipt], $companyId)[0]], 201);
     }
 
     public function allocateReceipt(Request $request, Receipt $receipt): JsonResponse
@@ -92,7 +154,9 @@ class SettlementController extends Controller
         ]);
 
         $updated = $this->settlementService->applyReceiptAllocations($receipt, $data['allocations'], $request->user());
-        return response()->json(['data' => $updated]);
+        $updated->loadMissing(['allocations.invoice:id,invoice_no,grand_total,booking_id,status', 'booking:id,booking_no,total,advance_received,balance']);
+        $companyId = $request->user()->company_id ?: Company::active()->id;
+        return response()->json(['data' => $this->attachReceiptParties([$updated], $companyId)[0]]);
     }
 
     public function unallocateReceipt(Request $request, Receipt $receipt): JsonResponse
@@ -103,7 +167,9 @@ class SettlementController extends Controller
         ]);
 
         $updated = $this->settlementService->unallocateReceipt($receipt, $data['allocation_id'], $request->user());
-        return response()->json(['data' => $updated]);
+        $updated->loadMissing(['allocations.invoice:id,invoice_no,grand_total,booking_id,status', 'booking:id,booking_no,total,advance_received,balance']);
+        $companyId = $request->user()->company_id ?: Company::active()->id;
+        return response()->json(['data' => $this->attachReceiptParties([$updated], $companyId)[0]]);
     }
 
     // Vendor Payments (ACC-021)
@@ -308,12 +374,29 @@ class SettlementController extends Controller
 
     public function bankTransactions(Request $request): JsonResponse
     {
-        $query = BankTransaction::with(['bankAccount:id,bank_name,account_number_last4', 'matches'])
-            ->orderByDesc('txn_date');
+        $query = $this->scopeCompany(
+            BankTransaction::with([
+                'bankAccount:id,bank_name,account_number_last4',
+                'matches.journalLine.journalEntry:id,voucher_no,voucher_date,status',
+                'matches.journalLine.account:id,account_code,name',
+            ]),
+            $request->user()
+        )->orderByDesc('txn_date')->orderByDesc('created_at');
         if ($request->filled('bank_account_id')) {
             $query->where('bank_account_id', $request->input('bank_account_id'));
         }
-        return response()->json(['data' => $query->get()]);
+        $rows = $query->get()->map(function (BankTransaction $txn) {
+            $arr = $txn->toArray();
+            $matched = number_format((float) $txn->matches->sum('matched_amount'), 2, '.', '');
+            $remaining = bcsub((string) $txn->amount, $matched, 2);
+            if (bccomp($remaining, '0.00', 2) < 0) {
+                $remaining = '0.00';
+            }
+            $arr['matched_total'] = $matched;
+            $arr['remaining_amount'] = $remaining;
+            return $arr;
+        })->values();
+        return response()->json(['data' => $rows]);
     }
 
     public function importBankTransactions(Request $request): JsonResponse
@@ -324,7 +407,9 @@ class SettlementController extends Controller
             'rows' => ['required_without:csv', 'array'],
         ]);
 
-        $companyId = Company::active()->id;
+        $bankAccount = BankAccount::findOrFail($data['bank_account_id']);
+        $this->ensureSameTenant($bankAccount, $request->user());
+        $companyId = $bankAccount->company_id;
         $imported = [];
 
         $rows = $data['rows'] ?? null;
@@ -346,16 +431,28 @@ class SettlementController extends Controller
             }
         }
 
-        DB::transaction(function () use ($rows, $data, $companyId, &$imported) {
-            foreach ($rows as $r) {
-                $amt = number_format((float) $r['amount'], 2, '.', '');
+        if (empty($rows)) {
+            throw ValidationException::withMessages(['csv' => ['No valid statement rows found. Expected: YYYY-MM-DD, Narration, Amount, credit|debit, Ref']]);
+        }
+
+        DB::transaction(function () use ($rows, $bankAccount, $companyId, &$imported) {
+            foreach ($rows as $idx => $r) {
+                $amt = number_format((float) ($r['amount'] ?? 0), 2, '.', '');
                 if (bccomp($amt, '0.00', 2) <= 0) continue;
-                $dir = in_array($r['direction'], ['credit', 'debit'], true) ? $r['direction'] : 'credit';
+                try {
+                    $txnDate = Carbon::parse((string) ($r['txn_date'] ?? ''))->toDateString();
+                } catch (\Throwable) {
+                    throw ValidationException::withMessages(['csv' => ["Row " . ($idx + 1) . " has an invalid date ({$r['txn_date']})."]]);
+                }
+                $dir = strtolower(trim((string) ($r['direction'] ?? 'credit')));
+                if (!in_array($dir, ['credit', 'debit'], true)) {
+                    throw ValidationException::withMessages(['csv' => ["Row " . ($idx + 1) . " direction must be 'credit' or 'debit'."]]);
+                }
                 $imported[] = BankTransaction::create([
                     'company_id' => $companyId,
-                    'bank_account_id' => $data['bank_account_id'],
-                    'txn_date' => $r['txn_date'],
-                    'narration' => substr((string) $r['narration'], 0, 255),
+                    'bank_account_id' => $bankAccount->id,
+                    'txn_date' => $txnDate,
+                    'narration' => substr((string) ($r['narration'] ?? ''), 0, 255),
                     'amount' => $amt,
                     'direction' => $dir,
                     'bank_ref' => $r['bank_ref'] ?? null,
@@ -363,6 +460,10 @@ class SettlementController extends Controller
                 ]);
             }
         });
+
+        if (empty($imported)) {
+            throw ValidationException::withMessages(['csv' => ['No positive-amount statement rows were imported.']]);
+        }
 
         return response()->json(['data' => $imported], 201);
     }
@@ -375,16 +476,43 @@ class SettlementController extends Controller
             'matched_amount' => ['required', 'numeric', 'min:0.01'],
         ]);
 
+        $txnCheck = BankTransaction::findOrFail($data['bank_transaction_id']);
+        $this->ensureSameTenant($txnCheck, $request->user());
+
         $match = DB::transaction(function () use ($data, $request) {
             $txn = BankTransaction::lockForUpdate()->findOrFail($data['bank_transaction_id']);
-            JournalLine::findOrFail($data['journal_line_id']);
+            $jl = JournalLine::with('journalEntry')->findOrFail($data['journal_line_id']);
+
+            if (!$jl->journalEntry || $jl->journalEntry->company_id !== $txn->company_id) {
+                throw ValidationException::withMessages(['journal_line_id' => ['Journal line does not belong to this company.']]);
+            }
+            if ($jl->journalEntry->status !== 'posted') {
+                throw ValidationException::withMessages(['journal_line_id' => ['Only posted journal lines can be matched.']]);
+            }
 
             $amt = number_format((float) $data['matched_amount'], 2, '.', '');
+            // Bank credit (deposit) corresponds to GL Debit on Cash/Bank; Bank debit (withdrawal) corresponds to GL Credit
+            $expectedSide = $txn->direction === 'credit'
+                ? number_format((float) $jl->debit, 2, '.', '')
+                : number_format((float) $jl->credit, 2, '.', '');
+            if (bccomp($expectedSide, '0.00', 2) <= 0) {
+                $needed = $txn->direction === 'credit' ? 'Debit (deposit)' : 'Credit (withdrawal)';
+                throw ValidationException::withMessages([
+                    'journal_line_id' => ["Bank {$txn->direction} transaction must match a GL {$needed} line."],
+                ]);
+            }
+            $jlAlreadyMatched = number_format((float) BankMatch::where('journal_line_id', $jl->id)->sum('matched_amount'), 2, '.', '');
+            if (bccomp(bcadd($jlAlreadyMatched, $amt, 2), $expectedSide, 2) > 0) {
+                throw ValidationException::withMessages([
+                    'matched_amount' => ["Matched amount exceeds remaining unmatched GL line amount (₹" . bcsub($expectedSide, $jlAlreadyMatched, 2) . ")."],
+                ]);
+            }
+
             $alreadyMatched = number_format((float) BankMatch::where('bank_transaction_id', $txn->id)->sum('matched_amount'), 2, '.', '');
             $newTotal = bcadd($alreadyMatched, $amt, 2);
 
             if (bccomp($newTotal, (string) $txn->amount, 2) > 0) {
-                throw ValidationException::withMessages(['matched_amount' => ['Matched amount exceeds bank transaction amount.']]);
+                throw ValidationException::withMessages(['matched_amount' => ['Matched amount exceeds remaining bank transaction amount.']]);
             }
 
             $m = BankMatch::create([
@@ -405,11 +533,35 @@ class SettlementController extends Controller
         return response()->json(['data' => $match], 201);
     }
 
+    public function unmatchBankTransaction(Request $request, BankMatch $match): JsonResponse
+    {
+        $txn = BankTransaction::findOrFail($match->bank_transaction_id);
+        $this->ensureSameTenant($txn, $request->user());
+
+        DB::transaction(function () use ($match, $txn) {
+            $lockedTxn = BankTransaction::lockForUpdate()->findOrFail($txn->id);
+            $match->delete();
+            $remainingMatched = number_format((float) BankMatch::where('bank_transaction_id', $lockedTxn->id)->sum('matched_amount'), 2, '.', '');
+            $status = bccomp($remainingMatched, '0.00', 2) <= 0
+                ? 'unmatched'
+                : (bccomp($remainingMatched, (string) $lockedTxn->amount, 2) === 0 ? 'matched' : 'partially_matched');
+            $lockedTxn->update(['match_status' => $status]);
+        });
+
+        return response()->json(['data' => ['unmatched' => true]]);
+    }
+
     // Ageing Reports (ACC-024)
     public function receivablesAgeing(Request $request): JsonResponse
     {
         $today = Carbon::now('Asia/Kolkata')->startOfDay();
-        $invoices = $this->scopeCompany(Invoice::with(['customer:id,name', 'agent:id,trading_name']), $request->user())
+        $invoices = $this->scopeCompany(
+            Invoice::with([
+                'customer' => fn ($q) => $q->withTrashed()->select(['id', 'name', 'deleted_at']),
+                'agent' => fn ($q) => $q->withTrashed()->select(['id', 'trading_name', 'deleted_at']),
+            ]),
+            $request->user()
+        )
             ->whereIn('status', ['posted', 'partially_paid', 'overdue'])
             ->get();
 
