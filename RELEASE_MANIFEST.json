@@ -1,15 +1,15 @@
 {
-    "generated_at": "2026-12-22T21:58:50+00:00",
-    "source_revision": "fe71d58-dirty",
-    "frontend_bundle": "assets/index-12y2kMy1.js",
+    "generated_at": "2026-12-24T20:34:53+00:00",
+    "source_revision": "62166bf-dirty",
+    "frontend_bundle": "assets/index-CDi5bHJr.js",
     "archives": {
         "crmtravel-public.zip": {
-            "size_bytes": 816353,
-            "sha256": "7374aba18f44898c6d459ad5ddaa1a5ce2f3cad57e2a888ae7dfe818c72b2159"
+            "size_bytes": 816704,
+            "sha256": "2dd2190f15fc017f17a70fd2160b8c1f601d30931ac1934484d8fe3c2ae16505"
         },
         "crmtravel-backend.zip": {
-            "size_bytes": 8394830,
-            "sha256": "82ceb1dff8dae1669e7493da3c937c5f69ef34c87ef90f89097e1fedc9a6e533"
+            "size_bytes": 8394974,
+            "sha256": "75a15b6c608a1d07a2cd78aa8f3bef075b706a6752a37b6dc49482caeafa060f"
         }
     },
     "extracted_smoke_test": {

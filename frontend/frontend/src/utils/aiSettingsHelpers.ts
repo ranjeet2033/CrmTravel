@@ -4,7 +4,7 @@ import { AiProviderKey, AiSettingsUpdatePayload } from '../api/useAiToolsApi';
 export const AI_PROVIDER_LABELS: Record<AiProviderKey, { name: string; defaultModel: string; note: string }> = {
   gemini: {
     name: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.5-flash-lite',
     note: 'Native multimodal PDF & business card vision over HTTPS.',
   },
   openai: {

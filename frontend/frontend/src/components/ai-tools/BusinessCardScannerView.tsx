@@ -65,6 +65,7 @@ export default function BusinessCardScannerView() {
   // Section 1: Scan Card state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [storedPreviewUrl, setStoredPreviewUrl] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [selectedSource, setSelectedSource] = useState('Business Card Scan');
   const [clientType, setClientType] = useState<'B2C' | 'B2B'>('B2C');
@@ -129,6 +130,34 @@ export default function BusinessCardScannerView() {
     return () => URL.revokeObjectURL(url);
   }, [selectedFile]);
 
+  // Fetch authenticated private stored card image as a blob URL when viewing an existing scan
+  useEffect(() => {
+    const downloadUrl = activeScan?.file?.download_url;
+    if (!downloadUrl || selectedFile) {
+      setStoredPreviewUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    const token = useAuthStore.getState().accessToken;
+    fetch(downloadUrl, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setStoredPreviewUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setStoredPreviewUrl(null);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [activeScan?.id, activeScan?.file?.download_url, selectedFile]);
+
   // Hydrate editable fields when activeScan changes
   useEffect(() => {
     if (!activeScan) return;
@@ -152,6 +181,10 @@ export default function BusinessCardScannerView() {
       setClientType(ex.suggested_lead_type === 'B2B' ? 'B2B' : 'B2C');
     }
     setDuplicates(activeScan.duplicate_matches_json || null);
+    setSaveTarget('lead');
+    setSelectedAgentId(activeScan.committed_agent_id || '');
+    setSelectedCustomerId(activeScan.committed_customer_id || '');
+    setDestinationName('');
     setConfirmDuplicateLead(false);
     setConfirmUpdateExisting(false);
     setAlsoCreateLead(false);
@@ -527,9 +560,11 @@ export default function BusinessCardScannerView() {
             <FormField label="Lead Source">
               <select value={selectedSource} onChange={(e) => setSelectedSource(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
                 <option value="Business Card Scan">Business Card Scan</option>
-                {leadSources.map((s) => (
-                  <option key={s.id} value={s.name}>{s.name}</option>
-                ))}
+                {leadSources
+                  .filter((s) => s.name.trim().toLowerCase() !== 'business card scan')
+                  .map((s) => (
+                    <option key={s.id} value={s.name}>{s.name}</option>
+                  ))}
               </select>
             </FormField>
             <FormField label="Client Type">
@@ -565,7 +600,13 @@ export default function BusinessCardScannerView() {
             </div>
           ) : activeScan?.file?.download_url ? (
             <div className="w-full space-y-2 text-center">
-              <img src={activeScan.file.download_url} alt={activeScan.file.file_name} className="w-full max-h-52 object-contain rounded-xl border border-slate-500/20 bg-white" />
+              {storedPreviewUrl ? (
+                <img src={storedPreviewUrl} alt={activeScan.file.file_name} className="w-full max-h-52 object-contain rounded-xl border border-slate-500/20 bg-white" />
+              ) : (
+                <div className="w-full h-36 rounded-xl border border-slate-500/20 flex items-center justify-center text-xs text-slate-400">
+                  Loading stored card preview...
+                </div>
+              )}
               <div className="text-[11px] text-slate-400">Private stored card: {activeScan.file.file_name}</div>
             </div>
           ) : (
