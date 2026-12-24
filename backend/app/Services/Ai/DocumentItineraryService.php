@@ -498,14 +498,12 @@ class DocumentItineraryService
                     'package_id' => $package->id,
                     'day_no' => $dayNo,
                     'destination_id' => $destMap[$destKey] ?? null,
-                    'title' => !empty($d['title']) ? Str::limit((string) $d['title'], 180, '') : "Day {$dayNo}",
-                    'sightseeing' => $d['sightseeing'] ?? null,
-                    'activities' => !empty($d['activities'])
-                        ? (is_array($d['activities']) ? implode(', ', array_map('strval', $d['activities'])) : (string) $d['activities'])
-                        : null,
-                    'meals' => !empty($d['meals']) ? Str::limit((string) $d['meals'], 120, '') : null,
-                    'transport' => !empty($d['transport']) ? Str::limit((string) $d['transport'], 120, '') : null,
-                    'description' => $d['description'] ?? null,
+                    'title' => $this->stringifyField($d['title'] ?? null, 180) ?? "Day {$dayNo}",
+                    'sightseeing' => $this->stringifyField($d['sightseeing'] ?? null),
+                    'activities' => $this->stringifyField($d['activities'] ?? null),
+                    'meals' => $this->stringifyField($d['meals'] ?? null, 120),
+                    'transport' => $this->stringifyField($d['transport'] ?? null, 120),
+                    'description' => $this->stringifyField($d['description'] ?? null),
                 ]);
             }
 
@@ -609,9 +607,9 @@ class DocumentItineraryService
                 'quotation_id' => $quotation->id,
                 'day_no' => $dayNo,
                 'day_date' => $this->safeDate($d['day_date'] ?? null),
-                'destination_name' => !empty($d['destination']) ? Str::limit((string) $d['destination'], 120, '') : null,
-                'title' => !empty($d['title']) ? Str::limit((string) $d['title'], 200, '') : "Day {$dayNo}",
-                'description' => $d['description'] ?? null,
+                'destination_name' => $this->stringifyField($d['destination'] ?? null, 120),
+                'title' => $this->stringifyField($d['title'] ?? null, 200) ?? "Day {$dayNo}",
+                'description' => $this->stringifyField($d['description'] ?? null),
             ]);
         }
 
@@ -959,6 +957,34 @@ class DocumentItineraryService
             . 'transportation ([{mode,vehicle_type,description,unit_rate}]), activities ([{name,destination,unit_rate}]), '
             . 'inclusions (string[]), exclusions (string[]), pricing {package_cost,currency,gst_percent,gst_amount,tcs_percent,tcs_amount,grand_total}, '
             . 'terms_and_conditions (string|null), provenance {found,inferred,missing}.';
+    }
+
+    private function stringifyField(mixed $value, ?int $limit = null): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_array($value)) {
+            $parts = [];
+            array_walk_recursive($value, function (mixed $item) use (&$parts): void {
+                if (is_scalar($item)) {
+                    $s = trim((string) $item);
+                    if ($s !== '') {
+                        $parts[] = $s;
+                    }
+                }
+            });
+            $str = implode(', ', $parts);
+        } elseif (is_scalar($value)) {
+            $str = trim((string) $value);
+        } else {
+            return null;
+        }
+        if ($str === '') {
+            return null;
+        }
+
+        return $limit !== null ? Str::limit($str, $limit, '') : $str;
     }
 
     private function extractionSchema(): array

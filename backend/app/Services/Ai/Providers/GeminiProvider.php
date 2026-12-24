@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Http;
 
 class GeminiProvider extends AbstractHttpAiProvider
 {
-    public const DEFAULT_MODEL = 'gemini-2.5-flash';
+    public const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
     public const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
     public function key(): string

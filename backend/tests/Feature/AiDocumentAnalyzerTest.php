@@ -300,6 +300,37 @@ class AiDocumentAnalyzerTest extends TestCase
         $this->assertSame('extracted', AiDocumentJob::findOrFail($jobAppend)->status);
     }
 
+    public function test_package_commit_handles_array_valued_day_fields_safely(): void
+    {
+        $this->enableGemini($this->tokenA, 'AIzaSyPackageArrayKey1234');
+        $arraySample = $this->sampleExtraction();
+        $arraySample['days'][0]['meals'] = ['Breakfast', 'Dinner'];
+        $arraySample['days'][0]['sightseeing'] = ['Dal Lake', 'Mughal Gardens'];
+        $arraySample['days'][0]['activities'] = ['Shikara Ride'];
+        $arraySample['days'][0]['transport'] = ['Private AC Innova'];
+
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode($arraySample)]]]]],
+                'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 100, 'totalTokenCount' => 200],
+            ], 200),
+        ]);
+
+        $jobArrayPkg = $this->withToken($this->tokenA)->post('/api/v1/ai/documents/analyze', [
+            'file' => $this->fakePdf('pkg-array-fields.pdf'),
+        ], ['Accept' => 'application/json'])->assertStatus(201)->json('data.id');
+
+        $pkgArrRes = $this->withToken($this->tokenA)->postJson("/api/v1/ai/documents/{$jobArrayPkg}/commit-package", [
+            'category' => 'domestic',
+        ])->assertStatus(201);
+
+        $pkgArr = Package::with('days')->findOrFail($pkgArrRes->json('data.id'));
+        $day1 = $pkgArr->days->firstWhere('day_no', 1);
+        $this->assertNotNull($day1);
+        $this->assertSame('Breakfast, Dinner', $day1->meals);
+        $this->assertSame('Dal Lake, Mughal Gardens', $day1->sightseeing);
+    }
+
     public function test_cross_company_access_denied(): void
     {
         $jobId = $this->withToken($this->tokenA)->post('/api/v1/ai/documents/upload', [
