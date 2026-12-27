@@ -2487,7 +2487,7 @@ export default function QuotationBuilderView() {
                       >
                         {[2, 3, 4, 5].map((s) => (
                           <option key={s} value={s}>
-                            {s} Star
+                            {String(s).padStart(2, '0')} Star
                           </option>
                         ))}
                       </select>

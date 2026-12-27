@@ -270,4 +270,58 @@ class Step4VendorsMastersGateTest extends TestCase
             ->assertOk()
             ->assertJsonCount(5, 'data');
     }
+
+    public function test_all_hotel_categories_supported_on_create_and_update(): void
+    {
+        $tokens = $this->loginAs('admin@justtours.in', 'Admin@2026!');
+        $headers = ['Authorization' => 'Bearer ' . $tokens['access_token']];
+
+        $vendor = $this->postJson('/api/v1/vendors', [
+            'vendor_code' => 'VND-HCAT',
+            'name' => 'Category Test Hotels',
+            'category' => 'hotel',
+            'contact' => 'Admin',
+            'mobile' => '+919877777777',
+        ], $headers)->assertStatus(201)->json('data');
+
+        $categories = [
+            'standard',
+            'deluxe',
+            'super_deluxe',
+            'premium',
+            'luxury',
+            'resort',
+            'boutique',
+            '2_star',
+            '3_star',
+            '4_star',
+            '5_star',
+        ];
+
+        $firstHotelId = null;
+        foreach ($categories as $cat) {
+            $res = $this->postJson('/api/v1/hotels', [
+                'vendor_id' => $vendor['id'],
+                'name' => "Hotel {$cat}",
+                'category' => $cat,
+            ], $headers);
+            $res->assertStatus(201)->assertJsonPath('data.category', $cat);
+            $firstHotelId ??= $res->json('data.id');
+        }
+
+        // Update existing hotel to super_deluxe and 2_star
+        $this->patchJson("/api/v1/hotels/{$firstHotelId}", ['category' => 'super_deluxe'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.category', 'super_deluxe');
+        $this->patchJson("/api/v1/hotels/{$firstHotelId}", ['category' => '2_star'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.category', '2_star');
+
+        // Invalid category is rejected
+        $this->postJson('/api/v1/hotels', [
+            'vendor_id' => $vendor['id'],
+            'name' => 'Invalid Cat Hotel',
+            'category' => '1_star',
+        ], $headers)->assertStatus(422);
+    }
 }

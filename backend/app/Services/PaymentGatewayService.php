@@ -38,7 +38,7 @@ class PaymentGatewayService
 
     public function handleWebhook(string $provider, string $secretHeader, array $payload, string $rawBody): array
     {
-        $expectedSecret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $expectedSecret = (string) config('services.webhook.secret');
         if ($secretHeader === '' || !hash_equals($expectedSecret, $secretHeader)) {
             throw new HttpException(401, 'Unauthorized payment webhook signature.');
         }

@@ -25,6 +25,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class SettlementController extends Controller
@@ -342,7 +343,7 @@ class SettlementController extends Controller
             'ifsc' => ['required', 'string', 'regex:/^[A-Z]{4}0[A-Z0-9]{6}$/'],
             'branch' => ['nullable', 'string', 'max:120'],
             'opening_balance' => ['sometimes', 'numeric', 'min:0'],
-            'account_id' => ['nullable', 'uuid', 'exists:accounts,id'],
+            'account_id' => ['nullable', 'uuid', Rule::exists('accounts', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
         ]);
 
         $companyId = $this->tenantCompanyId($request->user());
@@ -424,6 +425,12 @@ class SettlementController extends Controller
                     $rowErrors[] = "Row {$rowNo}: invalid row structure.";
                     continue;
                 }
+                foreach (['txn_date', 'narration', 'amount', 'direction', 'bank_ref'] as $field) {
+                    if (isset($r[$field]) && !is_scalar($r[$field])) {
+                        $rowErrors[] = "Row {$rowNo}: invalid {$field}.";
+                        continue 2;
+                    }
+                }
                 $rows[] = [
                     '_row_no' => $rowNo,
                     'txn_date' => $r['txn_date'] ?? '',
@@ -434,14 +441,16 @@ class SettlementController extends Controller
                 ];
             }
         } elseif (!empty($data['csv'])) {
-            $lines = preg_split('/\r\n|\r|\n/', trim($data['csv']));
+            $stream = fopen('php://temp', 'w+');
+            $csv = preg_replace('/^\xEF\xBB\xBF/', '', $data['csv']);
+            fwrite($stream, str_replace(["\r\n", "\r"], "\n", $csv));
+            rewind($stream);
             $dataRowNo = 0;
             $firstNonEmptySeen = false;
-            foreach ($lines as $line) {
-                if (trim($line) === '') {
+            while (($cols = fgetcsv($stream, 0, ',', '"', '')) !== false) {
+                if (count($cols) === 1 && trim((string) $cols[0]) === '') {
                     continue;
                 }
-                $cols = str_getcsv($line);
                 if (!$firstNonEmptySeen) {
                     $firstNonEmptySeen = true;
                     if (strtolower(trim((string) ($cols[0] ?? ''))) === 'txn_date') {
@@ -462,6 +471,7 @@ class SettlementController extends Controller
                     'bank_ref' => isset($cols[4]) ? trim((string) $cols[4]) : null,
                 ];
             }
+            fclose($stream);
         }
 
         if (empty($rows) && empty($rowErrors)) {
@@ -475,18 +485,11 @@ class SettlementController extends Controller
             $txnDate = null;
             if ($rawDate === '') {
                 $rowErrors[] = "Row {$rowNo}: txn_date is required and cannot be blank.";
+            } elseif (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $rawDate, $parts)
+                || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+                $rowErrors[] = "Row {$rowNo}: invalid txn_date '{$rawDate}' (expected YYYY-MM-DD).";
             } else {
-                $parsedDate = Carbon::createFromFormat('Y-m-d', $rawDate);
-                $lastErrors = Carbon::getLastErrors();
-                if (
-                    !$parsedDate
-                    || ($lastErrors && ($lastErrors['warning_count'] > 0 || $lastErrors['error_count'] > 0))
-                    || $parsedDate->format('Y-m-d') !== $rawDate
-                ) {
-                    $rowErrors[] = "Row {$rowNo}: invalid txn_date '{$rawDate}' (expected YYYY-MM-DD).";
-                } else {
-                    $txnDate = $parsedDate->toDateString();
-                }
+                $txnDate = $rawDate;
             }
 
             $rawAmount = trim((string) ($r['amount'] ?? ''));
@@ -495,7 +498,9 @@ class SettlementController extends Controller
                 $rowErrors[] = "Row {$rowNo}: invalid amount '{$rawAmount}' (expected a positive decimal number).";
             } else {
                 $amt = number_format((float) $rawAmount, 2, '.', '');
-                if (bccomp($amt, '0.00', 2) <= 0) {
+                if ((float) $amt >= 1_000_000_000_000) {
+                    $rowErrors[] = "Row {$rowNo}: amount exceeds the statement limit.";
+                } elseif (bccomp($amt, '0.00', 2) <= 0) {
                     $rowErrors[] = "Row {$rowNo}: amount must be greater than 0.00 (got '{$rawAmount}').";
                 }
             }
@@ -507,9 +512,13 @@ class SettlementController extends Controller
 
             if ($txnDate !== null && $amt !== null && in_array($dir, ['credit', 'debit'], true)) {
                 $bankRef = isset($r['bank_ref']) && trim((string) $r['bank_ref']) !== '' ? trim((string) $r['bank_ref']) : null;
+                if ($bankRef !== null && mb_strlen($bankRef) > 100) {
+                    $rowErrors[] = "Row {$rowNo}: bank_ref exceeds 100 characters.";
+                    continue;
+                }
                 $validatedRows[] = [
                     'txn_date' => $txnDate,
-                    'narration' => substr((string) ($r['narration'] ?? ''), 0, 255),
+                    'narration' => mb_substr((string) ($r['narration'] ?? ''), 0, 255),
                     'amount' => $amt,
                     'direction' => $dir,
                     'bank_ref' => $bankRef,

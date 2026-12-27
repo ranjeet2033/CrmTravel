@@ -122,7 +122,7 @@ class Step14CommunicationsGateTest extends TestCase
             ])->assertStatus(401);
 
         // X-27: Valid webhook processed once; duplicate ignored
-        $secret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $secret = (string) config('services.webhook.secret');
         $payload = [
             'provider_ref' => 'WA-EVT-100',
             'event_type' => 'delivery_receipt',

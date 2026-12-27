@@ -14,6 +14,14 @@ return [
     |
     */
 
+    'payment_gateway' => [
+        'test_mode' => env('PAYMENT_GATEWAY_TEST_MODE', in_array(env('APP_ENV'), ['local', 'testing'], true)),
+    ],
+
+    'webhook' => [
+        'secret' => env('WEBHOOK_SECRET'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

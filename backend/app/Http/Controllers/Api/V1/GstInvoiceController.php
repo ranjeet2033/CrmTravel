@@ -80,6 +80,22 @@ class GstInvoiceController extends Controller
         return response()->json(['data' => $taxCode->fresh()]);
     }
 
+    private function resolveNonGstTaxCode(Company $company): TaxCode
+    {
+        return TaxCode::firstOrCreate(
+            ['company_id' => $company->id, 'code' => 'NON-GST'],
+            [
+                'sac' => '998552',
+                'rate' => '0.00',
+                'component_rule' => 'intra_cgst_sgst_inter_igst',
+                'supply_category' => 'non_gst',
+                'effective_from' => '2024-04-01',
+                'ca_approved' => true,
+                'is_active' => true,
+            ]
+        );
+    }
+
     // Sales Invoices (ACC-010)
     public function bookingInvoicePrefill(Request $request, Booking $booking): JsonResponse
     {
@@ -420,7 +436,7 @@ class GstInvoiceController extends Controller
     public function storeInvoice(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'invoice_type' => ['sometimes', 'in:tax_invoice,bill_of_supply,credit_note'],
+            'invoice_type' => ['sometimes', 'in:tax_invoice,bill_of_supply,non_gst,credit_note'],
             'invoice_date' => ['required', 'date'],
             'customer_id' => ['nullable', 'uuid', 'exists:customers,id', 'required_without:agent_id'],
             'agent_id' => ['nullable', 'uuid', 'exists:agents,id', 'required_without:customer_id'],
@@ -433,13 +449,15 @@ class GstInvoiceController extends Controller
             'items.*.description' => ['required', 'string', 'max:255'],
             'items.*.qty' => ['required', 'numeric', 'min:0.01'],
             'items.*.rate' => ['required', 'numeric', 'min:0'],
-            'items.*.tax_code_id' => ['required', 'uuid', 'exists:tax_codes,id'],
+            'items.*.tax_code_id' => ['nullable', 'uuid', 'exists:tax_codes,id'],
             'items.*.tax_inclusive' => ['sometimes', 'boolean'],
         ]);
 
         $company = Company::active();
         $companyState = $company->state_code ?? '27';
         $invType = $data['invoice_type'] ?? 'tax_invoice';
+        $isNonGst = $invType === 'non_gst';
+        $nonGstTaxCode = ($isNonGst || $invType === 'bill_of_supply') ? $this->resolveNonGstTaxCode($company) : null;
 
         $booking = null;
         if (!empty($data['booking_id'])) {
@@ -463,12 +481,22 @@ class GstInvoiceController extends Controller
         $taxTotal = '0.00';
         $grandTotal = '0.00';
 
-        foreach ($data['items'] as $item) {
-            $tc = TaxCode::where('company_id', $company->id)->findOrFail($item['tax_code_id']);
+        foreach ($data['items'] as $idx => $item) {
+            if ($isNonGst) {
+                $tc = $nonGstTaxCode;
+            } else {
+                $tcId = $item['tax_code_id'] ?? ($invType === 'bill_of_supply' ? $nonGstTaxCode?->id : null);
+                if (!$tcId) {
+                    throw ValidationException::withMessages([
+                        "items.{$idx}.tax_code_id" => ['Tax code is required for GST invoice line items.'],
+                    ]);
+                }
+                $tc = TaxCode::where('company_id', $company->id)->findOrFail($tcId);
+            }
             $this->gstService->assertEffectiveOn($tc, $data['invoice_date']);
 
             $rawLine = $this->gstService->round2(bcmul((string) $item['qty'], (string) $item['rate'], 4));
-            $taxInclusive = (bool) ($item['tax_inclusive'] ?? false);
+            $taxInclusive = !$isNonGst && (bool) ($item['tax_inclusive'] ?? false);
 
             if ($taxInclusive && (float) $tc->rate > 0) {
                 $divisor = bcadd('1', bcdiv((string) $tc->rate, '100', 6), 6);
@@ -686,18 +714,20 @@ class GstInvoiceController extends Controller
                 $sumSgst = bcadd($sumSgst, (string) $item->sgst, 2);
                 $sumIgst = bcadd($sumIgst, (string) $item->igst, 2);
 
-                TaxTransaction::create([
-                    'company_id' => $company->id,
-                    'source_type' => $locked->invoice_type === 'credit_note' ? 'credit_note' : 'invoice',
-                    'source_id' => $locked->id,
-                    'tax_code_id' => $item->tax_code_id,
-                    'taxable_value' => $item->taxable_value,
-                    'cgst' => $item->cgst,
-                    'sgst' => $item->sgst,
-                    'igst' => $item->igst,
-                    'cess' => $item->cess,
-                    'itc_eligible' => false,
-                ]);
+                if ($locked->invoice_type !== 'non_gst') {
+                    TaxTransaction::create([
+                        'company_id' => $company->id,
+                        'source_type' => $locked->invoice_type === 'credit_note' ? 'credit_note' : 'invoice',
+                        'source_id' => $locked->id,
+                        'tax_code_id' => $item->tax_code_id,
+                        'taxable_value' => $item->taxable_value,
+                        'cgst' => $item->cgst,
+                        'sgst' => $item->sgst,
+                        'igst' => $item->igst,
+                        'cess' => $item->cess,
+                        'itc_eligible' => false,
+                    ]);
+                }
             }
 
             $lines = [
@@ -756,8 +786,9 @@ class GstInvoiceController extends Controller
         return response()->json(['data' => $posted]);
     }
 
-    public function invoicePdf(Invoice $invoice): JsonResponse
+    public function invoicePdf(Request $request, Invoice $invoice): JsonResponse
     {
+        $this->ensureSameTenant($invoice, $request->user());
         return response()->json(['data' => $invoice->load(['items', 'customer', 'agent', 'booking'])]);
     }
 
@@ -778,11 +809,12 @@ class GstInvoiceController extends Controller
             'supplier_invoice_no' => ['required', 'string', 'max:60'],
             'invoice_date' => ['required', 'date'],
             'place_of_supply' => ['sometimes', 'string', 'regex:/^\d{2}$/'],
+            'is_non_gst' => ['sometimes', 'boolean'],
             'attachment_id' => ['nullable', 'uuid', 'exists:files,id'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.description' => ['required', 'string', 'max:255'],
             'items.*.taxable_value' => ['required', 'numeric', 'min:0.01'],
-            'items.*.tax_code_id' => ['required', 'uuid', 'exists:tax_codes,id'],
+            'items.*.tax_code_id' => ['nullable', 'uuid', 'exists:tax_codes,id'],
         ]);
 
         // X-19: Duplicate supplier invoice per vendor rejected
@@ -798,14 +830,16 @@ class GstInvoiceController extends Controller
         $company = Company::active();
         $companyState = $company->state_code ?? '27';
         $pos = $data['place_of_supply'] ?? $companyState;
+        $isNonGst = (bool) ($data['is_non_gst'] ?? false);
+        $nonGstTaxCode = $isNonGst ? $this->resolveNonGstTaxCode($company) : null;
 
-        $pi = DB::transaction(function () use ($data, $company, $companyState, $pos) {
+        $pi = DB::transaction(function () use ($data, $company, $companyState, $pos, $isNonGst, $nonGstTaxCode) {
             $pi = PurchaseInvoice::create([
                 'company_id' => $company->id,
                 'vendor_id' => $data['vendor_id'],
                 'supplier_invoice_no' => $data['supplier_invoice_no'],
                 'invoice_date' => $data['invoice_date'],
-                'itc_status' => 'pending', // BR-014: never auto-eligible from GSTIN
+                'itc_status' => $isNonGst ? 'ineligible' : 'pending', // BR-014: never auto-eligible from GSTIN
                 'status' => 'draft',
                 'attachment_id' => $data['attachment_id'] ?? null,
             ]);
@@ -814,8 +848,17 @@ class GstInvoiceController extends Controller
             $taxTotal = '0.00';
             $grandTotal = '0.00';
 
-            foreach ($data['items'] as $item) {
-                $tc = TaxCode::findOrFail($item['tax_code_id']);
+            foreach ($data['items'] as $idx => $item) {
+                if ($isNonGst) {
+                    $tc = $nonGstTaxCode;
+                } else {
+                    if (empty($item['tax_code_id'])) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.tax_code_id" => ['Tax code is required for GST purchase invoice line items.'],
+                        ]);
+                    }
+                    $tc = TaxCode::where('company_id', $company->id)->findOrFail($item['tax_code_id']);
+                }
                 $this->gstService->assertEffectiveOn($tc, $data['invoice_date']);
 
                 $taxable = number_format((float) $item['taxable_value'], 2, '.', '');
@@ -870,7 +913,7 @@ class GstInvoiceController extends Controller
         $company = Company::active();
 
         $posted = DB::transaction(function () use ($purchaseInvoice, $user, $company) {
-            $locked = PurchaseInvoice::with('items')->lockForUpdate()->findOrFail($purchaseInvoice->id);
+            $locked = PurchaseInvoice::with('items.taxCode')->lockForUpdate()->findOrFail($purchaseInvoice->id);
 
             $apAcc = Account::resolveCode($company->id, '2100');
             $costAcc = Account::resolveCode($company->id, '5100');
@@ -888,18 +931,20 @@ class GstInvoiceController extends Controller
                 $sumSgst = bcadd($sumSgst, (string) $item->sgst, 2);
                 $sumIgst = bcadd($sumIgst, (string) $item->igst, 2);
 
-                TaxTransaction::create([
-                    'company_id' => $company->id,
-                    'source_type' => 'purchase_invoice',
-                    'source_id' => $locked->id,
-                    'tax_code_id' => $item->tax_code_id,
-                    'taxable_value' => $item->taxable_value,
-                    'cgst' => $item->cgst,
-                    'sgst' => $item->sgst,
-                    'igst' => $item->igst,
-                    'cess' => '0.00',
-                    'itc_eligible' => $itcEligible,
-                ]);
+                if ($item->taxCode?->supply_category !== 'non_gst') {
+                    TaxTransaction::create([
+                        'company_id' => $company->id,
+                        'source_type' => 'purchase_invoice',
+                        'source_id' => $locked->id,
+                        'tax_code_id' => $item->tax_code_id,
+                        'taxable_value' => $item->taxable_value,
+                        'cgst' => $item->cgst,
+                        'sgst' => $item->sgst,
+                        'igst' => $item->igst,
+                        'cess' => '0.00',
+                        'itc_eligible' => $itcEligible,
+                    ]);
+                }
             }
 
             $lines = [];

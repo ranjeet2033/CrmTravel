@@ -260,4 +260,94 @@ class Step11GstInvoicingGateTest extends TestCase
         }
         $this->assertEquals($regRes->json('data.output_tax_total'), $jeGstCredits);
     }
+
+    public function test_non_gst_sales_and_purchase_invoices_post_cleanly_without_gst_register_entries(): void
+    {
+        $company = Company::active();
+        $companyState = $company->state_code ?? '27';
+
+        $customer = Customer::create([
+            'company_id' => $company->id,
+            'customer_code' => 'CUST-NONGST-01',
+            'name' => 'Rohan Verma',
+            'mobile' => '9876500001',
+            'status' => 'active',
+        ]);
+
+        $vendor = Vendor::create([
+            'company_id' => $company->id,
+            'vendor_code' => 'VND-NONGST-01',
+            'name' => 'Local Cab Supplier',
+            'category' => 'transport',
+            'contact' => 'Owner',
+            'mobile' => '9811113333',
+            'status' => 'active',
+        ]);
+
+        // Non-GST Sales Invoice (no tax_code_id required)
+        $invRes = $this->withToken($this->token)->withHeaders(['Idempotency-Key' => 'inv-nongst-1'])
+            ->postJson('/api/v1/invoices', [
+                'invoice_type' => 'non_gst',
+                'invoice_date' => '2026-08-01',
+                'customer_id' => $customer->id,
+                'place_of_supply' => $companyState,
+                'items' => [
+                    [
+                        'description' => 'Manali Local Transfer & Stay',
+                        'qty' => 1,
+                        'rate' => 15000.00,
+                    ],
+                ],
+            ]);
+        $invRes->assertStatus(201)
+            ->assertJsonPath('data.invoice_type', 'non_gst')
+            ->assertJsonPath('data.taxable_total', '15000.00')
+            ->assertJsonPath('data.tax_total', '0.00')
+            ->assertJsonPath('data.grand_total', '15000.00');
+
+        $invId = $invRes->json('data.id');
+
+        $this->withToken($this->token)->withHeaders(['Idempotency-Key' => 'post-nongst-1'])
+            ->postJson("/api/v1/invoices/{$invId}/post")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'posted');
+
+        // Non-GST Purchase Bill
+        $piRes = $this->withToken($this->token)->withHeaders(['Idempotency-Key' => 'pi-nongst-1'])
+            ->postJson('/api/v1/purchase-invoices', [
+                'vendor_id' => $vendor->id,
+                'supplier_invoice_no' => 'CAB-NONGST-001',
+                'invoice_date' => '2026-08-01',
+                'place_of_supply' => $companyState,
+                'is_non_gst' => true,
+                'items' => [
+                    [
+                        'description' => 'Cab Hire',
+                        'taxable_value' => 8000.00,
+                    ],
+                ],
+            ]);
+        $piRes->assertStatus(201)
+            ->assertJsonPath('data.itc_status', 'ineligible')
+            ->assertJsonPath('data.tax_total', '0.00')
+            ->assertJsonPath('data.grand_total', '8000.00');
+
+        $piId = $piRes->json('data.id');
+
+        $this->withToken($this->token)->withHeaders(['Idempotency-Key' => 'pi-post-nongst-1'])
+            ->postJson("/api/v1/purchase-invoices/{$piId}/post")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'posted');
+
+        // Neither Non-GST sales nor Non-GST purchase should appear in GST Register or GSTR-1
+        $regRes = $this->withToken($this->token)->getJson('/api/v1/reports/gst-register');
+        $regRes->assertOk()
+            ->assertJsonPath('data.output_tax_total', '0.00')
+            ->assertJsonPath('data.eligible_itc_total', '0.00')
+            ->assertJsonCount(0, 'data.transactions');
+
+        $this->withToken($this->token)->getJson('/api/v1/reports/gstr1-working')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
 }

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PurchaseInvoiceItem extends Model
 {
@@ -29,5 +30,10 @@ class PurchaseInvoiceItem extends Model
             'igst' => 'decimal:2',
             'total' => 'decimal:2',
         ];
+    }
+
+    public function taxCode(): BelongsTo
+    {
+        return $this->belongsTo(TaxCode::class);
     }
 }

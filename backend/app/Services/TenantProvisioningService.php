@@ -123,6 +123,18 @@ class TenantProvisioningService
                 'is_active' => true,
             ]
         );
+        TaxCode::firstOrCreate(
+            ['company_id' => $company->id, 'code' => 'NON-GST'],
+            [
+                'sac' => '998552',
+                'rate' => '0.00',
+                'component_rule' => 'intra_cgst_sgst_inter_igst',
+                'supply_category' => 'non_gst',
+                'effective_from' => '2024-04-01',
+                'ca_approved' => true,
+                'is_active' => true,
+            ]
+        );
 
         PlaceOfSupplyRule::firstOrCreate(
             ['company_id' => $company->id, 'supply_category' => 'tour_operator'],

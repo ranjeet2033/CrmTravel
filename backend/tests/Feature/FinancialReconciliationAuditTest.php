@@ -625,6 +625,7 @@ class FinancialReconciliationAuditTest extends TestCase
             '2026-12-20,A,10,credit,QA1',
             '2026-12-20,B,BAD,credit,QA2',
             ',C,22,credit,QA3',
+            'invalid,D,1,debit,QA4',
         ]);
 
         // 1. Invalid CSV must return 422 with row-level errors for both row 2 (BAD amount) and row 3 (blank date), and insert 0 rows
@@ -637,6 +638,7 @@ class FinancialReconciliationAuditTest extends TestCase
         $joined = implode(' | ', $csvErrors);
         $this->assertStringContainsString('Row 2', $joined);
         $this->assertStringContainsString('Row 3', $joined);
+        $this->assertStringContainsString('Row 4', $joined);
         $this->assertEquals(0, \App\Models\BankTransaction::where('bank_account_id', $ba->id)->count());
 
         // 2. Structured rows payload must also reject blank date and non-numeric amount with 422
@@ -654,9 +656,9 @@ class FinancialReconciliationAuditTest extends TestCase
         $this->assertEquals(0, \App\Models\BankTransaction::where('bank_account_id', $ba->id)->count());
 
         // 3. Corrected CSV retry imports all 3 rows cleanly with exact dates and total = 47.00
-        $validCsv = implode("\n", [
+        $validCsv = "\xEF\xBB\xBF" . implode("\n", [
             'txn_date,narration,amount,direction,bank_ref',
-            '2026-12-20,A,10,credit,QA1',
+            "2026-12-20,\"First line,\nsecond line\",10,credit,QA1",
             '2026-12-20,B,15,credit,QA2',
             '2026-12-21,C,22,credit,QA3',
         ]);
@@ -671,6 +673,7 @@ class FinancialReconciliationAuditTest extends TestCase
 
         $txns = \App\Models\BankTransaction::where('bank_account_id', $ba->id)->orderBy('bank_ref')->get();
         $this->assertCount(3, $txns);
+        $this->assertSame("First line,\nsecond line", $txns->firstWhere('bank_ref', 'QA1')->narration);
         $this->assertEquals('47.00', number_format((float) $txns->sum('amount'), 2, '.', ''));
         $this->assertEquals('2026-12-21', $txns->firstWhere('bank_ref', 'QA3')->txn_date->toDateString());
     }

@@ -431,11 +431,19 @@ class B2cPortalController extends Controller
         return response()->json(['data' => $amendment], 201);
     }
 
+    private function paymentSimulationEnabled(): bool
+    {
+        return !app()->isProduction()
+            && config('services.payment_gateway.test_mode')
+            && (string) config('services.webhook.secret') !== '';
+    }
+
     public function payments(Request $request): JsonResponse
     {
         $c = $this->resolveCustomer($request->user());
         return response()->json([
             'data' => [
+                'test_mode' => $this->paymentSimulationEnabled(),
                 'sessions' => PaymentSession::where('customer_id', $c->id)->orderByDesc('created_at')->get(),
                 'receipts' => Receipt::where('party_type', 'customer')->where('party_id', $c->id)->orderByDesc('receipt_date')->get(),
             ],
@@ -501,11 +509,8 @@ class B2cPortalController extends Controller
 
     public function simulateTestPaymentSession(Request $request, PaymentSession $session): JsonResponse
     {
-        $testModeEnabled = !app()->isProduction()
-            || (bool) config('app.debug', false)
-            || filter_var(env('PAYMENT_GATEWAY_TEST_MODE', false), FILTER_VALIDATE_BOOLEAN);
-        if (!$testModeEnabled) {
-            throw new HttpException(403, 'Payment gateway test mode is disabled in production.');
+        if (!$this->paymentSimulationEnabled()) {
+            throw new HttpException(403, 'Payment gateway test mode is unavailable.');
         }
 
         $c = $this->resolveCustomer($request->user());
@@ -527,7 +532,7 @@ class B2cPortalController extends Controller
             'currency' => $session->currency,
             'status' => $data['status'],
         ];
-        $secret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $secret = (string) config('services.webhook.secret');
         $result = $this->gatewayService->handleWebhook(
             $session->provider ?: 'razorpay_hosted',
             $secret,

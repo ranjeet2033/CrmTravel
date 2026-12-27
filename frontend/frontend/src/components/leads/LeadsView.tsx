@@ -85,10 +85,6 @@ const PRIORITY_OPTIONS: ReadonlyArray<{ value: LeadRecord['priority']; label: st
   { value: 'high', label: 'High Priority' },
   { value: 'urgent', label: 'Urgent' },
 ];
-const FALLBACK_DESTINATIONS = [
-  'Goa', 'Kerala', 'Kashmir', 'Himachal Pradesh', 'Rajasthan',
-  'Uttarakhand', 'Andaman', 'Dubai', 'Bali', 'Thailand', 'Singapore', 'Europe',
-];
 
 function monthFromDate(dateStr: string): string {
   if (!dateStr) return '';
@@ -202,10 +198,7 @@ export default function LeadsView() {
   const sources = sourcesRes?.data || [];
   const destinations = destinationsRes?.data || [];
   const destinationSuggestions = Array.from(
-    new Set([
-      ...destinations.map((d) => d.name),
-      ...FALLBACK_DESTINATIONS,
-    ])
+    new Set(destinations.map((d) => d.name).filter(Boolean))
   );
   const assignableUsers = user
     ? [user, ...users.filter((u) => u.id !== user.id)]

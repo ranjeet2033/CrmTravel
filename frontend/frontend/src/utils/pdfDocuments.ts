@@ -250,12 +250,13 @@ export function generateInvoicePdf(
   const margin = 14;
   const usableW = pageWidth - margin * 2;
 
-  const docTypeLabel = inv.invoice_type.replace(/_/g, ' ').toUpperCase();
+  const isNonGst = inv.invoice_type === 'non_gst';
+  const docTypeLabel = isNonGst ? 'INVOICE' : inv.invoice_type.replace(/_/g, ' ').toUpperCase();
   let y = drawDocumentHeader(
     doc,
     docTypeLabel,
     inv.invoice_no || 'DRAFT INVOICE',
-    company,
+    isNonGst ? { ...company, gstin: undefined } : company,
     `ORIGINAL FOR RECIPIENT  |  ${inv.status.toUpperCase()}`
   );
 
@@ -272,7 +273,7 @@ export function generateInvoicePdf(
     'BILLED TO (RECIPIENT DETAILS)',
     [
       partyName,
-      `GSTIN / UIN: ${partyGstin}`,
+      ...(!isNonGst ? [`GSTIN / UIN: ${partyGstin}`] : []),
       `Address: ${partyAddr}`,
       ...(partyEmail ? [`Email: ${partyEmail}`] : []),
     ],
@@ -280,23 +281,31 @@ export function generateInvoicePdf(
     [
       `Invoice No: ${inv.invoice_no || 'DRAFT'}`,
       `Invoice Date: ${formatDate(inv.invoice_date)}  |  Due: ${inv.due_date ? formatDate(inv.due_date) : 'On Receipt'}`,
-      `Place of Supply: State Code ${inv.place_of_supply}`,
+      ...(!isNonGst ? [`Place of Supply: State Code ${inv.place_of_supply}`] : ['Tax Mode: Non-GST']),
       ...(inv.booking?.booking_no ? [`Booking Ref: ${inv.booking.booking_no}`] : []),
     ]
   );
 
-  // Table columns: #, Description, SAC, Qty, Taxable, CGST, SGST, IGST, Total
-  const cols = [
-    { label: '#', w: 8, align: 'left' as const },
-    { label: 'Description of Services', w: 50, align: 'left' as const },
-    { label: 'SAC', w: 16, align: 'left' as const },
-    { label: 'Qty', w: 10, align: 'right' as const },
-    { label: 'Taxable', w: 24, align: 'right' as const },
-    { label: 'CGST', w: 18, align: 'right' as const },
-    { label: 'SGST', w: 18, align: 'right' as const },
-    { label: 'IGST', w: 18, align: 'right' as const },
-    { label: 'Total', w: 20, align: 'right' as const },
-  ];
+  // Table columns
+  const cols = isNonGst
+    ? [
+        { label: '#', w: 10, align: 'left' as const },
+        { label: 'Description of Services', w: 112, align: 'left' as const },
+        { label: 'Qty', w: 16, align: 'right' as const },
+        { label: 'Rate', w: 22, align: 'right' as const },
+        { label: 'Total', w: 22, align: 'right' as const },
+      ]
+    : [
+        { label: '#', w: 8, align: 'left' as const },
+        { label: 'Description of Services', w: 50, align: 'left' as const },
+        { label: 'SAC', w: 16, align: 'left' as const },
+        { label: 'Qty', w: 10, align: 'right' as const },
+        { label: 'Taxable', w: 24, align: 'right' as const },
+        { label: 'CGST', w: 18, align: 'right' as const },
+        { label: 'SGST', w: 18, align: 'right' as const },
+        { label: 'IGST', w: 18, align: 'right' as const },
+        { label: 'Total', w: 20, align: 'right' as const },
+      ];
 
   const drawInvHeader = (yPos: number) => {
     doc.setFillColor(30, 58, 138);
@@ -343,17 +352,25 @@ export function generateInvoicePdf(
     doc.setFontSize(7.8);
     doc.setTextColor(15, 23, 42);
 
-    const vals = [
-      String(idx + 1),
-      descLines,
-      pdfSafeText(it.sac),
-      String(it.qty),
-      moneyPdf(it.taxable_value).replace('INR ', ''),
-      moneyPdf(it.cgst).replace('INR ', ''),
-      moneyPdf(it.sgst).replace('INR ', ''),
-      moneyPdf(it.igst).replace('INR ', ''),
-      moneyPdf(it.total).replace('INR ', ''),
-    ];
+    const vals = isNonGst
+      ? [
+          String(idx + 1),
+          descLines,
+          String(it.qty),
+          moneyPdf(Number(it.taxable_value) / Math.max(1, Number(it.qty || 1))).replace('INR ', ''),
+          moneyPdf(it.total).replace('INR ', ''),
+        ]
+      : [
+          String(idx + 1),
+          descLines,
+          pdfSafeText(it.sac),
+          String(it.qty),
+          moneyPdf(it.taxable_value).replace('INR ', ''),
+          moneyPdf(it.cgst).replace('INR ', ''),
+          moneyPdf(it.sgst).replace('INR ', ''),
+          moneyPdf(it.igst).replace('INR ', ''),
+          moneyPdf(it.total).replace('INR ', ''),
+        ];
 
     let x = margin;
     cols.forEach((c, cIdx) => {
@@ -428,34 +445,47 @@ export function generateInvoicePdf(
   // Right: Tax & Grand Total Breakup
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(boxX, y, boxW, 42, 2, 2, 'FD');
+  doc.roundedRect(boxX, y, boxW, isNonGst ? 24 : 42, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.3);
   doc.setTextColor(51, 65, 85);
-  doc.text('Taxable Value:', boxX + 4, y + 6.5);
-  doc.text(moneyPdf(inv.taxable_total), boxX + boxW - 4, y + 6.5, { align: 'right' });
+  if (isNonGst) {
+    doc.text('Subtotal:', boxX + 4, y + 8);
+    doc.text(moneyPdf(inv.taxable_total), boxX + boxW - 4, y + 8, { align: 'right' });
 
-  doc.text('CGST:', boxX + 4, y + 12);
-  doc.text(moneyPdf(sumCgst), boxX + boxW - 4, y + 12, { align: 'right' });
+    doc.setFillColor(30, 58, 138);
+    doc.rect(boxX, y + 14, boxW, 10, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text('Grand Total:', boxX + 4, y + 20.5);
+    doc.text(moneyPdf(inv.grand_total), boxX + boxW - 4, y + 20.5, { align: 'right' });
+  } else {
+    doc.text('Taxable Value:', boxX + 4, y + 6.5);
+    doc.text(moneyPdf(inv.taxable_total), boxX + boxW - 4, y + 6.5, { align: 'right' });
 
-  doc.text('SGST:', boxX + 4, y + 17.5);
-  doc.text(moneyPdf(sumSgst), boxX + boxW - 4, y + 17.5, { align: 'right' });
+    doc.text('CGST:', boxX + 4, y + 12);
+    doc.text(moneyPdf(sumCgst), boxX + boxW - 4, y + 12, { align: 'right' });
 
-  doc.text('IGST:', boxX + 4, y + 23);
-  doc.text(moneyPdf(sumIgst), boxX + boxW - 4, y + 23, { align: 'right' });
+    doc.text('SGST:', boxX + 4, y + 17.5);
+    doc.text(moneyPdf(sumSgst), boxX + boxW - 4, y + 17.5, { align: 'right' });
 
-  doc.setFont('helvetica', 'bold');
-  doc.text('Total GST:', boxX + 4, y + 28.5);
-  doc.text(moneyPdf(inv.tax_total), boxX + boxW - 4, y + 28.5, { align: 'right' });
+    doc.text('IGST:', boxX + 4, y + 23);
+    doc.text(moneyPdf(sumIgst), boxX + boxW - 4, y + 23, { align: 'right' });
 
-  doc.setFillColor(30, 58, 138);
-  doc.rect(boxX, y + 32, boxW, 10, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text('Grand Total:', boxX + 4, y + 38.5);
-  doc.text(moneyPdf(inv.grand_total), boxX + boxW - 4, y + 38.5, { align: 'right' });
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total GST:', boxX + 4, y + 28.5);
+    doc.text(moneyPdf(inv.tax_total), boxX + boxW - 4, y + 28.5, { align: 'right' });
+
+    doc.setFillColor(30, 58, 138);
+    doc.rect(boxX, y + 32, boxW, 10, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text('Grand Total:', boxX + 4, y + 38.5);
+    doc.text(moneyPdf(inv.grand_total), boxX + boxW - 4, y + 38.5, { align: 'right' });
+  }
 
   // Authorised Signatory
   y += 50;

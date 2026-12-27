@@ -102,13 +102,20 @@ class Step17B2cPortalPaymentsGateTest extends TestCase
             'amount' => 21000.00,
         ])->assertStatus(201)->assertJsonPath('data.status', 'initiated');
         $orderRef = $sessRes->json('data.order_ref');
+        config(['services.payment_gateway.test_mode' => false]);
+        $this->withToken($tokenA)->getJson('/api/v1/portal/customer/payments')
+            ->assertOk()->assertJsonPath('data.test_mode', false);
+        $this->withToken($tokenA)->postJson('/api/v1/portal/customer/payments/sessions/' . $sessRes->json('data.id') . '/simulate-test', [
+            'status' => 'successful',
+        ])->assertForbidden();
+        config(['services.payment_gateway.test_mode' => true]);
 
         $this->withToken($tokenA)->getJson('/api/v1/portal/customer/payments')
             ->assertOk()
             ->assertJsonPath('data.sessions.0.status', 'initiated')
             ->assertJsonCount(0, 'data.receipts');
 
-        $secret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $secret = (string) config('services.webhook.secret');
 
         // 5. X-32: Tampered amount or currency rejected (422)
         $this->withHeaders(['X-Webhook-Secret' => $secret])->postJson('/api/v1/webhooks/payment/razorpay_hosted', [
@@ -293,7 +300,7 @@ class Step17B2cPortalPaymentsGateTest extends TestCase
         ])->assertStatus(201);
         $booking = Booking::findOrFail($bkRes->json('data.id'));
 
-        $secret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $secret = (string) config('services.webhook.secret');
 
         // Session 1: ₹1 hosted session
         $sess1Resp = $this->withToken($token)->postJson('/api/v1/portal/customer/payments/session', [

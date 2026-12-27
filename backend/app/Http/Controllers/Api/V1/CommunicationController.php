@@ -166,7 +166,7 @@ class CommunicationController extends Controller
             throw new HttpException(404, 'Unknown webhook provider.');
         }
 
-        $expectedSecret = (string) env('WEBHOOK_SECRET', 'justtours-webhook-secret');
+        $expectedSecret = (string) config('services.webhook.secret');
         $setting = SystemSetting::where('company_id', Company::active()->id)
             ->where('key', 'integration_credentials')
             ->first();
@@ -221,18 +221,37 @@ class CommunicationController extends Controller
         ]);
     }
 
-    public function integrationHealth(): JsonResponse
+    public function integrationHealth(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $companyId = $this->tenantCompanyId($user);
+
+        $setting = SystemSetting::when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->where('key', 'integration_credentials')
+            ->first();
+        $creds = is_array($setting?->value) ? $setting->value : [];
+
+        $hasWhatsApp = !empty($creds['whatsapp_phone_number_id']) || !empty($creds['whatsapp_access_token']) || !empty(config('services.whatsapp.token'));
+        $hasEmail = !empty($creds['smtp_host']) || !empty(config('mail.mailers.smtp.host'));
+        $hasSms = !empty($creds['sms_api_key']) || !empty(config('services.sms.key'));
+
+        $failedCount = $this->scopeCompany(Message::where('status', 'failed'), $user)->count();
+        $queuedCount = $this->scopeCompany(Message::whereIn('status', ['queued', 'scheduled']), $user)->count();
+        $webhookQuery = IntegrationEvent::where('status', 'processed');
+        if ($companyId) {
+            $webhookQuery->where('company_id', $companyId);
+        }
+
         return response()->json([
             'data' => [
                 'adapters' => [
-                    ['provider' => 'whatsapp', 'status' => 'healthy', 'mode' => 'queued'],
-                    ['provider' => 'email', 'status' => 'healthy', 'mode' => 'queued'],
-                    ['provider' => 'sms', 'status' => 'healthy', 'mode' => 'queued'],
+                    ['provider' => 'whatsapp', 'status' => $hasWhatsApp ? 'healthy' : 'unconfigured', 'mode' => 'queued'],
+                    ['provider' => 'email', 'status' => $hasEmail ? 'healthy' : 'unconfigured', 'mode' => 'queued'],
+                    ['provider' => 'sms', 'status' => $hasSms ? 'healthy' : 'unconfigured', 'mode' => 'queued'],
                 ],
-                'failed_messages_count' => Message::where('status', 'failed')->count(),
-                'queued_messages_count' => Message::whereIn('status', ['queued', 'scheduled'])->count(),
-                'processed_webhooks_count' => IntegrationEvent::where('status', 'processed')->count(),
+                'failed_messages_count' => $failedCount,
+                'queued_messages_count' => $queuedCount,
+                'processed_webhooks_count' => $webhookQuery->count(),
             ],
         ]);
     }

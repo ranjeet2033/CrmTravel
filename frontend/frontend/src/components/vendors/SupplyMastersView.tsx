@@ -23,6 +23,7 @@ import {
   VendorRateRecord,
 } from '../../api/useStep4Api';
 import { useAuthStore } from '../../store/authStore';
+import { HOTEL_CATEGORY_OPTIONS, formatHotelCategoryLabel } from '../../constants/hotelCategories';
 import { formatDate, formatINR, toLocalDateInputValue } from '../../utils/formatters';
 
 type MasterTab = 'destinations' | 'hotels' | 'vehicles' | 'drivers' | 'lead_sources';
@@ -339,11 +340,11 @@ export default function SupplyMastersView() {
                 </select>
                 <input required placeholder="Hotel Name" value={hotelName} onChange={(e) => setHotelName(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`} />
                 <select value={hotelCat} onChange={(e) => setHotelCat(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
-                  <option value="3_star">3 Star</option>
-                  <option value="4_star">4 Star</option>
-                  <option value="5_star">5 Star</option>
-                  <option value="resort">Resort</option>
-                  <option value="boutique">Boutique</option>
+                  {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
                 <button
                   type="submit"
@@ -365,11 +366,11 @@ export default function SupplyMastersView() {
               </select>
               <select value={hotelFilterCat} onChange={(e) => setHotelFilterCat(e.target.value)} className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}>
                 <option value="">All Star Categories</option>
-                <option value="3_star">3 Star</option>
-                <option value="4_star">4 Star</option>
-                <option value="5_star">5 Star</option>
-                <option value="resort">Resort</option>
-                <option value="boutique">Boutique</option>
+                {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
               {(hotelFilterDestId || hotelFilterCat) && (
                 <button
@@ -393,7 +394,7 @@ export default function SupplyMastersView() {
                           {h.name}
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[10px] font-semibold uppercase">
-                          {h.category.replace('_', ' ')}
+                          {formatHotelCategoryLabel(h.category)}
                         </span>
                         <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${h.destination?.name ? 'bg-blue-500/15 text-blue-600 dark:text-blue-300' : 'bg-slate-500/15 text-slate-500'}`}>
                           {h.destination?.name || 'Unassigned Location'}
@@ -434,11 +435,11 @@ export default function SupplyMastersView() {
                               }}
                               className={`px-2 py-1 rounded-lg border text-[11px] ${inputBg}`}
                             >
-                              <option value="3_star">3 Star</option>
-                              <option value="4_star">4 Star</option>
-                              <option value="5_star">5 Star</option>
-                              <option value="resort">Resort</option>
-                              <option value="boutique">Boutique</option>
+                              {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
                             </select>
                           </>
                         )}

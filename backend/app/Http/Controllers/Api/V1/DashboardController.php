@@ -46,11 +46,25 @@ class DashboardController extends Controller
             if ($leadScope === 'own') {
                 $lq->where('owner_user_id', $user->id);
             }
+            $currentCount = $lq->whereNotIn('status', ['lost', 'closed'])->count();
+
+            $windowSeconds = max(1, $toUtc->getTimestamp() - $fromUtc->getTimestamp());
+            $prevToUtc = $fromUtc->copy()->subSecond();
+            $prevFromUtc = $prevToUtc->copy()->subSeconds($windowSeconds);
+            $prevLq = $this->scopeCompany(Lead::whereBetween('created_at', [$prevFromUtc, $prevToUtc]), $user);
+            if ($leadScope === 'own') {
+                $prevLq->where('owner_user_id', $user->id);
+            }
+            $prevCount = $prevLq->whereNotIn('status', ['lost', 'closed'])->count();
+            $deltaPercent = $prevCount > 0
+                ? round((($currentCount - $prevCount) / $prevCount) * 100, 1)
+                : ($currentCount > 0 ? 100.0 : 0.0);
+
             $widgets['enquiries'] = [
                 'key' => 'enquiries',
                 'label' => 'Active Enquiries',
-                'count' => $lq->whereNotIn('status', ['lost', 'closed'])->count(),
-                'delta_percent' => 0,
+                'count' => $currentCount,
+                'delta_percent' => $deltaPercent,
                 'drilldown' => '/leads',
             ];
         }

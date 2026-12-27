@@ -63,8 +63,8 @@ import { useCompanyQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatINR, formatRoomAllocation } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
+import { HOTEL_CATEGORY_OPTIONS, formatHotelCategoryLabel } from '../../constants/hotelCategories';
 
-const HOTEL_CATEGORIES = ['3_star', '4_star', '5_star', 'luxury', 'houseboat'];
 const MEAL_PLANS = ['EP', 'CP', 'MAP', 'AP'] as const;
 
 export default function PackagesView() {
@@ -779,11 +779,11 @@ export default function PackagesView() {
           className={`px-3 py-1.5 rounded-xl border text-xs ${inputBg}`}
         >
           <option value="">All Star Categories</option>
-          <option value="3_star">3 Star</option>
-          <option value="4_star">4 Star</option>
-          <option value="5_star">5 Star</option>
-          <option value="resort">Resort</option>
-          <option value="boutique">Boutique</option>
+          {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
         </select>
         {destinations.length > 0 && (
           <select
@@ -880,9 +880,9 @@ export default function PackagesView() {
                     onChange={(e) => setForm({ ...form, hotel_category: e.target.value })}
                     className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
                   >
-                    {HOTEL_CATEGORIES.map((hc) => (
-                      <option key={hc} value={hc}>
-                        {hc.replace(/_/g, ' ').toUpperCase()}
+                    {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -953,7 +953,7 @@ export default function PackagesView() {
                       <span>·</span>
                       <span className="capitalize">{metaDraft.category}</span>
                       <span>·</span>
-                      <span>{(metaDraft.hotel_category || '4_star').replace(/_/g, ' ').toUpperCase()}</span>
+                      <span>{formatHotelCategoryLabel(metaDraft.hotel_category)}</span>
                       <span>·</span>
                       <span>{metaDraft.meal_plan || 'MAP'}</span>
                       <span>·</span>
@@ -1063,15 +1063,15 @@ export default function PackagesView() {
                           </select>
                         </label>
                         <label className="sm:col-span-2 space-y-1">
-                          <span className="text-[10px] font-bold uppercase text-slate-500">Hotel Rating</span>
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Hotel Category</span>
                           <select
                             value={metaDraft.hotel_category}
                             onChange={(e) => setMetaDraft((p) => ({ ...p, hotel_category: e.target.value }))}
                             className={`w-full px-2.5 py-2 rounded-xl border ${inputBg}`}
                           >
-                            {HOTEL_CATEGORIES.map((hc) => (
-                              <option key={hc} value={hc}>
-                                {hc.replace(/_/g, ' ').toUpperCase()}
+                            {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
                               </option>
                             ))}
                           </select>
@@ -1217,11 +1217,11 @@ export default function PackagesView() {
                             className={`px-1.5 py-0.5 rounded-lg border text-[10px] ${inputBg}`}
                           >
                             <option value="">All Stars</option>
-                            <option value="3_star">3 Star</option>
-                            <option value="4_star">4 Star</option>
-                            <option value="5_star">5 Star</option>
-                            <option value="resort">Resort</option>
-                            <option value="boutique">Boutique</option>
+                            {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
                           </select>
                         </div>
                         <select

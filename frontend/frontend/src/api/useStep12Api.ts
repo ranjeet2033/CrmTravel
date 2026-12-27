@@ -87,6 +87,7 @@ export interface RefundRecord {
 
 export interface BankAccountRecord {
   id: string;
+  account_id?: string | null;
   bank_name: string;
   account_name: string;
   masked_account_number: string;

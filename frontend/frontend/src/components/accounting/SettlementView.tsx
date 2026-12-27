@@ -81,7 +81,8 @@ export default function SettlementView() {
   const { data: bankTxnRes, isLoading: loadingBankTxns } = useBankTransactionsQuery();
   const { data: recAgeRes, isLoading: loadingRecAge } = useReceivablesAgeingQuery();
   const { data: payAgeRes, isLoading: loadingPayAge } = usePayablesAgeingQuery();
-  const { data: journalsRes } = useJournalEntriesQuery(1);
+  const [journalPage, setJournalPage] = useState(1);
+  const { data: journalsRes } = useJournalEntriesQuery(journalPage);
 
   const { data: invoicesRes } = useInvoicesQuery();
   const { data: purchaseRes } = usePurchaseInvoicesQuery();
@@ -124,13 +125,19 @@ export default function SettlementView() {
           id: ln.id as string,
           debit: Number(ln.debit || 0),
           credit: Number(ln.credit || 0),
-          accountCode: ln.account?.account_code || '',
+          accountId: ln.account_id,
           label: `${je.voucher_no || 'JE'} · ${formatDate(je.voucher_date)} · ${ln.account?.account_code || ''} ${ln.account?.name || ln.account_id} (${
             Number(ln.debit) > 0 ? `Dr ₹${ln.debit}` : `Cr ₹${ln.credit}`
           })`,
         }))
     );
   }, [journalsRes]);
+
+  function matchingLines(txn: BankTransactionRecord) {
+    const accountId = bankAccounts.find((bank) => bank.id === txn.bank_account_id)?.account_id;
+    return postedJournalLines.filter((line) => (!accountId || line.accountId === accountId)
+      && (txn.direction === 'credit' ? line.debit > 0 : line.credit > 0));
+  }
 
   const recAgeTotal = useMemo(
     () => recAgeing.reduce((acc, r) => acc + Number(r.open_balance || 0), 0),
@@ -566,7 +573,6 @@ export default function SettlementView() {
       header: 'Reconcile',
       render: (r) => {
         const remaining = r.remaining_amount ?? r.amount;
-        const directionLines = postedJournalLines.filter((jl) => (r.direction === 'credit' ? jl.debit > 0 : jl.credit > 0));
         return (
           <div className="space-y-1">
             {(r.matches || []).map((m) => (
@@ -596,7 +602,8 @@ export default function SettlementView() {
                 type="button"
                 onClick={() => {
                   setMatchTxnTarget(r);
-                  setMatchJournalLineId(directionLines[0]?.id || postedJournalLines[0]?.id || '');
+                  setJournalPage(1);
+                  setMatchJournalLineId('');
                   setMatchAmt(remaining);
                 }}
                 className={`px-2 py-1 text-xs rounded font-medium inline-flex items-center gap-1 ${
@@ -1413,14 +1420,20 @@ export default function SettlementView() {
                 </label>
                 <select value={matchJournalLineId} onChange={(e) => setMatchJournalLineId(e.target.value)} className={inputClass} required>
                   <option value="">— Select Journal Line —</option>
-                  {postedJournalLines
-                    .filter((jl) => (matchTxnTarget.direction === 'credit' ? jl.debit > 0 : jl.credit > 0))
+                  {matchingLines(matchTxnTarget)
                     .map((jl) => (
                       <option key={jl.id} value={jl.id}>
                         {jl.label}
                       </option>
                     ))}
                 </select>
+                {(journalPage > 1 || (journalsRes?.meta.last_page ?? 1) > 1) && (
+                  <div className="mt-2 flex items-center gap-3 text-xs">
+                    <button type="button" disabled={journalPage === 1} onClick={() => { setMatchJournalLineId(''); setJournalPage(journalPage - 1); }}>Previous journals</button>
+                    <span>Page {journalPage}</span>
+                    <button type="button" disabled={journalPage >= (journalsRes?.meta.last_page ?? 1)} onClick={() => { setMatchJournalLineId(''); setJournalPage(journalPage + 1); }}>Next journals</button>
+                  </div>
+                )}
               </div>
               <div>
                 <label className={labelClass}>Matched Amount (INR · Remaining ₹{matchTxnTarget.remaining_amount ?? matchTxnTarget.amount})</label>

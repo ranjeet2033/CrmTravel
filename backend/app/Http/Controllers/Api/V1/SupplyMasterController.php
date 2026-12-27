@@ -81,7 +81,7 @@ class SupplyMasterController extends Controller
             'vendor_id' => ['required', 'uuid', 'exists:vendors,id'],
             'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
             'name' => ['required', 'string', 'max:180'],
-            'category' => ['required', 'in:3_star,4_star,5_star,resort,boutique'],
+            'category' => ['required', 'in:standard,deluxe,super_deluxe,premium,luxury,resort,boutique,2_star,3_star,4_star,5_star'],
             'address' => ['nullable', 'string', 'max:500'],
             'contact' => ['nullable', 'string', 'max:150'],
         ]);
@@ -98,7 +98,7 @@ class SupplyMasterController extends Controller
         $data = $request->validate([
             'destination_id' => ['nullable', 'uuid', 'exists:destinations,id'],
             'name' => ['sometimes', 'string', 'max:180'],
-            'category' => ['sometimes', 'in:3_star,4_star,5_star,resort,boutique'],
+            'category' => ['sometimes', 'in:standard,deluxe,super_deluxe,premium,luxury,resort,boutique,2_star,3_star,4_star,5_star'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 

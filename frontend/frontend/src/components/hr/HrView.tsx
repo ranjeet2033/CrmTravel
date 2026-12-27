@@ -43,6 +43,7 @@ import {
   useSalesTargetsQuery,
   useUpdateEmployeeMutation,
 } from '../../api/useStep15Api';
+import { useRolesQuery } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate } from '../../utils/formatters';
 
@@ -79,6 +80,8 @@ export default function HrView() {
   const perf = perfRes?.data;
 
   // Employee form
+  const { data: rolesRes } = useRolesQuery();
+  const crmRoles = rolesRes?.data || [];
   const [empCode, setEmpCode] = useState('');
   const [empName, setEmpName] = useState('');
   const [empEmail, setEmpEmail] = useState('');
@@ -381,12 +384,15 @@ export default function HrView() {
                 <div className="md:col-span-2">
                   <label className={labelClass}>CRM Role</label>
                   <select value={empRole} onChange={(e) => setEmpRole(e.target.value)} className={inputClass}>
-                    <option value="sales_executive">Sales Executive</option>
-                    <option value="sales_manager">Sales Manager</option>
-                    <option value="reservation_executive">Reservation Exec</option>
-                    <option value="operations_manager">Operations Manager</option>
-                    <option value="accounts_executive">Accounts Executive</option>
-                    <option value="hr_admin">HR/Admin</option>
+                    {crmRoles.length === 0 ? (
+                      <option value={empRole}>{empRole.replace(/_/g, ' ')}</option>
+                    ) : (
+                      crmRoles.map((r) => (
+                        <option key={r.id} value={r.slug}>
+                          {r.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>
@@ -724,12 +730,15 @@ export default function HrView() {
               <div>
                 <label className={labelClass}>CRM Role</label>
                 <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className={inputClass}>
-                  <option value="sales_executive">Sales Executive</option>
-                  <option value="sales_manager">Sales Manager</option>
-                  <option value="reservation_executive">Reservation Exec</option>
-                  <option value="operations_manager">Operations Manager</option>
-                  <option value="accounts_executive">Accounts Executive</option>
-                  <option value="hr_admin">HR/Admin</option>
+                  {crmRoles.length === 0 ? (
+                    <option value={editRole}>{editRole.replace(/_/g, ' ')}</option>
+                  ) : (
+                    crmRoles.map((r) => (
+                      <option key={r.id} value={r.slug}>
+                        {r.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
               <div className="flex justify-end gap-2 pt-2">

@@ -180,7 +180,7 @@ export function useCreateInvoiceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: {
-      invoice_type?: 'tax_invoice' | 'bill_of_supply' | 'credit_note';
+      invoice_type?: 'tax_invoice' | 'bill_of_supply' | 'non_gst' | 'credit_note';
       invoice_date: string;
       due_date?: string;
       customer_id?: string | null;
@@ -189,7 +189,7 @@ export function useCreateInvoiceMutation() {
       place_of_supply: string;
       allow_booking_variance?: boolean;
       variance_reason?: string;
-      items: Array<{ description: string; qty: string; rate: string; tax_code_id: string; tax_inclusive?: boolean }>;
+      items: Array<{ description: string; qty: string; rate: string; tax_code_id?: string; tax_inclusive?: boolean }>;
     }) =>
       apiRequest<{ data: SalesInvoiceRecord }>('/invoices', {
         method: 'POST',
@@ -247,7 +247,8 @@ export function useCreatePurchaseInvoiceMutation() {
       supplier_invoice_no: string;
       invoice_date: string;
       place_of_supply?: string;
-      items: Array<{ description: string; taxable_value: string; tax_code_id: string }>;
+      is_non_gst?: boolean;
+      items: Array<{ description: string; taxable_value: string; tax_code_id?: string }>;
     }) =>
       apiRequest<{ data: PurchaseInvoiceRecord }>('/purchase-invoices', {
         method: 'POST',

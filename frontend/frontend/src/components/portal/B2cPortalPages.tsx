@@ -1021,22 +1021,26 @@ export function B2cPaymentsPage() {
                           Open Checkout
                         </a>
                       )}
-                      <button
-                        type="button"
-                        disabled={simulatingId === s.id || cancellingId === s.id}
-                        onClick={() => handleSimulateTestPayment(s.id, 'successful')}
-                        className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
-                      >
-                        {simulatingId === s.id ? 'Processing...' : 'Test Pay (Success)'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={simulatingId === s.id || cancellingId === s.id}
-                        onClick={() => handleSimulateTestPayment(s.id, 'failed')}
-                        className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-500 hover:bg-amber-500/10 disabled:opacity-50 cursor-pointer"
-                      >
-                        Test Fail
-                      </button>
+                      {payRes?.data?.test_mode && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={simulatingId === s.id || cancellingId === s.id}
+                            onClick={() => handleSimulateTestPayment(s.id, 'successful')}
+                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            {simulatingId === s.id ? 'Processing...' : 'Test Pay (Success)'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={simulatingId === s.id || cancellingId === s.id}
+                            onClick={() => handleSimulateTestPayment(s.id, 'failed')}
+                            className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-500 hover:bg-amber-500/10 disabled:opacity-50 cursor-pointer"
+                          >
+                            Test Fail
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         disabled={cancellingId === s.id || simulatingId === s.id}

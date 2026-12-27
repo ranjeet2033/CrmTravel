@@ -729,11 +729,28 @@ class BookingController extends Controller
                     $taxCode = $matched;
                 }
             }
+        } else {
+            $nonGstCode = $activeTaxCodes->first(fn ($tc) => $tc->code === 'NON-GST' || (float) $tc->rate === 0.0);
+            if (!$nonGstCode) {
+                $nonGstCode = \App\Models\TaxCode::firstOrCreate(
+                    ['company_id' => $company->id, 'code' => 'NON-GST'],
+                    [
+                        'sac' => '998552',
+                        'rate' => '0.00',
+                        'component_rule' => 'intra_cgst_sgst_inter_igst',
+                        'supply_category' => 'non_gst',
+                        'effective_from' => '2024-04-01',
+                        'ca_approved' => true,
+                        'is_active' => true,
+                    ]
+                );
+            }
+            $taxCode = $nonGstCode;
         }
 
         $inv = \App\Models\Invoice::create([
             'company_id' => $company->id,
-            'invoice_type' => 'tax_invoice',
+            'invoice_type' => $hasTax ? 'tax_invoice' : 'non_gst',
             'invoice_date' => now('Asia/Kolkata')->toDateString(),
             'customer_id' => $customerId,
             'agent_id' => $booking->agent_id,

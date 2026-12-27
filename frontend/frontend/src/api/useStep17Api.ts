@@ -207,6 +207,7 @@ export function useB2cPaymentsQuery(poll = false) {
     queryFn: () =>
       apiRequest<{
         data: {
+          test_mode: boolean;
           sessions: PaymentSessionRecord[];
           receipts: Array<{ id: string; receipt_no: string; receipt_date: string; amount: string; mode: string }>;
         };

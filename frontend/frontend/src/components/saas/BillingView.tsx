@@ -94,8 +94,12 @@ export default function BillingView() {
             razorpay_payment_id: string;
             razorpay_signature: string;
           }) => {
-            await verifyRzMut.mutateAsync(resp);
-            addToast(`Subscribed to ${order.plan_name} via Razorpay!`, 'success');
+            try {
+              await verifyRzMut.mutateAsync(resp);
+              addToast(`Subscribed to ${order.plan_name} via Razorpay!`, 'success');
+            } catch (err) {
+              addToast(err instanceof Error ? err.message : 'Payment verification failed', 'error');
+            }
           },
         });
         rz.open();

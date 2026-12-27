@@ -124,7 +124,7 @@ export default function GstInvoicingView() {
     resolution?: string;
     resolution_note?: string;
   }
-  const [invType, setInvType] = useState<'tax_invoice' | 'bill_of_supply' | 'credit_note'>('tax_invoice');
+  const [invType, setInvType] = useState<'tax_invoice' | 'bill_of_supply' | 'non_gst' | 'credit_note'>('tax_invoice');
   const [invDate, setInvDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [invDueDate, setInvDueDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [invBookingId, setInvBookingId] = useState('');
@@ -149,6 +149,14 @@ export default function GstInvoicingView() {
   const [piDesc, setPiDesc] = useState('Hotel / Transport Supplier Bill');
   const [piTaxable, setPiTaxable] = useState('5000.00');
   const [piTaxCodeId, setPiTaxCodeId] = useState('');
+  const [piIsNonGst, setPiIsNonGst] = useState(false);
+
+  const nonGstTaxCode = useMemo(
+    () =>
+      taxCodes.find((t) => t.code === 'NON-GST' || (Number(t.rate) === 0 && t.supply_category === 'non_gst')) ||
+      taxCodes.find((t) => Number(t.rate) === 0),
+    [taxCodes]
+  );
 
   const handleBookingSelect = async (bookingId: string) => {
     const seq = ++prefillSeqRef.current;
@@ -231,6 +239,10 @@ export default function GstInvoicingView() {
       const qty = Math.max(0, Number(it.qty) || 0);
       const rate = Math.max(0, Number(it.rate) || 0);
       const raw = Math.round(qty * rate * 100) / 100;
+      if (invType === 'non_gst') {
+        taxable += raw;
+        continue;
+      }
       const tc = taxCodes.find((t) => t.id === it.tax_code_id);
       if (!tc) {
         unresolved++;
@@ -294,7 +306,8 @@ export default function GstInvoicingView() {
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (invItems.some((it) => !it.tax_code_id)) {
+    const isNonGst = invType === 'non_gst';
+    if (!isNonGst && invItems.some((it) => !it.tax_code_id)) {
       addToast('Please select a valid tax code for every unresolved line item before saving.', 'error');
       return;
     }
@@ -318,8 +331,12 @@ export default function GstInvoicingView() {
           description: it.description,
           qty: it.qty,
           rate: it.rate,
-          tax_code_id: it.tax_code_id,
-          tax_inclusive: Boolean(it.tax_inclusive),
+          ...(isNonGst
+            ? nonGstTaxCode?.id
+              ? { tax_code_id: nonGstTaxCode.id }
+              : {}
+            : { tax_code_id: it.tax_code_id }),
+          tax_inclusive: isNonGst ? false : Boolean(it.tax_inclusive),
         })),
       });
       setAllowVariance(false);
@@ -403,16 +420,24 @@ export default function GstInvoicingView() {
         supplier_invoice_no: piSupplierInvNo.trim(),
         invoice_date: piDate,
         place_of_supply: piPos,
+        is_non_gst: piIsNonGst,
         items: [
           {
             description: piDesc.trim(),
             taxable_value: piTaxable,
-            tax_code_id: piTaxCodeId || taxCodes[0]?.id || '',
+            ...(piIsNonGst
+              ? nonGstTaxCode?.id
+                ? { tax_code_id: nonGstTaxCode.id }
+                : {}
+              : { tax_code_id: piTaxCodeId || taxCodes[0]?.id || '' }),
           },
         ],
       });
       setPiSupplierInvNo('');
-      addToast('Purchase invoice recorded (ITC pending review).', 'success');
+      addToast(
+        piIsNonGst ? 'Non-GST purchase bill recorded (0% tax, no ITC).' : 'Purchase invoice recorded (ITC pending review).',
+        'success'
+      );
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to create purchase invoice', 'error');
     }
@@ -797,8 +822,27 @@ export default function GstInvoicingView() {
               <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
                 <div>
                   <label className={labelClass}>Document Type</label>
-                  <select value={invType} onChange={(e) => setInvType(e.target.value as 'tax_invoice' | 'bill_of_supply' | 'credit_note')} className={inputClass}>
-                    <option value="tax_invoice">Tax Invoice</option>
+                  <select
+                    value={invType}
+                    onChange={(e) => {
+                      const next = e.target.value as 'tax_invoice' | 'bill_of_supply' | 'non_gst' | 'credit_note';
+                      setInvType(next);
+                      if (next === 'non_gst') {
+                        setInvItems((prev) =>
+                          prev.map((p) => ({
+                            ...p,
+                            tax_code_id: nonGstTaxCode?.id || p.tax_code_id,
+                            tax_inclusive: false,
+                            resolution: 'zero_tax',
+                            resolution_note: 'Non-GST mode: 0% tax, excluded from GST registers.',
+                          }))
+                        );
+                      }
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="tax_invoice">Tax Invoice (GST)</option>
+                    <option value="non_gst">Non-GST Invoice (0% Tax)</option>
                     <option value="bill_of_supply">Bill of Supply</option>
                     <option value="credit_note">Credit Note</option>
                   </select>
@@ -875,7 +919,8 @@ export default function GstInvoicingView() {
 
               <div className="space-y-2 mb-4">
                 {invItems.map((it, idx) => {
-                  const isUnresolved = !it.tax_code_id;
+                  const isNonGstLine = invType === 'non_gst';
+                  const isUnresolved = !isNonGstLine && !it.tax_code_id;
                   return (
                     <div key={idx} className={`p-2.5 rounded-lg border ${isUnresolved ? 'border-amber-500/60 bg-amber-500/5' : isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200 bg-slate-50/70'} space-y-1.5`}>
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
@@ -914,45 +959,53 @@ export default function GstInvoicingView() {
                           />
                         </div>
                         <div className="md:col-span-3">
-                          <label className={labelClass}>Tax Code (BR-013)</label>
-                          <select
-                            value={it.tax_code_id}
-                            onChange={(e) =>
-                              setInvItems((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
-                                    ? {
-                                        ...p,
-                                        tax_code_id: e.target.value,
-                                        resolution: e.target.value ? 'manual' : 'unresolved',
-                                        resolution_note: e.target.value ? undefined : 'Please select a tax code.',
-                                      }
-                                    : p
+                          <label className={labelClass}>{isNonGstLine ? 'Tax Mode' : 'Tax Code (BR-013)'}</label>
+                          {isNonGstLine ? (
+                            <div className={`px-3 py-2 rounded-lg border text-xs font-medium ${isDark ? 'bg-slate-900 border-slate-700 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+                              Non-GST (0% Tax · No GSTR-1)
+                            </div>
+                          ) : (
+                            <select
+                              value={it.tax_code_id}
+                              onChange={(e) =>
+                                setInvItems((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx
+                                      ? {
+                                          ...p,
+                                          tax_code_id: e.target.value,
+                                          resolution: e.target.value ? 'manual' : 'unresolved',
+                                          resolution_note: e.target.value ? undefined : 'Please select a tax code.',
+                                        }
+                                      : p
+                                  )
                                 )
-                              )
-                            }
-                            className={`${inputClass} ${isUnresolved ? 'border-amber-500 ring-1 ring-amber-500/40' : ''}`}
-                            required
-                          >
-                            <option value="">— Select Tax Code —</option>
-                            {taxCodes.map((tc) => (
-                              <option key={tc.id} value={tc.id}>
-                                {tc.code} ({tc.rate}% · SAC {tc.sac})
-                              </option>
-                            ))}
-                          </select>
+                              }
+                              className={`${inputClass} ${isUnresolved ? 'border-amber-500 ring-1 ring-amber-500/40' : ''}`}
+                              required
+                            >
+                              <option value="">— Select Tax Code —</option>
+                              {taxCodes.map((tc) => (
+                                <option key={tc.id} value={tc.id}>
+                                  {tc.code} ({tc.rate}% · SAC {tc.sac})
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
                         <div className="md:col-span-1 flex items-center gap-1 pb-2">
-                          <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer whitespace-nowrap" title="Rate includes GST">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(it.tax_inclusive)}
-                              onChange={(e) =>
-                                setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, tax_inclusive: e.target.checked } : p)))
-                              }
-                            />
-                            Incl.
-                          </label>
+                          {!isNonGstLine && (
+                            <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer whitespace-nowrap" title="Rate includes GST">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(it.tax_inclusive)}
+                                onChange={(e) =>
+                                  setInvItems((prev) => prev.map((p, i) => (i === idx ? { ...p, tax_inclusive: e.target.checked } : p)))
+                                }
+                              />
+                              Incl.
+                            </label>
+                          )}
                         </div>
                         <div className="md:col-span-1 flex justify-end pb-1">
                           {invItems.length > 1 && (
@@ -986,7 +1039,7 @@ export default function GstInvoicingView() {
                   </div>
                   <div>
                     <div className="text-[10px] uppercase text-slate-400 font-semibold">
-                      {draftPreview.isIntra ? 'CGST + SGST' : 'IGST'}
+                      {invType === 'non_gst' ? 'Tax (Non-GST)' : draftPreview.isIntra ? 'CGST + SGST' : 'IGST'}
                     </div>
                     <div className="font-mono font-bold text-blue-500">{formatINR(draftPreview.totalTax)}</div>
                   </div>
@@ -1133,7 +1186,17 @@ export default function GstInvoicingView() {
           </div>
 
           <form onSubmit={handleCreatePurchaseInvoice} className={cardClass}>
-            <h2 className="text-base font-semibold mb-4">Record Purchase Invoice (ACC-011)</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h2 className="text-base font-semibold">Record Purchase Invoice (ACC-011)</h2>
+              <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={piIsNonGst}
+                  onChange={(e) => setPiIsNonGst(e.target.checked)}
+                />
+                Non-GST Bill (0% Tax · No ITC)
+              </label>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
               <div>
                 <label className={labelClass}>Vendor</label>
@@ -1159,18 +1222,24 @@ export default function GstInvoicingView() {
                 <input type="text" maxLength={2} value={piPos} onChange={(e) => setPiPos(e.target.value)} className={inputClass} required />
               </div>
               <div>
-                <label className={labelClass}>Taxable Amount (INR)</label>
+                <label className={labelClass}>{piIsNonGst ? 'Bill Amount (INR)' : 'Taxable Amount (INR)'}</label>
                 <input type="number" step="0.01" min="0.01" value={piTaxable} onChange={(e) => setPiTaxable(e.target.value)} className={inputClass} required />
               </div>
               <div>
-                <label className={labelClass}>Tax Code</label>
-                <select value={piTaxCodeId || taxCodes[0]?.id || ''} onChange={(e) => setPiTaxCodeId(e.target.value)} className={inputClass} required>
-                  {taxCodes.map((tc) => (
-                    <option key={tc.id} value={tc.id}>
-                      {tc.code} ({tc.rate}%)
-                    </option>
-                  ))}
-                </select>
+                <label className={labelClass}>{piIsNonGst ? 'Tax Mode' : 'Tax Code'}</label>
+                {piIsNonGst ? (
+                  <div className={`px-3 py-2 rounded-lg border text-xs font-medium ${isDark ? 'bg-slate-900 border-slate-700 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+                    Non-GST (0% Tax)
+                  </div>
+                ) : (
+                  <select value={piTaxCodeId || taxCodes[0]?.id || ''} onChange={(e) => setPiTaxCodeId(e.target.value)} className={inputClass} required>
+                    {taxCodes.map((tc) => (
+                      <option key={tc.id} value={tc.id}>
+                        {tc.code} ({tc.rate}%)
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
             <div className="mt-3 flex items-end gap-3">

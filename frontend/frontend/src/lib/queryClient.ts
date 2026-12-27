@@ -1,6 +1,14 @@
-import { QueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '../store/authStore';
 
 export const queryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onError: (error, _variables, _context, mutation) => {
+      if (mutation.options.onError) return;
+      const msg = error instanceof Error ? error.message : 'Action failed';
+      useAuthStore.getState().addToast(msg, 'error');
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 1000 * 60 * 2, // 2 minutes
