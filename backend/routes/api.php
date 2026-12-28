@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\CompanyController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\FileController;
+use App\Http\Controllers\Api\V1\FleetController;
 use App\Http\Controllers\Api\V1\GstInvoiceController;
 use App\Http\Controllers\Api\V1\CommunicationController;
 use App\Http\Controllers\Api\V1\B2bPortalController;
@@ -598,6 +599,53 @@ Route::prefix('v1')->group(function () {
             Route::post('support-tickets/{ticket}/messages', [B2cPortalController::class, 'replySupportTicket'])->middleware('idempotent');
             Route::get('feedback', [B2cPortalController::class, 'feedback']);
             Route::post('feedback', [B2cPortalController::class, 'storeFeedback'])->middleware('idempotent');
+        });
+
+        // Taxi & Fleet Management Module
+        Route::prefix('fleet')->group(function () {
+            Route::get('dashboard', [FleetController::class, 'dashboard'])->middleware('permission:suppliers,view');
+            Route::get('availability', [FleetController::class, 'availability'])->middleware('permission:bookings,view');
+            Route::get('vehicles', [FleetController::class, 'vehicles'])->middleware('permission:suppliers,view');
+            Route::post('vehicles', [FleetController::class, 'storeVehicle'])->middleware('permission:suppliers,create');
+            Route::patch('vehicles/{vehicle}', [FleetController::class, 'updateVehicle'])->middleware('permission:suppliers,edit');
+            Route::get('vehicles/{vehicle}/ledger', [FleetController::class, 'vehicleLedger'])->middleware('permission:suppliers,view');
+
+            Route::get('drivers', [FleetController::class, 'drivers'])->middleware('permission:drivers,view');
+            Route::post('drivers', [FleetController::class, 'storeDriver'])->middleware('permission:drivers,create');
+            Route::patch('drivers/{driver}', [FleetController::class, 'updateDriver'])->middleware('permission:drivers,edit');
+            Route::get('drivers/{driver}/ledger', [FleetController::class, 'driverLedger'])->middleware('permission:drivers,view');
+            Route::post('driver-transactions', [FleetController::class, 'storeDriverTransaction'])->middleware('permission:drivers,edit');
+
+            Route::get('trips', [FleetController::class, 'trips'])->middleware('permission:bookings,view');
+            Route::post('trips', [FleetController::class, 'storeTrip'])->middleware('permission:bookings,edit');
+            Route::patch('trips/{trip}', [FleetController::class, 'updateTrip'])->middleware('permission:bookings,edit');
+            Route::post('trips/{trip}/collect', [FleetController::class, 'collectTripPayment'])->middleware('permission:bookings,edit');
+
+            Route::get('meter-logs', [FleetController::class, 'meterLogs'])->middleware('permission:bookings,view');
+            Route::post('meter-logs', [FleetController::class, 'storeMeterLog'])->middleware('permission:dashboard,view');
+            Route::patch('meter-logs/{meterLog}', [FleetController::class, 'updateMeterLog'])->middleware('permission:bookings,edit');
+
+            Route::get('fuel-logs', [FleetController::class, 'fuelLogs'])->middleware('permission:suppliers,view');
+            Route::post('fuel-logs', [FleetController::class, 'storeFuelLog'])->middleware('permission:dashboard,view');
+
+            Route::get('expenses', [FleetController::class, 'expenses'])->middleware('permission:suppliers,view');
+            Route::post('expenses', [FleetController::class, 'storeExpense'])->middleware('permission:dashboard,view');
+            Route::post('expenses/{expense}/approve', [FleetController::class, 'approveExpense'])->middleware('permission:suppliers,approve');
+
+            Route::get('maintenance', [FleetController::class, 'maintenanceLogs'])->middleware('permission:suppliers,view');
+            Route::post('maintenance', [FleetController::class, 'storeMaintenanceLog'])->middleware('permission:suppliers,edit');
+            Route::patch('maintenance/{maintenanceLog}', [FleetController::class, 'updateMaintenanceLog'])->middleware('permission:suppliers,edit');
+
+            Route::get('driver-settlements', [FleetController::class, 'driverSettlements'])->middleware('permission:drivers,view');
+            Route::post('driver-settlements', [FleetController::class, 'storeDriverSettlement'])->middleware('permission:drivers,edit');
+            Route::post('driver-settlements/{settlement}/pay', [FleetController::class, 'payDriverSettlement'])->middleware('permission:drivers,edit');
+
+            Route::get('profitability', [FleetController::class, 'profitability'])->middleware('permission:reports,view');
+            Route::get('reports/{reportKey}', [FleetController::class, 'reports'])->middleware('permission:reports,view');
+            Route::get('audit-logs', [FleetController::class, 'auditLogs'])->middleware('permission:suppliers,view');
+
+            Route::get('driver-panel', [FleetController::class, 'driverPanel'])->middleware('permission:dashboard,view');
+            Route::post('driver-panel/trips/{trip}/status', [FleetController::class, 'driverPanelTripAction'])->middleware('permission:dashboard,view');
         });
 
         // Step 18: Mobile / PWA Push Subscriptions

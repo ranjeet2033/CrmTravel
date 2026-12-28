@@ -154,6 +154,7 @@ export default function AccountingView() {
     { key: 'voucher_date', label: 'Date', render: (r) => <span className="font-mono whitespace-nowrap">{formatDate(r.voucher_date)}</span> },
     { key: 'voucher_no', label: 'Voucher', render: (r) => <span className="font-mono text-blue-600 dark:text-blue-400 whitespace-nowrap">{r.voucher_no}</span> },
     { key: 'account', label: 'Account', render: (r) => <span>{r.account_code} · {r.account_name}</span> },
+    { key: 'party_name', label: 'Party', render: (r) => <span className="text-xs">{r.party_name || '—'}</span> },
     { key: 'narration', label: 'Narration' },
     { key: 'debit', label: 'Debit', render: (r) => <MoneyText value={r.debit} /> },
     { key: 'credit', label: 'Credit', render: (r) => <MoneyText value={r.credit} /> },

@@ -8,7 +8,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { BarChart3, Download, FileText, BookmarkPlus, RefreshCw, Info, RotateCcw } from 'lucide-react';
+import { BarChart3, Download, FileText, BookmarkPlus, RefreshCw, Info, RotateCcw, Search } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import MoneyText from '../common/MoneyText';
 import {
@@ -21,21 +21,25 @@ import { apiRequest } from '../../api/justToursClient';
 import { useAuthStore } from '../../store/authStore';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
-const REPORT_OPTIONS = [
-  { key: 'lead-funnel', label: 'Lead Funnel (SCR-120)' },
-  { key: 'source-conversion', label: 'Source Conversion (SCR-121)' },
-  { key: 'quotation-pipeline', label: 'Quotation Pipeline (SCR-122)' },
-  { key: 'bookings-summary', label: 'Bookings Summary (SCR-123)' },
-  { key: 'agent-performance', label: 'Agent Performance (SCR-124)' },
-  { key: 'customer-history', label: 'Customer History (SCR-125)' },
-  { key: 'employee-performance', label: 'Employee Performance (SCR-126)' },
-  { key: 'collections', label: 'Collections (SCR-127)' },
-  { key: 'receivables', label: 'Receivables (SCR-128)' },
-  { key: 'payables', label: 'Payables (SCR-129)' },
-  { key: 'booking-profitability', label: 'Booking Profitability (SCR-130)' },
-  { key: 'profit-loss', label: 'Profit & Loss (ACC-005)' },
-  { key: 'balance-sheet', label: 'Balance Sheet (ACC-005)' },
-  { key: 'cash-flow', label: 'Cash Flow (ACC-005)' },
+type ReportGroup = 'all' | 'sales' | 'bookings' | 'finance' | 'partners';
+
+const REPORT_OPTIONS: Array<{ key: string; label: string; group: Exclude<ReportGroup, 'all'> }> = [
+  { key: 'lead-funnel', label: 'Lead Funnel (SCR-120)', group: 'sales' },
+  { key: 'leads-detailed', label: 'Leads Detailed Register', group: 'sales' },
+  { key: 'source-conversion', label: 'Source Conversion (SCR-121)', group: 'sales' },
+  { key: 'quotation-pipeline', label: 'Quotation Pipeline (SCR-122)', group: 'sales' },
+  { key: 'bookings-summary', label: 'Bookings Summary (SCR-123)', group: 'bookings' },
+  { key: 'bookings-detailed', label: 'Bookings Detailed Register', group: 'bookings' },
+  { key: 'booking-profitability', label: 'Booking Profitability (SCR-130)', group: 'bookings' },
+  { key: 'agent-performance', label: 'Agent Performance (SCR-124)', group: 'partners' },
+  { key: 'customer-history', label: 'Customer History (SCR-125)', group: 'partners' },
+  { key: 'employee-performance', label: 'Staff Performance & Activity (SCR-126)', group: 'partners' },
+  { key: 'collections', label: 'Collections (SCR-127)', group: 'finance' },
+  { key: 'receivables', label: 'Receivables & Ageing (SCR-128)', group: 'finance' },
+  { key: 'payables', label: 'Supplier Payables (SCR-129)', group: 'finance' },
+  { key: 'profit-loss', label: 'Profit & Loss (ACC-005)', group: 'finance' },
+  { key: 'balance-sheet', label: 'Balance Sheet (ACC-005)', group: 'finance' },
+  { key: 'cash-flow', label: 'Cash Flow (ACC-005)', group: 'finance' },
 ];
 
 type GenericRow = Record<string, string | number | null>;
@@ -44,7 +48,9 @@ export default function ReportsView() {
   const { theme, can, addToast } = useAuthStore();
   const isDark = theme === 'dark';
 
-  const [selectedKey, setSelectedKey] = useState('lead-funnel');
+  const [selectedGroup, setSelectedGroup] = useState<ReportGroup>('all');
+  const [selectedKey, setSelectedKey] = useState('bookings-detailed');
+  const [tableSearch, setTableSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [bookingType, setBookingType] = useState('');
@@ -74,6 +80,17 @@ export default function ReportsView() {
     return true;
   });
 
+  const groupReports = useMemo(
+    () => (selectedGroup === 'all' ? visibleReports : visibleReports.filter((r) => r.group === selectedGroup)),
+    [selectedGroup, visibleReports]
+  );
+
+  const filteredRows = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => Object.values(r).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q)));
+  }, [rows, tableSearch]);
+
   const columns: ColumnDef<GenericRow>[] = useMemo(() => {
     if (rows.length === 0) return [];
     return Object.keys(rows[0]).map((k) => ({
@@ -89,6 +106,9 @@ export default function ReportsView() {
           !k.includes('rate')
         ) {
           return <MoneyText amount={val} />;
+        }
+        if (k.includes('percent') || k.includes('rate')) {
+          return <span className="text-xs font-mono font-semibold">{val}%</span>;
         }
         return (
           <span className={`text-xs ${k.includes('date') || k.endsWith('_at') ? 'whitespace-nowrap' : ''}`}>
@@ -200,11 +220,63 @@ export default function ReportsView() {
       </div>
 
       <div className={cardClass}>
+        <div className="flex flex-wrap items-center gap-1.5 mb-3">
+          {(
+            [
+              { id: 'all', label: 'All Reports' },
+              { id: 'sales', label: 'Sales & Leads' },
+              { id: 'bookings', label: 'Bookings & Margin' },
+              { id: 'finance', label: 'Finance & Accounts' },
+              { id: 'partners', label: 'Partners & Team' },
+            ] as const
+          ).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => {
+                setSelectedGroup(g.id);
+                if (g.id !== 'all') {
+                  const first = visibleReports.find((r) => r.group === g.id);
+                  if (first && !visibleReports.some((r) => r.group === g.id && r.key === selectedKey)) {
+                    setSelectedKey(first.key);
+                  }
+                }
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                selectedGroup === g.id
+                  ? 'bg-blue-600 text-white'
+                  : isDark
+                  ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5 mb-4">
+          {groupReports.map((r) => (
+            <button
+              key={r.key}
+              type="button"
+              onClick={() => setSelectedKey(r.key)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors border ${
+                selectedKey === r.key
+                  ? 'bg-blue-600/15 border-blue-500 text-blue-600 dark:text-blue-400 font-semibold'
+                  : isDark
+                  ? 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
           <div className="md:col-span-2">
             <label className={labelClass}>Report</label>
             <select value={selectedKey} onChange={(e) => setSelectedKey(e.target.value)} className={`w-full ${inputClass}`}>
-              {visibleReports.map((r) => (
+              {groupReports.map((r) => (
                 <option key={r.key} value={r.key}>
                   {r.label}
                 </option>
@@ -329,10 +401,158 @@ export default function ReportsView() {
                 {k.replace(/_/g, ' ')}
               </div>
               <div className="text-lg font-bold mt-1">
-                {typeof v === 'string' && /^-?\d+\.\d{2}$/.test(v) ? <MoneyText amount={v} /> : String(v ?? '—')}
+                {typeof v === 'string' && /^-?\d+\.\d{2}$/.test(v) ? (
+                  <MoneyText amount={v} />
+                ) : k.includes('percent') || k.includes('rate') ? (
+                  `${v ?? 0}%`
+                ) : (
+                  String(v ?? '—')
+                )}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {selectedKey === 'profit-loss' && !isLoading && (() => {
+        const incomeRows = rows.filter((r) => String(r.account_type) === 'income');
+        const expenseRows = rows.filter((r) => String(r.account_type) === 'expense');
+        const totalInc = String(summary.total_income ?? '0.00');
+        const totalExp = String(summary.total_expense ?? '0.00');
+        const netVal = String(summary.net_profit ?? '0.00');
+        const isProfit = Number(netVal) >= 0;
+        return (
+          <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 className="text-base font-bold">Profit &amp; Loss Statement</h2>
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Reconciled to posted General Ledger journals · Basis: {String(summary.revenue_basis ?? revenueBasis)}
+                </p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-bold ${
+                  isProfit
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {String(summary.status_label ?? (isProfit ? 'Net Profit' : 'Net Loss'))}
+                {summary.net_margin_percent !== undefined ? ` (${summary.net_margin_percent}%)` : ''}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Income Section */}
+              <div className={`rounded-xl border p-4 ${isDark ? 'border-slate-800 bg-slate-950/50' : 'border-emerald-200/80 bg-emerald-50/30'}`}>
+                <div className="flex items-center justify-between border-b pb-2 mb-3 border-inherit">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                    Income / Revenue Accounts
+                  </span>
+                  <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                    <MoneyText amount={totalInc} />
+                  </span>
+                </div>
+                {incomeRows.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3">No posted income entries in this date range.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {incomeRows.map((r) => (
+                      <div key={String(r.account_code)} className="flex items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-mono text-slate-400 mr-2">{r.account_code}</span>
+                          <span className="font-medium">{r.account_name}</span>
+                          <span className="text-[11px] text-slate-400 ml-1.5">({r.entries_count ?? 0} entries)</span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-[11px] text-slate-400 font-mono">{r.share_percent ?? 0}%</span>
+                          <span className="font-mono font-semibold"><MoneyText amount={String(r.amount)} /></span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Expense Section */}
+              <div className={`rounded-xl border p-4 ${isDark ? 'border-slate-800 bg-slate-950/50' : 'border-rose-200/80 bg-rose-50/30'}`}>
+                <div className="flex items-center justify-between border-b pb-2 mb-3 border-inherit">
+                  <span className="text-xs font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                    Direct Cost &amp; Expense Accounts
+                  </span>
+                  <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400">
+                    <MoneyText amount={totalExp} />
+                  </span>
+                </div>
+                {expenseRows.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3">No posted expense entries in this date range.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {expenseRows.map((r) => (
+                      <div key={String(r.account_code)} className="flex items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-mono text-slate-400 mr-2">{r.account_code}</span>
+                          <span className="font-medium">{r.account_name}</span>
+                          <span className="text-[11px] text-slate-400 ml-1.5">({r.entries_count ?? 0} entries)</span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-[11px] text-slate-400 font-mono">{r.share_percent ?? 0}%</span>
+                          <span className="font-mono font-semibold"><MoneyText amount={String(r.amount)} /></span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className={`mt-4 rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+              isProfit
+                ? isDark ? 'bg-emerald-950/30 border-emerald-800' : 'bg-emerald-50 border-emerald-200'
+                : isDark ? 'bg-rose-950/30 border-rose-800' : 'bg-rose-50 border-rose-200'
+            }`}>
+              <div className="text-sm font-bold">
+                {isProfit ? 'Net Profit (Income − Expenses)' : 'Net Loss (Income − Expenses)'}
+              </div>
+              <div className={`text-lg font-extrabold font-mono ${isProfit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                <MoneyText amount={netVal} />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {selectedKey === 'collections' && !isLoading && (
+        <div className={cardClass}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 className="text-base font-bold">Collections &amp; Payment Mode Breakdown</h2>
+              <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Customer &amp; B2B Agent receipts reconciled to bank/cash allocations
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              {String(summary.receipts_count ?? rows.length)} Receipts
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div className={`rounded-xl border p-3 ${isDark ? 'border-slate-800 bg-slate-950/50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className="text-slate-400">Cash</div>
+              <div className="text-sm font-bold font-mono mt-1"><MoneyText amount={String(summary.cash_inr ?? '0.00')} /></div>
+            </div>
+            <div className={`rounded-xl border p-3 ${isDark ? 'border-slate-800 bg-slate-950/50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className="text-slate-400">UPI</div>
+              <div className="text-sm font-bold font-mono mt-1"><MoneyText amount={String(summary.upi_inr ?? '0.00')} /></div>
+            </div>
+            <div className={`rounded-xl border p-3 ${isDark ? 'border-slate-800 bg-slate-950/50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className="text-slate-400">Bank (NEFT/RTGS/IMPS)</div>
+              <div className="text-sm font-bold font-mono mt-1"><MoneyText amount={String(summary.bank_transfer_inr ?? '0.00')} /></div>
+            </div>
+            <div className={`rounded-xl border p-3 ${isDark ? 'border-slate-800 bg-slate-950/50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className="text-slate-400">Card / Gateway</div>
+              <div className="text-sm font-bold font-mono mt-1"><MoneyText amount={String(summary.card_gateway_inr ?? '0.00')} /></div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -354,11 +574,27 @@ export default function ReportsView() {
       )}
 
       <div className={cardClass}>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            Showing {filteredRows.length} of {rows.length} rows
+          </div>
+          <div className="relative min-w-[240px]">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={tableSearch}
+              onChange={(e) => setTableSearch(e.target.value)}
+              placeholder="Search inside report rows..."
+              className={`w-full pl-8 pr-3 py-1.5 rounded-lg border text-xs ${isDark ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'}`}
+            />
+          </div>
+        </div>
         <DataTable
           title={visibleReports.find((r) => r.key === selectedKey)?.label || selectedKey}
-          data={rows}
+          data={filteredRows}
           columns={columns}
           isLoading={isLoading}
+          totalRecords={filteredRows.length}
           exportFilename={`report-${selectedKey}`}
           theme={theme}
         />

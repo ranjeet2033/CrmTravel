@@ -181,10 +181,32 @@ class AccountingController extends Controller
                 'journal_entries.narration',
                 'accounts.account_code',
                 'accounts.name as account_name',
+                'journal_lines.party_type',
+                'journal_lines.party_id',
                 'journal_lines.debit',
                 'journal_lines.credit'
             )
             ->get();
+
+        $custNames = \App\Models\Customer::withTrashed()
+            ->whereIn('id', $rows->where('party_type', 'customer')->pluck('party_id')->filter()->unique())
+            ->pluck('name', 'id');
+        $agentNames = \App\Models\Agent::withTrashed()
+            ->whereIn('id', $rows->where('party_type', 'agent')->pluck('party_id')->filter()->unique())
+            ->pluck('trading_name', 'id');
+        $vendorNames = \App\Models\Vendor::withTrashed()
+            ->whereIn('id', $rows->where('party_type', 'vendor')->pluck('party_id')->filter()->unique())
+            ->pluck('name', 'id');
+
+        $rows->transform(function ($row) use ($custNames, $agentNames, $vendorNames) {
+            $row->party_name = match ($row->party_type) {
+                'customer' => $custNames[$row->party_id] ?? null,
+                'agent' => $agentNames[$row->party_id] ?? null,
+                'vendor' => $vendorNames[$row->party_id] ?? null,
+                default => null,
+            };
+            return $row;
+        });
 
         return response()->json(['data' => $rows]);
     }

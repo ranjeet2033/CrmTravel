@@ -37,11 +37,11 @@ class FoundationGateTest extends TestCase
         return $res->json('data');
     }
 
-    public function test_seed_creates_single_active_company_and_13_roles(): void
+    public function test_seed_creates_single_active_company_and_15_roles(): void
     {
         $this->assertEquals(1, Company::where('is_active', true)->count());
         $this->assertEquals('INR', Company::active()->currency_code);
-        $this->assertEquals(13, Role::count());
+        $this->assertEquals(15, Role::count());
     }
 
     public function test_x01_login_rate_limit_and_no_account_enumeration(): void

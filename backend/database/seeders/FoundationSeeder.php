@@ -113,6 +113,8 @@ class FoundationSeeder extends Seeder
             ['name' => 'B2B Manager', 'slug' => 'b2b_manager', 'description' => 'B2B agent network and partner bookings', 'is_system' => true],
             ['name' => 'Reservation Executive', 'slug' => 'reservation_executive', 'description' => 'Booking confirmations, suppliers, and vouchers', 'is_system' => true],
             ['name' => 'Operations Manager', 'slug' => 'operations_manager', 'description' => 'Operations oversight, supplier coordination, and vouchers', 'is_system' => true],
+            ['name' => 'Fleet Manager', 'slug' => 'fleet_manager', 'description' => 'Vehicles, drivers, trips, fuel, maintenance and fleet reports', 'is_system' => true],
+            ['name' => 'Driver', 'slug' => 'driver', 'description' => 'Own trips, meter readings, fuel/expense submissions and statements', 'is_system' => true],
             ['name' => 'Accounts Manager', 'slug' => 'accounts_manager', 'description' => 'Invoices, payments, posting, cancellations, and limits', 'is_system' => true],
             ['name' => 'Accountant', 'slug' => 'accountant', 'description' => 'Invoices, receipts, and financial posting', 'is_system' => true],
             ['name' => 'HR/Admin', 'slug' => 'hr_admin', 'description' => 'User onboarding, employee records, and office administration', 'is_system' => true],
@@ -265,6 +267,23 @@ class FoundationSeeder extends Seeder
             ['packages', ['view', 'create', 'edit', 'reveal'], 'all'],
         ]);
 
+        // Fleet Manager
+        $grant('fleet_manager', [
+            ['dashboard', ['view'], 'all'],
+            ['files', ['view', 'create'], 'all'],
+            ['bookings', ['view', 'edit'], 'all'],
+            ['suppliers', ['view', 'create', 'edit', 'approve', 'export'], 'all'],
+            ['drivers', ['view', 'create', 'edit', 'reveal'], 'all'],
+            ['reports', ['view', 'export'], 'all'],
+            ['customers', ['view'], 'all'],
+        ]);
+
+        // Driver (own scope mobile panel)
+        $grant('driver', [
+            ['dashboard', ['view'], 'own'],
+            ['files', ['view', 'create'], 'own'],
+        ]);
+
         // Accounts Manager
         $grant('accounts_manager', [
             ['dashboard', ['view'], 'all'],
@@ -286,6 +305,8 @@ class FoundationSeeder extends Seeder
             ['invoices', ['view', 'create', 'edit', 'post', 'export'], 'all'],
             ['payments', ['view', 'create', 'edit', 'post', 'export'], 'all'],
             ['vouchers', ['view', 'create', 'edit', 'post', 'export'], 'all'],
+            ['suppliers', ['view', 'export'], 'all'],
+            ['drivers', ['view', 'edit'], 'all'],
             ['reports', ['view', 'export'], 'all'],
         ]);
 

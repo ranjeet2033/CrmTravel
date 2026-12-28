@@ -37,9 +37,15 @@ class SettlementController extends Controller
 
     private function attachReceiptParties($receipts, string $companyId): array
     {
-        $collection = collect($receipts);
+        return $this->attachPartyDetails($receipts, $companyId);
+    }
+
+    private function attachPartyDetails($records, string $companyId): array
+    {
+        $collection = collect($records);
         $customerIds = $collection->where('party_type', 'customer')->pluck('party_id')->filter()->unique()->values()->all();
         $agentIds = $collection->where('party_type', 'agent')->pluck('party_id')->filter()->unique()->values()->all();
+        $vendorIds = $collection->where('party_type', 'vendor')->pluck('party_id')->filter()->unique()->values()->all();
 
         $customers = !empty($customerIds)
             ? Customer::withTrashed()->where('company_id', $companyId)->whereIn('id', $customerIds)->get(['id', 'name', 'customer_code', 'status', 'deleted_at'])->keyBy('id')
@@ -47,8 +53,11 @@ class SettlementController extends Controller
         $agents = !empty($agentIds)
             ? Agent::withTrashed()->where('company_id', $companyId)->whereIn('id', $agentIds)->get(['id', 'trading_name', 'legal_name', 'agent_code', 'status', 'deleted_at'])->keyBy('id')
             : collect();
+        $vendors = !empty($vendorIds)
+            ? \App\Models\Vendor::withTrashed()->where('company_id', $companyId)->whereIn('id', $vendorIds)->get(['id', 'name', 'vendor_code', 'status', 'deleted_at'])->keyBy('id')
+            : collect();
 
-        return $collection->map(function (Receipt $r) use ($customers, $agents) {
+        return $collection->map(function ($r) use ($customers, $agents, $vendors) {
             $arr = $r->toArray();
             if ($r->party_type === 'agent') {
                 $ag = $agents->get($r->party_id);
@@ -56,6 +65,19 @@ class SettlementController extends Controller
                     $arr['party_name'] = $ag->trading_name ?: $ag->legal_name;
                     $arr['party_code'] = $ag->agent_code;
                     $arr['party_archived'] = $ag->deleted_at !== null || in_array($ag->status, ['inactive', 'blocked'], true);
+                    $arr['party_missing'] = false;
+                } else {
+                    $arr['party_name'] = null;
+                    $arr['party_code'] = null;
+                    $arr['party_archived'] = false;
+                    $arr['party_missing'] = true;
+                }
+            } elseif ($r->party_type === 'vendor') {
+                $vn = $vendors->get($r->party_id);
+                if ($vn) {
+                    $arr['party_name'] = $vn->name;
+                    $arr['party_code'] = $vn->vendor_code;
+                    $arr['party_archived'] = $vn->deleted_at !== null || $vn->status === 'inactive';
                     $arr['party_missing'] = false;
                 } else {
                     $arr['party_name'] = null;
@@ -229,11 +251,14 @@ class SettlementController extends Controller
     // Credit & Debit Notes (ACC-022)
     public function creditDebitNotes(Request $request): JsonResponse
     {
+        $companyId = $this->tenantCompanyId($request->user()) ?? Company::active()->id;
+        $notes = $this->scopeCompany(
+            CreditDebitNote::with(['originalInvoice:id,invoice_no', 'originalPurchaseInvoice:id,supplier_invoice_no']),
+            $request->user()
+        )->orderByDesc('note_date')->get();
+
         return response()->json([
-            'data' => $this->scopeCompany(
-                CreditDebitNote::with(['originalInvoice:id,invoice_no', 'originalPurchaseInvoice:id,supplier_invoice_no']),
-                $request->user()
-            )->orderByDesc('note_date')->get(),
+            'data' => $this->attachPartyDetails($notes, $companyId),
         ]);
     }
 
@@ -268,10 +293,13 @@ class SettlementController extends Controller
     // Refunds (Maker-Checker)
     public function refunds(Request $request): JsonResponse
     {
+        $companyId = $this->tenantCompanyId($request->user()) ?? Company::active()->id;
+        $refunds = $this->scopeCompany(Refund::with(['booking:id,booking_no']), $request->user())
+            ->orderByDesc('created_at')
+            ->get();
+
         return response()->json([
-            'data' => $this->scopeCompany(Refund::with(['booking:id,booking_no']), $request->user())
-                ->orderByDesc('created_at')
-                ->get(),
+            'data' => $this->attachPartyDetails($refunds, $companyId),
         ]);
     }
 

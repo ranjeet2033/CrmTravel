@@ -477,6 +477,16 @@ export default function SettlementView() {
     { key: 'note_type', header: 'Type', render: (r) => <StatusBadge status={r.note_type} /> },
     { key: 'note_date', header: 'Date', render: (r) => <span className="text-xs whitespace-nowrap">{formatDate(r.note_date)}</span> },
     {
+      key: 'party_name',
+      header: 'Party',
+      render: (r) => (
+        <div className="text-xs">
+          <div className="font-medium">{r.party_name || '—'}</div>
+          <div className="text-[10px] text-slate-400 uppercase">{r.party_type}</div>
+        </div>
+      ),
+    },
+    {
       key: 'original_doc',
       header: 'Ref Doc',
       render: (r) => (
@@ -492,6 +502,16 @@ export default function SettlementView() {
 
   const refundCols: ColumnDef<RefundRecord>[] = [
     { key: 'booking', header: 'Booking #', render: (r) => <span className="font-mono text-xs">{r.booking?.booking_no || r.booking_id}</span> },
+    {
+      key: 'party_name',
+      header: 'Party',
+      render: (r) => (
+        <div className="text-xs">
+          <div className="font-medium">{r.party_name || '—'}</div>
+          <div className="text-[10px] text-slate-400 uppercase">{r.party_type === 'agent' ? 'B2B Agent' : 'B2C Customer'}</div>
+        </div>
+      ),
+    },
     { key: 'mode', header: 'Mode', render: (r) => <span className="uppercase text-xs">{r.mode}</span> },
     { key: 'reason', header: 'Reason', render: (r) => <span className="text-xs">{r.reason}</span> },
     { key: 'amount', header: 'Amount', render: (r) => <MoneyText amount={r.amount} /> },

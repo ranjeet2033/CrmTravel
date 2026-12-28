@@ -60,6 +60,8 @@ export interface CreditDebitNoteRecord {
   note_date: string;
   party_type: string;
   party_id: string;
+  party_name?: string | null;
+  party_code?: string | null;
   original_invoice_id: string | null;
   original_purchase_invoice_id: string | null;
   reason: string;
@@ -76,6 +78,8 @@ export interface RefundRecord {
   booking_id: string;
   party_type: string;
   party_id: string;
+  party_name?: string | null;
+  party_code?: string | null;
   amount: string;
   reason: string;
   mode: string;

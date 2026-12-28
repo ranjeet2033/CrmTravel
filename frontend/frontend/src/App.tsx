@@ -21,6 +21,7 @@ const BusinessCardScannerView = lazy(() => import('./components/ai-tools/Busines
 const AiSettingsPanel = lazy(() => import('./components/ai-tools/AiSettingsPanel'));
 const BookingsView = lazy(() => import('./components/bookings/BookingsView'));
 const OperationsView = lazy(() => import('./components/operations/OperationsView'));
+const FleetManagementView = lazy(() => import('./components/fleet/FleetManagementView'));
 const AccountingView = lazy(() => import('./components/accounting/AccountingView'));
 const GstInvoicingView = lazy(() => import('./components/accounting/GstInvoicingView'));
 const SettlementView = lazy(() => import('./components/accounting/SettlementView'));
@@ -200,6 +201,7 @@ export default function App() {
                 <Route path="/ai/settings" element={<RequirePermission module="company" action="edit"><AiSettingsPanel /></RequirePermission>} />
                 <Route path="/bookings" element={<RequirePermission module="bookings" action="view"><BookingsView /></RequirePermission>} />
                 <Route path="/operations" element={<RequirePermission module="bookings" action="view"><OperationsView /></RequirePermission>} />
+                <Route path="/fleet" element={<RequirePermission module="suppliers" action="view"><FleetManagementView /></RequirePermission>} />
                 <Route path="/agents" element={<RequirePermission module="agents" action="view"><AgentsView /></RequirePermission>} />
                 <Route path="/customers" element={<RequirePermission module="customers" action="view"><CustomersView /></RequirePermission>} />
                 <Route path="/vendors" element={<RequirePermission module="suppliers" action="view"><VendorsView /></RequirePermission>} />

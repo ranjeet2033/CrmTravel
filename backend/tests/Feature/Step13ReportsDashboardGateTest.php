@@ -127,6 +127,29 @@ class Step13ReportsDashboardGateTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.summary.total_gross_margin', '8000.00');
 
+        // Detailed reports (bookings-detailed, leads-detailed, receivables)
+        $this->withToken($this->adminToken)->getJson('/api/v1/reports/bookings-detailed')
+            ->assertOk()
+            ->assertJsonCount(2, 'data.rows')
+            ->assertJsonPath('data.summary.total_bookings', 2);
+
+        $this->withToken($this->adminToken)->getJson('/api/v1/reports/leads-detailed')
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['report_key', 'rows', 'summary']]);
+
+        $this->withToken($this->adminToken)->getJson('/api/v1/reports/receivables')
+            ->assertOk()
+            ->assertJsonPath('data.rows.0.party_name', 'Aarti Rao')
+            ->assertJsonPath('data.summary.open_invoices_count', 1);
+
+        $this->withToken($this->adminToken)->getJson('/api/v1/reports/collections')
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['report_key', 'rows', 'summary' => ['receipts_count', 'total_collected', 'total_allocated_inr', 'total_unallocated_inr', 'cash_inr', 'upi_inr', 'bank_transfer_inr', 'card_gateway_inr']]]);
+
+        $this->withToken($this->adminToken)->getJson('/api/v1/reports/employee-performance')
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['report_key', 'rows', 'summary' => ['staff_count', 'total_leads_owned', 'total_converted', 'overall_conversion_percent', 'total_bookings_closed', 'total_attributed_revenue_inr']]]);
+
         // TC-028: Profit & Loss reconciles to GL (20,000.00 income)
         $this->withToken($this->adminToken)->getJson('/api/v1/reports/profit-loss')
             ->assertOk()

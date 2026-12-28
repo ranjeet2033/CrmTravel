@@ -59,6 +59,8 @@ export interface LedgerRow {
   narration: string;
   account_code: string;
   account_name: string;
+  party_type?: string | null;
+  party_name?: string | null;
   debit: string;
   credit: string;
 }
