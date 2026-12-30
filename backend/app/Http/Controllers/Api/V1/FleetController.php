@@ -500,7 +500,7 @@ class FleetController extends Controller
             'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
             'user_id' => ['nullable', 'uuid', 'exists:users,id'],
             'name' => ['required', 'string', 'max:150'],
-            'mobile' => ['required', 'string', 'regex:/^(\+91)?[6-9]\d{9}$/', 'max:20'],
+            'mobile' => ['required', 'string', 'regex:/^\+?[\d\s\-()]{8,20}$/', 'max:20'],
             'address' => ['nullable', 'string', 'max:500'],
             'emergency_contact' => ['nullable', 'string', 'max:60'],
             'identity_ref' => ['nullable', 'string', 'max:80'],

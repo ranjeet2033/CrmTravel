@@ -160,7 +160,7 @@ class SupplyMasterController extends Controller
         $data = $request->validate([
             'vendor_id' => ['required', 'uuid', 'exists:vendors,id'],
             'name' => ['required', 'string', 'max:150'],
-            'mobile' => ['required', 'string', 'regex:/^(\+91)?[6-9]\d{9}$/', 'max:20'],
+            'mobile' => ['required', 'string', 'regex:/^\+?[\d\s\-()]{8,20}$/', 'max:20'],
             'licence_ref' => ['required', 'string', 'max:60'],
             'licence_expiry' => ['required', 'date'],
             'status' => ['sometimes', 'in:active,inactive,suspended'],

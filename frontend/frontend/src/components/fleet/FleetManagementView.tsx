@@ -1032,9 +1032,9 @@ export default function FleetManagementView() {
               e.preventDefault();
               try {
                 await createDriverMut.mutateAsync({
-                  name: dName,
-                  mobile: dMobile,
-                  licence_ref: dLic,
+                  name: dName.trim(),
+                  mobile: dMobile.trim(),
+                  licence_ref: dLic.trim(),
                   licence_expiry: dLicExp,
                   salary_type: dSalType,
                   salary_rate: Number(dSalRate || 0),
@@ -1052,7 +1052,7 @@ export default function FleetManagementView() {
             <h2 className="text-base font-semibold mb-4 flex items-center gap-2"><Plus className="w-4 h-4 text-blue-500" /> Add Driver</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               <div><label className={labelClass}>Full Name</label><input className={inputClass} value={dName} onChange={(e) => setDName(e.target.value)} required /></div>
-              <div><label className={labelClass}>Mobile (10 digits)</label><input className={inputClass} value={dMobile} onChange={(e) => setDMobile(e.target.value)} placeholder="9876543210" required /></div>
+              <div><label className={labelClass}>Mobile Number</label><input className={inputClass} value={dMobile} onChange={(e) => setDMobile(e.target.value)} placeholder="9876543210 or +91 9876543210" required /></div>
               <div><label className={labelClass}>Licence #</label><input className={inputClass} value={dLic} onChange={(e) => setDLic(e.target.value)} required /></div>
               <div><label className={labelClass}>Licence Expiry</label><input type="date" className={inputClass} value={dLicExp} onChange={(e) => setDLicExp(e.target.value)} required /></div>
               <div>
