@@ -54,6 +54,18 @@ class FleetTrip extends Model
         ];
     }
 
+    public function scopeOverlapping(\Illuminate\Database\Eloquent\Builder $query, \Carbon\Carbon $start, \Carbon\Carbon $end): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->where('scheduled_start', '<', $end)
+            ->where(function ($query) use ($start) {
+                $query->where('scheduled_end', '>', $start)
+                    ->orWhere(function ($query) use ($start) {
+                        $query->whereNull('scheduled_end')
+                            ->where('scheduled_start', '>', $start->copy()->subHours(4));
+                    });
+            });
+    }
+
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);

@@ -16,8 +16,16 @@ class RequirePermissionMiddleware
             throw new HttpException(401, 'Authentication required.');
         }
 
-        // Deny-by-default authorization
-        if (!$user->hasPermission($module, $action, $scope)) {
+        // Deny-by-default authorization (supports pipe-separated module alternatives e.g. invoices|quotations)
+        $modules = explode('|', $module);
+        $allowed = false;
+        foreach ($modules as $mod) {
+            if ($user->hasPermission(trim($mod), $action, $scope)) {
+                $allowed = true;
+                break;
+            }
+        }
+        if (!$allowed) {
             throw new HttpException(403, "Forbidden: missing {$module}.{$action} permission.");
         }
 

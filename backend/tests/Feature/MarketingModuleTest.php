@@ -145,6 +145,10 @@ class MarketingModuleTest extends TestCase
             'cta_text' => 'Get Free Quote',
         ], $headers)->assertStatus(201)->json('data');
 
+        $this->postJson('/api/v1/marketing/landing-pages', [
+            'name' => 'Another page', 'slug' => 'Kashmir Winter Escape', 'banner_heading' => 'New trip',
+        ], $headers)->assertUnprocessable();
+
         // Public view increments views_count
         $this->getJson("/api/v1/public/landing-pages/{$lp['slug']}")
             ->assertStatus(200)

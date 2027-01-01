@@ -718,7 +718,7 @@ export default function SettlementView() {
         <div className="space-y-6">
           <form onSubmit={handleCreateReceipt} className={cardClass}>
             <h2 className="text-base font-semibold mb-4">Record Customer / Agent Receipt (ACC-020)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Party Type</label>
                 <select
@@ -833,7 +833,7 @@ export default function SettlementView() {
             </div>
             {selectedBookingSummary && (
               <div className={`mt-3 p-3 rounded-xl border text-xs space-y-2 ${Number(selectedBookingSummary.booking_vs_invoice_variance) > 0 ? (isDark ? 'bg-amber-950/30 border-amber-700 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900') : isDark ? 'bg-slate-950/50 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
                   <div><span className="block text-[10px] uppercase text-slate-400">Booking Value</span><MoneyText amount={selectedBookingSummary.booking_total} className="font-mono font-semibold" /></div>
                   <div><span className="block text-[10px] uppercase text-slate-400">Invoiced (Net)</span><MoneyText amount={selectedBookingSummary.invoiced_total} className="font-mono font-semibold" /></div>
                   <div><span className="block text-[10px] uppercase text-slate-400">Received</span><MoneyText amount={selectedBookingSummary.received_total} className="font-mono font-semibold" /></div>
@@ -1104,7 +1104,7 @@ export default function SettlementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4">Request Booking Refund (Maker-Checker)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Booking</label>
                 <select value={rfBookingId} onChange={(e) => setRfBookingId(e.target.value)} className={inputClass} required>
@@ -1188,7 +1188,7 @@ export default function SettlementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4">Add Bank Account (ACC-023)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Bank Name</label>
                 <input placeholder="Bank Name" value={baName} onChange={(e) => setBaName(e.target.value)} className={inputClass} required />

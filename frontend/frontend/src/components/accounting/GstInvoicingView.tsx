@@ -844,7 +844,7 @@ export default function GstInvoicingView() {
               <h2 className="text-base font-semibold mb-4 flex items-center gap-2">
                 <Plus className="w-4 h-4 text-blue-500" /> New Sales Invoice / Credit Note
               </h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-3 gap-3 mb-4">
                 <div>
                   <label className={labelClass}>Document Type</label>
                   <select
@@ -1057,7 +1057,7 @@ export default function GstInvoicingView() {
 
               {/* Live Draft & Booking Reconciliation Bar */}
               <div className={`mb-4 p-3.5 rounded-xl border text-xs space-y-2 ${draftPreview.exceedsBooking ? (isDark ? 'bg-rose-950/30 border-rose-700' : 'bg-rose-50 border-rose-300') : isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
                   <div>
                     <div className="text-[10px] uppercase text-slate-400 font-semibold">Draft Taxable</div>
                     <div className="font-mono font-bold">{formatINR(draftPreview.taxable)}</div>
@@ -1222,7 +1222,7 @@ export default function GstInvoicingView() {
                 Non-GST Bill (0% Tax · No ITC)
               </label>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Vendor</label>
                 <select value={piVendorId} onChange={(e) => setPiVendorId(e.target.value)} className={inputClass} required>
@@ -1349,7 +1349,7 @@ export default function GstInvoicingView() {
         <div className="space-y-6">
           <form onSubmit={handleCreateTaxCode} className={cardClass}>
             <h2 className="text-base font-semibold mb-4">Add Effective-Dated Tax Code (SCR-146)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Tax Code</label>
                 <input type="text" placeholder="GST-TOUR-5" value={tcCode} onChange={(e) => setTcCode(e.target.value)} className={inputClass} required />

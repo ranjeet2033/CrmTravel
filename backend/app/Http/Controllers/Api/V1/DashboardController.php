@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\BookingExpense;
 use App\Models\BookingService;
+use App\Models\Employee;
 use App\Models\Invoice;
 use App\Models\Lead;
+use App\Models\LeaveRequest;
 use App\Models\PurchaseInvoice;
 use App\Models\Quotation;
 use App\Models\Receipt;
@@ -220,9 +222,27 @@ class DashboardController extends Controller
                     'label' => 'Gross Margin (INR)',
                     'amount_inr' => $grossMargin,
                     'margin_percent' => $marginPct,
-                    'drilldown' => '/reports',
+                    'drilldown' => '/reports?group=bookings&report=booking-profitability',
                 ];
             }
+        }
+
+        if ($user->hasPermission('users', 'view')) {
+            $activeStaff = $this->scopeCompany(Employee::where('status', 'active'), $user)->count();
+            $pendingLeaves = $this->scopeCompany(LeaveRequest::where('status', 'pending'), $user)->count();
+
+            $widgets['active_staff'] = [
+                'key' => 'active_staff',
+                'label' => 'Active Staff',
+                'count' => $activeStaff,
+                'drilldown' => '/hr',
+            ];
+            $widgets['pending_leaves'] = [
+                'key' => 'pending_leaves',
+                'label' => 'Pending Leave Requests',
+                'count' => $pendingLeaves,
+                'drilldown' => '/hr',
+            ];
         }
 
         return response()->json([

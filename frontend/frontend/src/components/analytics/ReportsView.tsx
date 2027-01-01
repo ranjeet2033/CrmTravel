@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   BarChart,
@@ -53,10 +53,26 @@ export default function ReportsView() {
   const urlGroup = (searchParams.get('group') as ReportGroup) || 'all';
   const urlReport = searchParams.get('report');
 
-  const [selectedGroup, setSelectedGroup] = useState<ReportGroup>(() =>
-    (['all', 'sales', 'bookings', 'finance', 'partners'] as const).includes(urlGroup) ? urlGroup : 'all'
-  );
-  const [selectedKey, setSelectedKey] = useState(() => urlReport || 'bookings-detailed');
+  const visibleReports = REPORT_OPTIONS.filter((opt) => {
+    if (opt.key === 'booking-profitability') return can('packages', 'reveal') || can('invoices', 'view');
+    if (['lead-funnel', 'leads-detailed', 'source-conversion'].includes(opt.key)) return can('leads', 'view');
+    if (opt.key === 'quotation-pipeline') return can('quotations', 'view');
+    if (['bookings-summary', 'bookings-detailed'].includes(opt.key)) return can('bookings', 'view');
+    if (['collections', 'receivables', 'payables', 'profit-loss', 'balance-sheet', 'cash-flow'].includes(opt.key)) {
+      return can('invoices', 'view') || can('payments', 'view');
+    }
+    if (opt.key === 'agent-performance') return can('agents', 'view');
+    if (opt.key === 'customer-history') return can('customers', 'view');
+    if (opt.key === 'employee-performance') return can('users', 'view') || can('leads', 'view');
+    return true;
+  });
+
+  const selectedGroup = (['all', 'sales', 'bookings', 'finance', 'partners'] as const).includes(urlGroup) ? urlGroup : 'all';
+  const groupReports = visibleReports.filter((report) => selectedGroup === 'all' || report.group === selectedGroup);
+  const selectedKey = groupReports.find((report) => report.key === urlReport)?.key
+    ?? groupReports[0]?.key
+    ?? visibleReports[0]?.key
+    ?? 'bookings-detailed';
   const [tableSearch, setTableSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -81,34 +97,6 @@ export default function ReportsView() {
   const summary = reportRes?.data?.summary || {};
   const revenueBasis = defsRes?.revenue_basis || 'invoiced_posted';
   const activeDef = defsRes?.data?.find((d) => d.key === selectedKey);
-
-  const visibleReports = REPORT_OPTIONS.filter((opt) => {
-    if (opt.key === 'booking-profitability') {
-      return can('packages', 'reveal') || can('invoices', 'view');
-    }
-    return true;
-  });
-
-  useEffect(() => {
-    const validGroup = (['all', 'sales', 'bookings', 'finance', 'partners'] as const).includes(urlGroup) ? urlGroup : 'all';
-    if (validGroup !== selectedGroup) {
-      setSelectedGroup(validGroup);
-      if (validGroup !== 'all') {
-        const first = visibleReports.find((r) => r.group === validGroup);
-        if (first && !visibleReports.some((r) => r.group === validGroup && r.key === selectedKey)) {
-          setSelectedKey(first.key);
-        }
-      }
-    }
-    if (urlReport && visibleReports.some((r) => r.key === urlReport) && urlReport !== selectedKey) {
-      setSelectedKey(urlReport);
-    }
-  }, [urlGroup, urlReport]);
-
-  const groupReports = useMemo(
-    () => (selectedGroup === 'all' ? visibleReports : visibleReports.filter((r) => r.group === selectedGroup)),
-    [selectedGroup, visibleReports]
-  );
 
   const destOptions = useMemo(() => {
     const s = new Set<string>();
@@ -139,6 +127,12 @@ export default function ReportsView() {
       return Object.values(r).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q));
     });
   }, [rows, tableSearch, selectedKey, destFilter, ownerFilter]);
+
+  const marginTotals = useMemo(() => filteredRows.reduce((totals, row) => ({
+    buying: totals.buying + Math.round(Number(row.direct_cost ?? 0) * 100),
+    selling: totals.selling + Math.round(Number(row.net_selling_value ?? 0) * 100),
+    profit: totals.profit + Math.round(Number(row.gross_margin ?? 0) * 100),
+  }), { buying: 0, selling: 0, profit: 0 }), [filteredRows]);
 
   const columns: ColumnDef<GenericRow>[] = useMemo(() => {
     if (rows.length === 0) return [];
@@ -254,8 +248,8 @@ export default function ReportsView() {
   }, [rows, selectedKey, isDark]);
 
   const chartData = useMemo(() => {
-    if (rows.length === 0) return [];
-    const keys = Object.keys(rows[0]);
+    if (filteredRows.length === 0) return [];
+    const keys = Object.keys(filteredRows[0]);
     const labelKey =
       keys.find(
         (k) =>
@@ -273,17 +267,17 @@ export default function ReportsView() {
         !k.includes('phone') &&
         !k.includes('code') &&
         !k.endsWith('_no') &&
-        rows.some((r) => r[k] !== null && r[k] !== '' && !Number.isNaN(Number(r[k])))
+        filteredRows.some((r) => r[k] !== null && r[k] !== '' && !Number.isNaN(Number(r[k])))
     );
     if (!numKey) return [];
-    return rows.slice(0, 12).map((r) => ({
+    return filteredRows.slice(0, 12).map((r) => ({
       name: String(r[labelKey] ?? '—'),
       value: Number(r[numKey] ?? 0),
     }));
-  }, [rows]);
+  }, [filteredRows]);
 
   const handleAuditedExport = async (format: 'xlsx' | 'pdf') => {
-    if (rows.length === 0) {
+    if (filteredRows.length === 0) {
       addToast('No report rows to export', 'info');
       return;
     }
@@ -293,10 +287,13 @@ export default function ReportsView() {
       if (toDate) sp.set('to', toDate);
       if (bookingType) sp.set('booking_type', bookingType);
       if (statusFilter) sp.set('status', statusFilter);
-      await apiRequest(`/reports/${selectedKey}?${sp.toString()}`);
+      if (tableSearch.trim()) sp.set('search', tableSearch.trim());
+      if (selectedKey === 'booking-profitability' && destFilter) sp.set('destination', destFilter);
+      if (selectedKey === 'booking-profitability' && ownerFilter) sp.set('assigned_to', ownerFilter);
+      const exported = await apiRequest<{ data: { rows: GenericRow[] } }>(`/reports/${selectedKey}?${sp.toString()}`);
 
       const exportCols = columns.map((c) => ({ key: c.key, label: c.header || c.key }));
-      const exportRows = rows.map((r) =>
+      const exportRows = exported.data.rows.map((r) =>
         Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v ?? '']))
       ) as Record<string, string | number>[];
       if (format === 'xlsx') {
@@ -321,7 +318,7 @@ export default function ReportsView() {
     ? 'px-3 py-2 rounded-xl border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-800 cursor-pointer transition-colors'
     : 'px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 cursor-pointer transition-colors';
 
-  const hasFilters = Boolean(fromDate || toDate || bookingType || statusFilter);
+  const hasFilters = Boolean(fromDate || toDate || bookingType || statusFilter || destFilter || ownerFilter || tableSearch);
   const formattedBasis = revenueBasis.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
   const summaryEntries = Object.entries(summary);
@@ -370,11 +367,12 @@ export default function ReportsView() {
           <button type="button" onClick={() => refetch()} className={subtleBtnClass}>
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
           </button>
-          <button type="button" onClick={() => handleAuditedExport('xlsx')} className={subtleBtnClass}>
+          <button type="button" disabled={isFetching || !filteredRows.length} onClick={() => handleAuditedExport('xlsx')} className={subtleBtnClass}>
             <Download className="w-3.5 h-3.5" /> Export Excel
           </button>
           <button
             type="button"
+            disabled={isFetching || !filteredRows.length}
             onClick={() => handleAuditedExport('pdf')}
             className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-blue-500 shadow-sm cursor-pointer transition-colors"
           >
@@ -459,7 +457,7 @@ export default function ReportsView() {
                   await saveMut.mutateAsync({
                     report_key: selectedKey,
                     name: presetName.trim(),
-                    filters_json: { from: fromDate, to: toDate, booking_type: bookingType, status: statusFilter },
+                    filters_json: { from: fromDate, to: toDate, booking_type: bookingType, status: statusFilter, destination: destFilter, assigned_to: ownerFilter, search: tableSearch },
                   });
                   setPresetName('');
                   addToast('Report preset saved', 'success');
@@ -481,6 +479,9 @@ export default function ReportsView() {
                   setToDate('');
                   setBookingType('');
                   setStatusFilter('');
+                  setDestFilter('');
+                  setOwnerFilter('');
+                  setTableSearch('');
                 }}
                 className={subtleBtnClass}
               >
@@ -497,7 +498,12 @@ export default function ReportsView() {
                 key={s.id}
                 type="button"
                 onClick={() => {
-                  setSelectedKey(s.report_key);
+                  const report = visibleReports.find((option) => option.key === s.report_key);
+                  if (!report) return;
+                  setSearchParams({ group: report.group, report: report.key });
+                  setDestFilter(s.filters_json?.destination || '');
+                  setOwnerFilter(s.filters_json?.assigned_to || '');
+                  setTableSearch(s.filters_json?.search || '');
                   setFromDate(s.filters_json?.from || '');
                   setToDate(s.filters_json?.to || '');
                   setBookingType(s.filters_json?.booking_type || '');
@@ -529,25 +535,25 @@ export default function ReportsView() {
           <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-md">
             <div className="text-xs font-semibold uppercase tracking-wider text-blue-100">Total Buying</div>
             <div className="text-2xl sm:text-3xl font-extrabold mt-1.5 font-mono">
-              <MoneyText amount={String(summary.total_buying ?? '0.00')} />
+              <MoneyText amount={(marginTotals.buying / 100).toFixed(2)} />
             </div>
-            <div className="text-[11px] text-blue-100/90 mt-1">{String(summary.bookings_count ?? filteredRows.length)} confirmed bookings</div>
+            <div className="text-[11px] text-blue-100/90 mt-1">{filteredRows.length} bookings</div>
           </div>
           <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md">
             <div className="text-xs font-semibold uppercase tracking-wider text-emerald-100">Total Selling</div>
             <div className="text-2xl sm:text-3xl font-extrabold mt-1.5 font-mono">
-              <MoneyText amount={String(summary.total_selling ?? '0.00')} />
+              <MoneyText amount={(marginTotals.selling / 100).toFixed(2)} />
             </div>
             <div className="text-[11px] text-emerald-100/90 mt-1">Net selling value across bookings</div>
           </div>
           <div className={`rounded-2xl p-4 sm:p-5 text-white shadow-md ${
-            Number(summary.total_profit ?? 0) >= 0
+            marginTotals.profit >= 0
               ? 'bg-gradient-to-br from-amber-500 to-orange-600'
               : 'bg-gradient-to-br from-rose-600 to-red-700'
           }`}>
             <div className="text-xs font-semibold uppercase tracking-wider text-white/90">Total Profit</div>
             <div className="text-2xl sm:text-3xl font-extrabold mt-1.5 font-mono">
-              <MoneyText amount={String(summary.total_profit ?? '0.00')} />
+              <MoneyText amount={(marginTotals.profit / 100).toFixed(2)} />
             </div>
             <div className="text-[11px] text-white/90 mt-1">Selling − Buying (Direct Cost)</div>
           </div>

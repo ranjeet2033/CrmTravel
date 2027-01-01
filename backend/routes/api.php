@@ -109,7 +109,7 @@ Route::prefix('v1')->group(function () {
         Route::get('permissions', [PermissionController::class, 'index'])->middleware('permission:permissions,view');
 
         // SCR-140 Company Profile
-        Route::get('company', [CompanyController::class, 'show'])->middleware('permission:company,view');
+        Route::get('company', [CompanyController::class, 'show'])->middleware('permission:company|invoices|quotations,view');
         Route::match(['put', 'patch'], 'company', [CompanyController::class, 'update'])->middleware('permission:company,edit');
 
         // SCR-144 Numbering
@@ -426,7 +426,7 @@ Route::prefix('v1')->group(function () {
         Route::get('reports/bank-book', [AccountingController::class, 'bankBook'])->middleware('permission:reports,view');
 
         // Step 11: GST & Invoicing (SCR-146, ACC-010..012)
-        Route::get('tax-codes', [GstInvoiceController::class, 'taxCodes'])->middleware('permission:invoices,view');
+        Route::get('tax-codes', [GstInvoiceController::class, 'taxCodes'])->middleware('permission:invoices|quotations,view');
         Route::post('tax-codes', [GstInvoiceController::class, 'storeTaxCode'])->middleware('permission:company,edit');
         Route::patch('tax-codes/{taxCode}', [GstInvoiceController::class, 'updateTaxCode'])->middleware('permission:company,edit');
 

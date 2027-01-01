@@ -12,6 +12,8 @@ import {
   Wallet,
   Receipt,
   AlertTriangle,
+  Users,
+  Calendar,
 } from 'lucide-react';
 import DateRangeFilter, { DateRangePreset } from '../common/DateRangeFilter';
 import MoneyText from '../common/MoneyText';
@@ -32,6 +34,8 @@ const WIDGET_ICONS: Record<string, React.ComponentType<{ className?: string }>> 
   payables: Receipt,
   gst_summary: Receipt,
   gross_margin: TrendingUp,
+  active_staff: Users,
+  pending_leaves: Calendar,
 };
 
 export default function DashboardView() {
@@ -41,7 +45,7 @@ export default function DashboardView() {
   const [range, setRange] = useState<DateRangePreset>('month');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [preset, setPreset] = useState<'all' | 'sales' | 'finance' | 'operations'>('all');
+  const [preset, setPreset] = useState<'all' | 'sales' | 'finance' | 'operations' | 'hr'>('all');
 
   const { data: res, isLoading, isError, error, isFetching, refetch } = useDashboardSummaryQuery(
     range,
@@ -52,10 +56,14 @@ export default function DashboardView() {
   const summary = res?.data;
   const hasFinancialAccess = Boolean(summary?.has_financial_access);
   const rawWidgets: DashboardWidget[] = summary ? Object.values(summary.widgets) : [];
+  const hasSalesWidgets = rawWidgets.some((w) => ['enquiries', 'pending_quotations', 'bookings'].includes(w.key));
+  const hasOpsWidgets = rawWidgets.some((w) => ['bookings', 'upcoming_tours'].includes(w.key));
+  const hasHrWidgets = rawWidgets.some((w) => ['active_staff', 'pending_leaves'].includes(w.key));
   const widgetList = rawWidgets.filter((w) => {
     if (preset === 'sales') return ['enquiries', 'pending_quotations', 'bookings'].includes(w.key);
     if (preset === 'finance') return ['collections', 'receivables', 'payables', 'gst_summary', 'gross_margin'].includes(w.key);
     if (preset === 'operations') return ['bookings', 'upcoming_tours'].includes(w.key);
+    if (preset === 'hr') return ['active_staff', 'pending_leaves'].includes(w.key);
     return true;
   });
 
@@ -112,16 +120,17 @@ export default function DashboardView() {
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={preset}
-              onChange={(e) => setPreset(e.target.value as 'all' | 'sales' | 'finance' | 'operations')}
+              onChange={(e) => setPreset(e.target.value as 'all' | 'sales' | 'finance' | 'operations' | 'hr')}
               aria-label="Dashboard Preset"
               className={`px-3 py-1.5 rounded-xl border text-xs ${
                 isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-white border-slate-300 text-slate-700'
               }`}
             >
               <option value="all">Executive Preset</option>
-              <option value="sales">Sales Preset</option>
+              {hasSalesWidgets && <option value="sales">Sales Preset</option>}
               {hasFinancialAccess && <option value="finance">Finance Preset</option>}
-              <option value="operations">Operations Preset</option>
+              {hasOpsWidgets && <option value="operations">Operations Preset</option>}
+              {hasHrWidgets && <option value="hr">HR Preset</option>}
             </select>
             <button
               type="button"

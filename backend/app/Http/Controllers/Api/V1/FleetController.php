@@ -25,6 +25,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -283,7 +284,7 @@ class FleetController extends Controller
     public function storeVehicle(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
+            'vendor_id' => ['nullable', 'uuid', Rule::exists('vendors', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'category' => ['required', 'in:sedan,suv,tempo_traveller,coach,hatchback,luxury'],
             'make_model' => ['nullable', 'string', 'max:120'],
             'registration_no' => ['required', 'string', 'max:30'],
@@ -292,7 +293,7 @@ class FleetController extends Controller
             'ownership_type' => ['sometimes', 'in:company_owned,leased,attached'],
             'purchase_date' => ['nullable', 'date'],
             'purchase_value' => ['nullable', 'numeric', 'min:0'],
-            'assigned_driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
+            'assigned_driver_id' => ['nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'insurance_expiry' => ['nullable', 'date'],
             'fitness_expiry' => ['nullable', 'date'],
             'permit_expiry' => ['nullable', 'date'],
@@ -340,7 +341,7 @@ class FleetController extends Controller
             'ownership_type' => ['sometimes', 'in:company_owned,leased,attached'],
             'purchase_date' => ['nullable', 'date'],
             'purchase_value' => ['nullable', 'numeric', 'min:0'],
-            'assigned_driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
+            'assigned_driver_id' => ['nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'insurance_expiry' => ['nullable', 'date'],
             'fitness_expiry' => ['nullable', 'date'],
             'permit_expiry' => ['nullable', 'date'],
@@ -500,8 +501,8 @@ class FleetController extends Controller
     public function storeDriver(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'vendor_id' => ['nullable', 'uuid', 'exists:vendors,id'],
-            'user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'vendor_id' => ['nullable', 'uuid', Rule::exists('vendors', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'user_id' => ['nullable', 'uuid', Rule::exists('users', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'name' => ['required', 'string', 'max:150'],
             'mobile' => ['required', 'string', 'regex:/^\+?[\d\s\-()]{8,20}$/', 'max:20'],
             'address' => ['nullable', 'string', 'max:500'],
@@ -554,7 +555,7 @@ class FleetController extends Controller
     {
         $this->ensureSameTenant($driver, $request->user());
         $data = $request->validate([
-            'user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'user_id' => ['nullable', 'uuid', Rule::exists('users', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'address' => ['nullable', 'string', 'max:500'],
             'emergency_contact' => ['nullable', 'string', 'max:60'],
             'identity_ref' => ['nullable', 'string', 'max:80'],
@@ -601,8 +602,8 @@ class FleetController extends Controller
     public function storeDriverTransaction(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'driver_id' => ['required', 'uuid', 'exists:drivers,id'],
-            'trip_id' => ['nullable', 'uuid', 'exists:fleet_trips,id'],
+            'driver_id' => ['required', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'trip_id' => ['nullable', 'uuid', Rule::exists('fleet_trips', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'txn_date' => ['required', 'date'],
             'txn_type' => ['required', 'in:advance_given,cash_collected,reimbursement,deduction'],
             'amount' => ['required', 'numeric', 'min:0.01'],
@@ -629,17 +630,22 @@ class FleetController extends Controller
     {
         $user = $request->user();
         $companyId = $this->tenantCompanyId($user) ?? Company::active()->id;
+        $request->validate([
+            'scheduled_start' => ['sometimes', 'date'],
+            'scheduled_end' => ['nullable', 'date'],
+        ]);
         $start = Carbon::parse($request->input('scheduled_start', now('Asia/Kolkata')->toDateTimeString()));
         $end = $request->filled('scheduled_end')
             ? Carbon::parse($request->input('scheduled_end'))
             : $start->copy()->addHours(4);
 
+        if ($end->lt($start)) {
+            throw ValidationException::withMessages(['scheduled_end' => ['End must be on or after the start.']]);
+        }
+
         $overlapping = FleetTrip::where('company_id', $companyId)
             ->whereIn('status', ['assigned', 'accepted', 'started'])
-            ->where(function ($q) use ($start, $end) {
-                $q->where('scheduled_start', '<=', $end)
-                    ->whereRaw('COALESCE(scheduled_end, scheduled_start) >= ?', [$start->toDateTimeString()]);
-            })
+            ->overlapping($start, $end)
             ->get(['vehicle_id', 'driver_id', 'trip_no']);
 
         $busyVehicleIds = $overlapping->pluck('vehicle_id')->filter()->unique()->values()->all();
@@ -699,10 +705,7 @@ class FleetController extends Controller
                 ->where('vehicle_id', $vehicleId)
                 ->whereIn('status', $activeStatuses)
                 ->when($ignoreTripId, fn ($q) => $q->where('id', '!=', $ignoreTripId))
-                ->where(function ($q) use ($start, $end) {
-                    $q->where('scheduled_start', '<=', $end)
-                        ->whereRaw('COALESCE(scheduled_end, scheduled_start) >= ?', [$start->toDateTimeString()]);
-                })
+                ->overlapping($start, $end)
                 ->first();
             if ($conflict) {
                 throw ValidationException::withMessages([
@@ -715,10 +718,7 @@ class FleetController extends Controller
                 ->where('driver_id', $driverId)
                 ->whereIn('status', $activeStatuses)
                 ->when($ignoreTripId, fn ($q) => $q->where('id', '!=', $ignoreTripId))
-                ->where(function ($q) use ($start, $end) {
-                    $q->where('scheduled_start', '<=', $end)
-                        ->whereRaw('COALESCE(scheduled_end, scheduled_start) >= ?', [$start->toDateTimeString()]);
-                })
+                ->overlapping($start, $end)
                 ->first();
             if ($conflict) {
                 throw ValidationException::withMessages([
@@ -731,8 +731,8 @@ class FleetController extends Controller
     public function storeTrip(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'booking_id' => ['nullable', 'uuid', 'exists:bookings,id'],
-            'customer_id' => ['nullable', 'uuid', 'exists:customers,id'],
+            'booking_id' => ['nullable', 'uuid', Rule::exists('bookings', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'customer_name' => ['required', 'string', 'max:150'],
             'customer_mobile' => ['nullable', 'string', 'max:30'],
             'trip_type' => ['required', 'in:local,airport,outstation,package'],
@@ -740,8 +740,8 @@ class FleetController extends Controller
             'drop_location' => ['required', 'string', 'max:255'],
             'scheduled_start' => ['required', 'date'],
             'scheduled_end' => ['nullable', 'date', 'after_or_equal:scheduled_start'],
-            'vehicle_id' => ['nullable', 'uuid', 'exists:vehicles,id'],
-            'driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
+            'vehicle_id' => ['nullable', 'uuid', Rule::exists('vehicles', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'driver_id' => ['nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'agreed_amount' => ['required', 'numeric', 'min:0'],
             'advance_received' => ['sometimes', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:1000'],
@@ -751,36 +751,42 @@ class FleetController extends Controller
         $start = Carbon::parse($data['scheduled_start']);
         $end = !empty($data['scheduled_end']) ? Carbon::parse($data['scheduled_end']) : $start->copy()->addHours(4);
 
-        $this->assertNoTripConflict($companyId, $data['vehicle_id'] ?? null, $data['driver_id'] ?? null, $start, $end);
+        return DB::transaction(function () use ($request, $companyId, $data, $start, $end) {
+            Company::lockForUpdate()->findOrFail($companyId);
+            $this->assertNoTripConflict($companyId, $data['vehicle_id'] ?? null, $data['driver_id'] ?? null, $start, $end);
 
-        $agreed = number_format((float) $data['agreed_amount'], 2, '.', '');
-        $adv = number_format((float) ($data['advance_received'] ?? 0), 2, '.', '');
-        $bal = bcsub($agreed, $adv, 2);
-        if (bccomp($bal, '0.00', 2) < 0) $bal = '0.00';
+            $agreed = number_format((float) $data['agreed_amount'], 2, '.', '');
+            $adv = number_format((float) ($data['advance_received'] ?? 0), 2, '.', '');
+            $bal = bcsub($agreed, $adv, 2);
+            if (bccomp($bal, '0.00', 2) < 0) {
+                throw ValidationException::withMessages(['advance_received' => ['Advance cannot exceed the agreed fare.']]);
+            }
 
-        $status = (!empty($data['vehicle_id']) && !empty($data['driver_id'])) ? 'assigned' : 'pending';
+            $status = (!empty($data['vehicle_id']) && !empty($data['driver_id'])) ? 'assigned' : 'pending';
 
-        $trip = FleetTrip::create([
-            'company_id' => $companyId,
-            'trip_no' => $this->nextCode($companyId, 'fleet_trips', 'trip_no', 'TRP'),
-            ...$data,
-            'agreed_amount' => $agreed,
-            'advance_received' => $adv,
-            'balance_amount' => $bal,
-            'status' => $status,
-            'created_by' => $request->user()->id,
-        ]);
+            $trip = FleetTrip::create([
+                'company_id' => $companyId,
+                'trip_no' => $this->nextCode($companyId, 'fleet_trips', 'trip_no', 'TRP'),
+                ...$data,
+                'scheduled_end' => $end,
+                'agreed_amount' => $agreed,
+                'advance_received' => $adv,
+                'balance_amount' => $bal,
+                'status' => $status,
+                'created_by' => $request->user()->id,
+            ]);
 
-        $this->auditService->log('fleet.trip.create', 'fleet_trip', $trip->id, null, $trip->toArray());
-        return response()->json(['data' => $trip->load(['vehicle:id,registration_no,make_model', 'driver:id,name,mobile'])], 201);
+            $this->auditService->log('fleet.trip.create', 'fleet_trip', $trip->id, null, $trip->toArray());
+            return response()->json(['data' => $trip->load(['vehicle:id,registration_no,make_model', 'driver:id,name,mobile'])], 201);
+        });
     }
 
     public function updateTrip(Request $request, FleetTrip $trip): JsonResponse
     {
         $this->ensureSameTenant($trip, $request->user());
         $data = $request->validate([
-            'vehicle_id' => ['nullable', 'uuid', 'exists:vehicles,id'],
-            'driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
+            'vehicle_id' => ['nullable', 'uuid', Rule::exists('vehicles', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'driver_id' => ['nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'status' => ['sometimes', 'in:pending,assigned,accepted,started,completed,cancelled,issue_reported'],
             'advance_received' => ['sometimes', 'numeric', 'min:0'],
             'start_odometer' => ['nullable', 'integer', 'min:0'],
@@ -791,62 +797,71 @@ class FleetController extends Controller
             'issue_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $nextVehicle = array_key_exists('vehicle_id', $data) ? $data['vehicle_id'] : $trip->vehicle_id;
-        $nextDriver = array_key_exists('driver_id', $data) ? $data['driver_id'] : $trip->driver_id;
-        $nextStatus = $data['status'] ?? $trip->status;
+        return DB::transaction(function () use ($request, $trip, $data) {
+            Company::lockForUpdate()->findOrFail($trip->company_id);
+            $trip = FleetTrip::lockForUpdate()->findOrFail($trip->id);
+            $nextVehicle = array_key_exists('vehicle_id', $data) ? $data['vehicle_id'] : $trip->vehicle_id;
+            $nextDriver = array_key_exists('driver_id', $data) ? $data['driver_id'] : $trip->driver_id;
+            $nextStatus = $data['status'] ?? $trip->status;
 
-        if (in_array($nextStatus, ['assigned', 'accepted', 'started'], true)) {
-            $start = Carbon::parse($trip->scheduled_start);
-            $end = $trip->scheduled_end ? Carbon::parse($trip->scheduled_end) : $start->copy()->addHours(4);
-            $this->assertNoTripConflict($trip->company_id, $nextVehicle, $nextDriver, $start, $end, $trip->id);
-        }
-
-        $startOdo = $data['start_odometer'] ?? $trip->start_odometer;
-        $endOdo = $data['end_odometer'] ?? $trip->end_odometer;
-        if ($startOdo !== null && $endOdo !== null && $endOdo < $startOdo) {
-            throw ValidationException::withMessages(['end_odometer' => ['Ending odometer cannot be less than starting odometer.']]);
-        }
-
-        $totalKm = ($startOdo !== null && $endOdo !== null) ? ($endOdo - $startOdo) : $trip->total_km;
-        $adv = array_key_exists('advance_received', $data)
-            ? number_format((float) $data['advance_received'], 2, '.', '')
-            : (string) $trip->advance_received;
-        $bal = bcsub((string) $trip->agreed_amount, $adv, 2);
-        if (bccomp($bal, '0.00', 2) < 0) $bal = '0.00';
-
-        $trip->update([
-            ...$data,
-            'total_km' => $totalKm,
-            'advance_received' => $adv,
-            'balance_amount' => $bal,
-        ]);
-
-        if ($endOdo !== null && $trip->vehicle_id) {
-            $vehicle = Vehicle::find($trip->vehicle_id);
-            if ($vehicle && $endOdo > (int) $vehicle->current_odometer) {
-                $vehicle->update(['current_odometer' => $endOdo]);
+            if (in_array($nextStatus, ['assigned', 'accepted', 'started'], true)) {
+                $start = Carbon::parse($trip->scheduled_start);
+                $end = $trip->scheduled_end ? Carbon::parse($trip->scheduled_end) : $start->copy()->addHours(4);
+                $this->assertNoTripConflict($trip->company_id, $nextVehicle, $nextDriver, $start, $end, $trip->id);
             }
-        }
 
-        if ($nextStatus === 'completed' && $startOdo !== null && $endOdo !== null && $trip->vehicle_id) {
-            FleetMeterLog::firstOrCreate(
-                ['company_id' => $trip->company_id, 'trip_id' => $trip->id],
-                [
-                    'vehicle_id' => $trip->vehicle_id,
-                    'driver_id' => $trip->driver_id,
-                    'log_date' => now('Asia/Kolkata')->toDateString(),
-                    'start_odometer' => $startOdo,
-                    'end_odometer' => $endOdo,
-                    'distance_km' => $totalKm,
-                    'start_taxi_meter' => $data['start_taxi_meter'] ?? $trip->start_taxi_meter,
-                    'end_taxi_meter' => $data['end_taxi_meter'] ?? $trip->end_taxi_meter,
-                    'submitted_by' => $request->user()->id,
-                ]
-            );
-        }
+            $startOdo = $data['start_odometer'] ?? $trip->start_odometer;
+            $endOdo = $data['end_odometer'] ?? $trip->end_odometer;
+            if ($startOdo !== null && $endOdo !== null && $endOdo < $startOdo) {
+                throw ValidationException::withMessages(['end_odometer' => ['Ending odometer cannot be less than starting odometer.']]);
+            }
 
-        $this->auditService->log('fleet.trip.update', 'fleet_trip', $trip->id, null, $trip->fresh()->toArray());
-        return response()->json(['data' => $trip->fresh(['vehicle:id,registration_no,make_model', 'driver:id,name,mobile'])]);
+            $totalKm = ($startOdo !== null && $endOdo !== null) ? ($endOdo - $startOdo) : $trip->total_km;
+            $adv = array_key_exists('advance_received', $data)
+                ? number_format((float) $data['advance_received'], 2, '.', '')
+                : (string) $trip->advance_received;
+            $bal = bcsub((string) $trip->agreed_amount, $adv, 2);
+            if (bccomp($bal, '0.00', 2) < 0) {
+                if (array_key_exists('advance_received', $data)) {
+                    throw ValidationException::withMessages(['advance_received' => ['Advance cannot exceed the agreed fare.']]);
+                }
+                $bal = '0.00';
+            }
+
+            $trip->update([
+                ...$data,
+                'total_km' => $totalKm,
+                'advance_received' => $adv,
+                'balance_amount' => $bal,
+            ]);
+
+            if ($endOdo !== null && $trip->vehicle_id) {
+                $vehicle = Vehicle::find($trip->vehicle_id);
+                if ($vehicle && $endOdo > (int) $vehicle->current_odometer) {
+                    $vehicle->update(['current_odometer' => $endOdo]);
+                }
+            }
+
+            if ($nextStatus === 'completed' && $startOdo !== null && $endOdo !== null && $trip->vehicle_id) {
+                FleetMeterLog::firstOrCreate(
+                    ['company_id' => $trip->company_id, 'trip_id' => $trip->id],
+                    [
+                        'vehicle_id' => $trip->vehicle_id,
+                        'driver_id' => $trip->driver_id,
+                        'log_date' => now('Asia/Kolkata')->toDateString(),
+                        'start_odometer' => $startOdo,
+                        'end_odometer' => $endOdo,
+                        'distance_km' => $totalKm,
+                        'start_taxi_meter' => $data['start_taxi_meter'] ?? $trip->start_taxi_meter,
+                        'end_taxi_meter' => $data['end_taxi_meter'] ?? $trip->end_taxi_meter,
+                        'submitted_by' => $request->user()->id,
+                    ]
+                );
+            }
+
+            $this->auditService->log('fleet.trip.update', 'fleet_trip', $trip->id, null, $trip->fresh()->toArray());
+            return response()->json(['data' => $trip->fresh(['vehicle:id,registration_no,make_model', 'driver:id,name,mobile'])]);
+        });
     }
 
     public function collectTripPayment(Request $request, FleetTrip $trip): JsonResponse
@@ -858,54 +873,62 @@ class FleetController extends Controller
             'collection_date' => ['nullable', 'date'],
         ]);
 
-        $amt = number_format((float) $data['amount'], 2, '.', '');
-        $newAdv = bcadd((string) $trip->advance_received, $amt, 2);
-        $newBal = bcsub((string) $trip->agreed_amount, $newAdv, 2);
-        if (bccomp($newBal, '0.00', 2) < 0) $newBal = '0.00';
+        return DB::transaction(function () use ($request, $trip, $data) {
+            $trip = FleetTrip::lockForUpdate()->findOrFail($trip->id);
+            $amt = number_format((float) $data['amount'], 2, '.', '');
+            $newAdv = bcadd((string) $trip->advance_received, $amt, 2);
+            $newBal = bcsub((string) $trip->agreed_amount, $newAdv, 2);
+            if (bccomp($newBal, '0.00', 2) < 0) {
+                throw ValidationException::withMessages(['amount' => ['Collection exceeds the outstanding fare.']]);
+            }
+            if (($data['payment_mode'] ?? '') === 'driver_cash' && !$trip->driver_id) {
+                throw ValidationException::withMessages(['payment_mode' => ['Assign a driver before recording driver cash.']]);
+            }
 
-        $trip->update([
-            'advance_received' => $newAdv,
-            'balance_amount' => $newBal,
-        ]);
-
-        $mode = $data['payment_mode'] ?? 'cash';
-        $collDate = $data['collection_date'] ?? now('Asia/Kolkata')->toDateString();
-
-        if ($mode === 'driver_cash' && $trip->driver_id) {
-            FleetDriverTransaction::create([
-                'company_id' => $trip->company_id,
-                'driver_id' => $trip->driver_id,
-                'trip_id' => $trip->id,
-                'txn_date' => $collDate,
-                'txn_type' => 'cash_collected',
-                'amount' => $amt,
-                'payment_mode' => 'cash',
-                'notes' => "Customer cash collected on {$trip->trip_no}",
-                'created_by' => $request->user()->id,
+            $trip->update([
+                'advance_received' => $newAdv,
+                'balance_amount' => $newBal,
             ]);
-        }
 
-        $debitCode = in_array($mode, ['cash', 'driver_cash'], true) ? '1100' : '1200';
-        $jeId = $this->tryPostFleetJournal(
-            $trip->company_id,
-            'receipt',
-            $collDate,
-            "Fleet Trip Collection {$trip->trip_no} ({$trip->customer_name})",
-            'fleet_trip',
-            $trip->id,
-            $debitCode,
-            '4200',
-            $amt,
-            $request->user()
-        );
+            $mode = $data['payment_mode'] ?? 'cash';
+            $collDate = $data['collection_date'] ?? now('Asia/Kolkata')->toDateString();
 
-        $this->auditService->log('fleet.trip.collect', 'fleet_trip', $trip->id, null, [
-            'amount' => $amt,
-            'payment_mode' => $mode,
-            'journal_entry_id' => $jeId,
-        ]);
+            if ($mode === 'driver_cash' && $trip->driver_id) {
+                FleetDriverTransaction::create([
+                    'company_id' => $trip->company_id,
+                    'driver_id' => $trip->driver_id,
+                    'trip_id' => $trip->id,
+                    'txn_date' => $collDate,
+                    'txn_type' => 'cash_collected',
+                    'amount' => $amt,
+                    'payment_mode' => 'cash',
+                    'notes' => "Customer cash collected on {$trip->trip_no}",
+                    'created_by' => $request->user()->id,
+                ]);
+            }
 
-        return response()->json(['data' => $trip->fresh(['vehicle:id,registration_no,make_model', 'driver:id,name,mobile'])]);
+            $debitCode = in_array($mode, ['cash', 'driver_cash'], true) ? '1100' : '1200';
+            $jeId = $this->tryPostFleetJournal(
+                $trip->company_id,
+                'receipt',
+                $collDate,
+                "Fleet Trip Collection {$trip->trip_no} ({$trip->customer_name})",
+                'fleet_trip',
+                $trip->id,
+                $debitCode,
+                '4200',
+                $amt,
+                $request->user()
+            );
+
+            $this->auditService->log('fleet.trip.collect', 'fleet_trip', $trip->id, null, [
+                'amount' => $amt,
+                'payment_mode' => $mode,
+                'journal_entry_id' => $jeId,
+            ]);
+
+            return response()->json(['data' => $trip->fresh(['vehicle:id,registration_no,make_model', 'driver:id,name,mobile'])]);
+        });
     }
 
     // 6. Vehicle Meter Reading & Kilometre Management
@@ -922,9 +945,9 @@ class FleetController extends Controller
     public function storeMeterLog(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'vehicle_id' => ['required', 'uuid', 'exists:vehicles,id'],
-            'driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
-            'trip_id' => ['nullable', 'uuid', 'exists:fleet_trips,id'],
+            'vehicle_id' => ['required', 'uuid', Rule::exists('vehicles', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'driver_id' => ['nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'trip_id' => ['nullable', 'uuid', Rule::exists('fleet_trips', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'log_date' => ['required', 'date'],
             'start_odometer' => ['required', 'integer', 'min:0'],
             'end_odometer' => ['required', 'integer', 'gte:start_odometer'],
@@ -1031,9 +1054,9 @@ class FleetController extends Controller
     public function storeFuelLog(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'vehicle_id' => ['required', 'uuid', 'exists:vehicles,id'],
-            'driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
-            'trip_id' => ['nullable', 'uuid', 'exists:fleet_trips,id'],
+            'vehicle_id' => ['required', 'uuid', Rule::exists('vehicles', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'driver_id' => ['nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'trip_id' => ['nullable', 'uuid', Rule::exists('fleet_trips', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'fuel_date' => ['required', 'date'],
             'fuel_station' => ['nullable', 'string', 'max:150'],
             'fuel_type' => ['required', 'in:petrol,diesel,cng,electric'],
@@ -1138,9 +1161,9 @@ class FleetController extends Controller
     public function storeExpense(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'vehicle_id' => ['required', 'uuid', 'exists:vehicles,id'],
-            'driver_id' => ['nullable', 'uuid', 'exists:drivers,id'],
-            'trip_id' => ['nullable', 'uuid', 'exists:fleet_trips,id'],
+            'vehicle_id' => ['required', 'uuid', Rule::exists('vehicles', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'driver_id' => ['required_if:payment_mode,driver_paid', 'nullable', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'trip_id' => ['nullable', 'uuid', Rule::exists('fleet_trips', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'expense_date' => ['required', 'date'],
             'category' => ['required', 'in:fuel,engine_oil,tyres,punctures,servicing,spare_parts,repairs,battery,cleaning,parking,toll_tax,challan,insurance,fitness,permit,puc,driver_allowance,misc'],
             'amount' => ['required', 'numeric', 'min:0.01'],
@@ -1170,44 +1193,53 @@ class FleetController extends Controller
         $this->ensureSameTenant($expense, $request->user());
         $data = $request->validate(['status' => ['required', 'in:approved,rejected']]);
 
-        $jeId = $expense->journal_entry_id;
-        if ($data['status'] === 'approved' && !$jeId) {
-            $jeId = $this->tryPostFleetJournal(
-                $expense->company_id,
-                'payment',
-                $expense->expense_date->toDateString(),
-                "Fleet Expense ({$expense->category}): {$expense->description}",
-                'fleet_expense',
-                $expense->id,
-                '5200',
-                $this->paymentCreditAccountCode($expense->payment_mode ?? 'cash'),
-                (string) $expense->amount,
-                $request->user()
-            );
-
-            if ($expense->payment_mode === 'driver_paid' && $expense->driver_id) {
-                FleetDriverTransaction::create([
-                    'company_id' => $expense->company_id,
-                    'driver_id' => $expense->driver_id,
-                    'trip_id' => $expense->trip_id,
-                    'txn_date' => $expense->expense_date->toDateString(),
-                    'txn_type' => 'reimbursement',
-                    'amount' => (string) $expense->amount,
-                    'payment_mode' => 'cash',
-                    'notes' => "Approved expense reimbursement: {$expense->description}",
-                    'created_by' => $request->user()->id,
-                ]);
+        return DB::transaction(function () use ($request, $expense, $data) {
+            $expense = FleetExpense::lockForUpdate()->findOrFail($expense->id);
+            if ($expense->status !== 'pending') {
+                if ($expense->status !== $data['status']) {
+                    throw ValidationException::withMessages(['status' => ['This expense has already been reviewed.']]);
+                }
+                return response()->json(['data' => $expense->load(['vehicle:id,registration_no', 'driver:id,name'])]);
             }
-        }
+            $jeId = $expense->journal_entry_id;
+            if ($data['status'] === 'approved' && !$jeId) {
+                $jeId = $this->tryPostFleetJournal(
+                    $expense->company_id,
+                    'payment',
+                    $expense->expense_date->toDateString(),
+                    "Fleet Expense ({$expense->category}): {$expense->description}",
+                    'fleet_expense',
+                    $expense->id,
+                    '5200',
+                    $this->paymentCreditAccountCode($expense->payment_mode ?? 'cash'),
+                    (string) $expense->amount,
+                    $request->user()
+                );
 
-        $expense->update([
-            'status' => $data['status'],
-            'approved_by' => $request->user()->id,
-            'journal_entry_id' => $jeId,
-        ]);
+                if ($expense->payment_mode === 'driver_paid' && $expense->driver_id) {
+                    FleetDriverTransaction::create([
+                        'company_id' => $expense->company_id,
+                        'driver_id' => $expense->driver_id,
+                        'trip_id' => $expense->trip_id,
+                        'txn_date' => $expense->expense_date->toDateString(),
+                        'txn_type' => 'reimbursement',
+                        'amount' => (string) $expense->amount,
+                        'payment_mode' => 'cash',
+                        'notes' => "Approved expense reimbursement: {$expense->description}",
+                        'created_by' => $request->user()->id,
+                    ]);
+                }
+            }
 
-        $this->auditService->log('fleet.expense.review', 'fleet_expense', $expense->id, null, $data);
-        return response()->json(['data' => $expense->fresh(['vehicle:id,registration_no', 'driver:id,name'])]);
+            $expense->update([
+                'status' => $data['status'],
+                'approved_by' => $request->user()->id,
+                'journal_entry_id' => $jeId,
+            ]);
+
+            $this->auditService->log('fleet.expense.review', 'fleet_expense', $expense->id, null, $data);
+            return response()->json(['data' => $expense->fresh(['vehicle:id,registration_no', 'driver:id,name'])]);
+        });
     }
 
     // 9. Vehicle Maintenance & Service Management
@@ -1221,7 +1253,7 @@ class FleetController extends Controller
     public function storeMaintenanceLog(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'vehicle_id' => ['required', 'uuid', 'exists:vehicles,id'],
+            'vehicle_id' => ['required', 'uuid', Rule::exists('vehicles', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'service_date' => ['required', 'date'],
             'odometer_reading' => ['sometimes', 'integer', 'min:0'],
             'service_type' => ['required', 'in:regular_service,oil_change,tyre_replacement,battery,brakes,inspection,repair,compliance_renewal'],
@@ -1281,7 +1313,7 @@ class FleetController extends Controller
     public function storeDriverSettlement(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'driver_id' => ['required', 'uuid', 'exists:drivers,id'],
+            'driver_id' => ['required', 'uuid', Rule::exists('drivers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'period' => ['required', 'string', 'max:20'],
             'settlement_date' => ['required', 'date'],
             'base_salary' => ['sometimes', 'numeric', 'min:0'],
@@ -1337,35 +1369,38 @@ class FleetController extends Controller
     public function payDriverSettlement(Request $request, FleetDriverSettlement $settlement): JsonResponse
     {
         $this->ensureSameTenant($settlement, $request->user());
-        if ($settlement->status !== 'paid') {
-            $jeId = $this->tryPostFleetJournal(
-                $settlement->company_id,
-                'payment',
-                $settlement->settlement_date->toDateString(),
-                "Driver Salary Settlement {$settlement->settlement_no}",
-                'fleet_driver_settlement',
-                $settlement->id,
-                '5200',
-                $this->paymentCreditAccountCode($settlement->payment_mode ?? 'bank_transfer'),
-                (string) $settlement->net_payable,
-                $request->user()
-            );
+        return DB::transaction(function () use ($request, $settlement) {
+            $settlement = FleetDriverSettlement::lockForUpdate()->findOrFail($settlement->id);
+            if ($settlement->status !== 'paid') {
+                $jeId = $this->tryPostFleetJournal(
+                    $settlement->company_id,
+                    'payment',
+                    $settlement->settlement_date->toDateString(),
+                    "Driver Salary Settlement {$settlement->settlement_no}",
+                    'fleet_driver_settlement',
+                    $settlement->id,
+                    '5200',
+                    $this->paymentCreditAccountCode($settlement->payment_mode ?? 'bank_transfer'),
+                    (string) $settlement->net_payable,
+                    $request->user()
+                );
 
-            $settlement->update(['status' => 'paid', 'journal_entry_id' => $jeId]);
+                $settlement->update(['status' => 'paid', 'journal_entry_id' => $jeId]);
 
-            FleetDriverTransaction::create([
-                'company_id' => $settlement->company_id,
-                'driver_id' => $settlement->driver_id,
-                'txn_date' => $settlement->settlement_date->toDateString(),
-                'txn_type' => 'salary_paid',
-                'amount' => (string) $settlement->net_payable,
-                'payment_mode' => $settlement->payment_mode ?? 'bank_transfer',
-                'notes' => "Settlement {$settlement->settlement_no} ({$settlement->period})",
-                'created_by' => $request->user()->id,
-            ]);
-        }
-        $this->auditService->log('fleet.settlement.pay', 'fleet_driver_settlement', $settlement->id);
-        return response()->json(['data' => $settlement->fresh('driver:id,name,driver_code')]);
+                FleetDriverTransaction::create([
+                    'company_id' => $settlement->company_id,
+                    'driver_id' => $settlement->driver_id,
+                    'txn_date' => $settlement->settlement_date->toDateString(),
+                    'txn_type' => 'salary_paid',
+                    'amount' => (string) $settlement->net_payable,
+                    'payment_mode' => $settlement->payment_mode ?? 'bank_transfer',
+                    'notes' => "Settlement {$settlement->settlement_no} ({$settlement->period})",
+                    'created_by' => $request->user()->id,
+                ]);
+            }
+            $this->auditService->log('fleet.settlement.pay', 'fleet_driver_settlement', $settlement->id);
+            return response()->json(['data' => $settlement->fresh('driver:id,name,driver_code')]);
+        });
     }
 
     // 11. Vehicle Income & Profitability
@@ -1539,7 +1574,11 @@ class FleetController extends Controller
         if (!$driver || $trip->driver_id !== $driver->id) {
             throw new HttpException(403, 'Trip is not assigned to this driver.');
         }
-        $request->merge(['vehicle_id' => $trip->vehicle_id, 'driver_id' => $driver->id]);
+        if ($driver->user_id !== $request->user()->id && !$request->user()->hasPermission('bookings', 'edit')) {
+            abort(403);
+        }
+        $action = $request->validate(['status' => ['required', 'in:accepted,started,completed,issue_reported']]);
+        $request->replace($action + $request->only(['start_odometer', 'end_odometer', 'start_taxi_meter', 'end_taxi_meter', 'issue_note']));
         return $this->updateTrip($request, $trip);
     }
 

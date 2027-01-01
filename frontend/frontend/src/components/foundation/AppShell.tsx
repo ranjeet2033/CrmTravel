@@ -189,8 +189,8 @@ export default function AppShell() {
     '/customers': 'customers',
     '/vendors': 'vendors',
     '/accounting': 'accounting',
-    '/gst': 'gst',
-    '/settlement': 'settlement',
+    '/gst': 'accounting',
+    '/settlement': 'accounting',
     '/communication': 'communication',
     '/marketing': 'marketing',
     '/support-tickets': 'support_tickets',
@@ -374,9 +374,19 @@ export default function AppShell() {
               {sidebarExpanded && reportsOpen && (
                 <div className="ml-3 pl-2.5 border-l border-white/15 space-y-2 py-1">
                   {REPORTS_SUBMENU_GROUPS.map((grp) => {
-                    const visibleItems = grp.items.filter(
-                      (it) => !it.requiresProfitPerm || can('packages', 'reveal') || can('invoices', 'view')
-                    );
+                    const visibleItems = grp.items.filter((it) => {
+                      if (it.report === 'booking-profitability') return can('packages', 'reveal') || can('invoices', 'view');
+                      if (['lead-funnel', 'leads-detailed', 'source-conversion'].includes(it.report)) return can('leads', 'view');
+                      if (it.report === 'quotation-pipeline') return can('quotations', 'view');
+                      if (['bookings-summary', 'bookings-detailed'].includes(it.report)) return can('bookings', 'view');
+                      if (['collections', 'receivables', 'payables', 'profit-loss', 'balance-sheet', 'cash-flow'].includes(it.report)) {
+                        return can('invoices', 'view') || can('payments', 'view');
+                      }
+                      if (it.report === 'agent-performance') return can('agents', 'view');
+                      if (it.report === 'customer-history') return can('customers', 'view');
+                      if (it.report === 'employee-performance') return can('users', 'view') || can('leads', 'view');
+                      return true;
+                    });
                     if (visibleItems.length === 0) return null;
                     const isGroupOpen = openReportGroups[grp.group] ?? true;
                     const isGroupActive =

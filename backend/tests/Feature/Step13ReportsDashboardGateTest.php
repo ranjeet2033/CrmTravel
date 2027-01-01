@@ -127,6 +127,9 @@ class Step13ReportsDashboardGateTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.summary.total_gross_margin', '8000.00');
 
+        $this->withToken($this->adminToken)->getJson('/api/v1/reports/booking-profitability?export=xlsx&search=unmatched-name')
+            ->assertOk()->assertJsonCount(0, 'data.rows');
+
         // Detailed reports (bookings-detailed, leads-detailed, receivables)
         $this->withToken($this->adminToken)->getJson('/api/v1/reports/bookings-detailed')
             ->assertOk()

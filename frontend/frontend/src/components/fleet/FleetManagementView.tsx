@@ -71,7 +71,7 @@ import {
   useUpdateFleetVehicleMutation,
 } from '../../api/useFleetApi';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate, formatINR } from '../../utils/formatters';
+import { formatDate, formatINR, toLocalDateInputValue } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
 type FleetTab =
@@ -103,12 +103,19 @@ const FLEET_REPORTS = [
   { key: 'driver-ledger', label: 'Driver-Wise Account Ledger' },
 ] as const;
 
+function localDateTimeInputValue() {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return toLocalDateInputValue() + 'T' + hours + ':' + minutes;
+}
+
 export default function FleetManagementView() {
   const { theme, addToast } = useAuthStore();
   const isDark = theme === 'dark';
   const [tab, setTab] = useState<FleetTab>('dashboard');
-  const [fromDate, setFromDate] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
-  const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [fromDate, setFromDate] = useState(() => toLocalDateInputValue().slice(0, 8) + '01');
+  const [toDate, setToDate] = useState(() => toLocalDateInputValue());
 
   const cardClass = isDark
     ? 'bg-slate-900/90 border border-slate-800/90 rounded-2xl p-4 sm:p-5 text-slate-100 shadow-lg shadow-black/20'
@@ -224,7 +231,7 @@ export default function FleetManagementView() {
   const [drvTxnDriverId, setDrvTxnDriverId] = useState('');
   const [drvTxnType, setDrvTxnType] = useState('advance_given');
   const [drvTxnAmt, setDrvTxnAmt] = useState('');
-  const [drvTxnDate, setDrvTxnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [drvTxnDate, setDrvTxnDate] = useState(() => toLocalDateInputValue());
   const [drvTxnNotes, setDrvTxnNotes] = useState('');
 
   // Vehicle form state
@@ -247,7 +254,7 @@ export default function FleetManagementView() {
   const [dName, setDName] = useState('');
   const [dMobile, setDMobile] = useState('');
   const [dLic, setDLic] = useState('');
-  const [dLicExp, setDLicExp] = useState(() => new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10));
+  const [dLicExp, setDLicExp] = useState(() => toLocalDateInputValue(365));
   const [dSalType, setDSalType] = useState('monthly');
   const [dSalRate, setDSalRate] = useState('18000');
 
@@ -257,16 +264,16 @@ export default function FleetManagementView() {
   const [tType, setTType] = useState('local');
   const [tPickup, setTPickup] = useState('');
   const [tDrop, setTDrop] = useState('');
-  const [tStart, setTStart] = useState(() => new Date().toISOString().slice(0, 16));
+  const [tStart, setTStart] = useState(localDateTimeInputValue);
   const [tVehicleId, setTVehicleId] = useState('');
   const [tDriverId, setTDriverId] = useState('');
   const [tAmount, setTAmount] = useState('2500');
-  const [tAdvance, setTAdvance] = useState('500');
+  const [tAdvance, setTAdvance] = useState('0');
 
   // Meter form state
   const [mVehicleId, setMVehicleId] = useState('');
   const [mDriverId, setMDriverId] = useState('');
-  const [mDate, setMDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [mDate, setMDate] = useState(() => toLocalDateInputValue());
   const [mStartOdo, setMStartOdo] = useState('');
   const [mEndOdo, setMEndOdo] = useState('');
   const [mStartTaxi, setMStartTaxi] = useState('0');
@@ -275,7 +282,7 @@ export default function FleetManagementView() {
   // Fuel form state
   const [fVehicleId, setFVehicleId] = useState('');
   const [fDriverId, setFDriverId] = useState('');
-  const [fDate, setFDate] = useState(() => new Date().toISOString().slice(0, 16));
+  const [fDate, setFDate] = useState(localDateTimeInputValue);
   const [fStation, setFStation] = useState('');
   const [fType, setFType] = useState('diesel');
   const [fQty, setFQty] = useState('30');
@@ -285,8 +292,9 @@ export default function FleetManagementView() {
   const [fPayMode, setFPayMode] = useState('cash');
 
   // Expense form state
+  const [expenseDriverId, setExpenseDriverId] = useState('');
   const [eVehicleId, setEVehicleId] = useState('');
-  const [eDate, setEDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [eDate, setEDate] = useState(() => toLocalDateInputValue());
   const [eCat, setECat] = useState('toll_tax');
   const [eAmt, setEAmt] = useState('');
   const [eDesc, setEDesc] = useState('');
@@ -294,7 +302,7 @@ export default function FleetManagementView() {
 
   // Maintenance form state
   const [mtVehicleId, setMtVehicleId] = useState('');
-  const [mtDate, setMtDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [mtDate, setMtDate] = useState(() => toLocalDateInputValue());
   const [mtOdo, setMtOdo] = useState('0');
   const [mtType, setMtType] = useState('regular_service');
   const [mtWorkshop, setMtWorkshop] = useState('');
@@ -305,8 +313,8 @@ export default function FleetManagementView() {
 
   // Driver Settlement form state
   const [sDriverId, setSDriverId] = useState('');
-  const [sPeriod, setSPeriod] = useState(() => new Date().toISOString().slice(0, 7));
-  const [sDate, setSDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [sPeriod, setSPeriod] = useState(() => toLocalDateInputValue().slice(0, 7));
+  const [sDate, setSDate] = useState(() => toLocalDateInputValue());
   const [sBase, setSBase] = useState('18000');
   const [sComm, setSComm] = useState('0');
   const [sAllow, setSAllow] = useState('0');
@@ -967,7 +975,7 @@ export default function FleetManagementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4 flex items-center gap-2"><Plus className="w-4 h-4 text-blue-500" /> Add Vehicle</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-3 gap-3">
               <div><label className={labelClass}>Registration #</label><input className={inputClass} value={vReg} onChange={(e) => setVReg(e.target.value)} required placeholder="MH01AB1234" /></div>
               <div><label className={labelClass}>Make &amp; Model</label><input className={inputClass} value={vModel} onChange={(e) => setVModel(e.target.value)} placeholder="Toyota Innova Crysta" /></div>
               <div>
@@ -1047,7 +1055,7 @@ export default function FleetManagementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4 flex items-center gap-2"><Plus className="w-4 h-4 text-blue-500" /> Add Driver</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 gap-3">
               <div><label className={labelClass}>Full Name</label><input className={inputClass} value={dName} onChange={(e) => setDName(e.target.value)} required /></div>
               <div><label className={labelClass}>Mobile Number</label><input className={inputClass} value={dMobile} onChange={(e) => setDMobile(e.target.value)} placeholder="9876543210 or +91 9876543210" required /></div>
               <div><label className={labelClass}>Licence #</label><input className={inputClass} value={dLic} onChange={(e) => setDLic(e.target.value)} required /></div>
@@ -1083,7 +1091,7 @@ export default function FleetManagementView() {
                   trip_type: tType,
                   pickup_location: tPickup,
                   drop_location: tDrop,
-                  scheduled_start: tStart,
+                  scheduled_start: new Date(tStart).toISOString(),
                   vehicle_id: tVehicleId || null,
                   driver_id: tDriverId || null,
                   agreed_amount: Number(tAmount),
@@ -1100,7 +1108,7 @@ export default function FleetManagementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4 flex items-center gap-2"><Plus className="w-4 h-4 text-blue-500" /> Create &amp; Dispatch Trip</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-3 gap-3">
               <div><label className={labelClass}>Customer Name</label><input className={inputClass} value={tCustName} onChange={(e) => setTCustName(e.target.value)} required /></div>
               <div><label className={labelClass}>Customer Mobile</label><input className={inputClass} value={tCustMobile} onChange={(e) => setTCustMobile(e.target.value)} /></div>
               <div>
@@ -1130,7 +1138,7 @@ export default function FleetManagementView() {
                 </select>
               </div>
               <div><label className={labelClass}>Agreed Amount</label><input type="number" className={inputClass} value={tAmount} onChange={(e) => setTAmount(e.target.value)} min={0} required /></div>
-              <div><label className={labelClass}>Advance Received</label><input type="number" className={inputClass} value={tAdvance} onChange={(e) => setTAdvance(e.target.value)} min={0} /></div>
+              <div><label className={labelClass}>Advance Received</label><input type="number" className={inputClass} value={tAdvance} onChange={(e) => setTAdvance(e.target.value)} min={0} max={tAmount} /></div>
             </div>
             <button type="submit" disabled={createTripMut.isPending} className="mt-4 px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-500 disabled:opacity-50 cursor-pointer">
               {createTripMut.isPending ? 'Saving...' : 'Save Trip'}
@@ -1201,7 +1209,7 @@ export default function FleetManagementView() {
                 await createFuelMut.mutateAsync({
                   vehicle_id: fVehicleId,
                   driver_id: fDriverId || null,
-                  fuel_date: fDate,
+                  fuel_date: new Date(fDate).toISOString(),
                   fuel_station: fStation || null,
                   fuel_type: fType,
                   quantity_litres: Number(fQty),
@@ -1224,7 +1232,7 @@ export default function FleetManagementView() {
                 Total: {formatINR((Number(fQty || 0) * Number(fRate || 0)))}
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Vehicle</label>
                 <select className={inputClass} value={fVehicleId} onChange={(e) => setFVehicleId(e.target.value)} required>
@@ -1284,6 +1292,7 @@ export default function FleetManagementView() {
               try {
                 await createExpMut.mutateAsync({
                   vehicle_id: eVehicleId,
+                  driver_id: ePayMode === 'driver_paid' ? expenseDriverId : null,
                   expense_date: eDate,
                   category: eCat,
                   amount: Number(eAmt),
@@ -1300,7 +1309,7 @@ export default function FleetManagementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4">Record Vehicle Expense</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Vehicle</label>
                 <select className={inputClass} value={eVehicleId} onChange={(e) => setEVehicleId(e.target.value)} required>
@@ -1342,6 +1351,15 @@ export default function FleetManagementView() {
                   <option value="driver_paid">Driver Paid</option>
                 </select>
               </div>
+              {ePayMode === 'driver_paid' && (
+                <div>
+                  <label htmlFor="expense-driver" className={labelClass}>Driver to reimburse</label>
+                  <select id="expense-driver" className={inputClass} value={expenseDriverId} onChange={(e) => setExpenseDriverId(e.target.value)} required>
+                    <option value="">Select driver</option>
+                    {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.name}</option>)}
+                  </select>
+                </div>
+              )}
               <div><label className={labelClass}>Description</label><input className={inputClass} value={eDesc} onChange={(e) => setEDesc(e.target.value)} required /></div>
             </div>
             <button type="submit" disabled={createExpMut.isPending} className="mt-4 px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-500 disabled:opacity-50 cursor-pointer">Save Expense</button>
@@ -1433,7 +1451,7 @@ export default function FleetManagementView() {
             className={cardClass}
           >
             <h2 className="text-base font-semibold mb-4">Record Driver Advance / Cash Collected / Reimbursement</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
                 <label className={labelClass}>Driver</label>
                 <select className={inputClass} value={drvTxnDriverId} onChange={(e) => setDrvTxnDriverId(e.target.value)} required>
@@ -1537,7 +1555,7 @@ export default function FleetManagementView() {
         return (
           <div className="space-y-6">
             <div className={cardClass}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
                 <div className="md:col-span-2">
                   <label className={labelClass}>Fleet Report (Section 13)</label>
                   <select className={inputClass} value={fleetReportKey} onChange={(e) => setFleetReportKey(e.target.value)}>
@@ -1650,7 +1668,7 @@ export default function FleetManagementView() {
                               type="button"
                               onClick={async () => {
                                 try {
-                                  await driverPanelActionMut.mutateAsync({ id: t.id, payload: { status: 'accepted' } });
+                                  await driverPanelActionMut.mutateAsync({ id: t.id, payload: { driver_id: t.driver_id, status: 'accepted' } });
                                   addToast('Trip accepted.', 'success');
                                 } catch (err) {
                                   addToast(errMsg(err, 'Failed to accept trip'), 'error');
@@ -1666,7 +1684,7 @@ export default function FleetManagementView() {
                               type="button"
                               onClick={async () => {
                                 try {
-                                  await driverPanelActionMut.mutateAsync({ id: t.id, payload: { status: 'started' } });
+                                  await driverPanelActionMut.mutateAsync({ id: t.id, payload: { driver_id: t.driver_id, status: 'started' } });
                                   addToast('Trip started.', 'success');
                                 } catch (err) {
                                   addToast(errMsg(err, 'Failed to start trip'), 'error');
@@ -1697,7 +1715,7 @@ export default function FleetManagementView() {
                               type="button"
                               onClick={async () => {
                                 try {
-                                  await driverPanelActionMut.mutateAsync({ id: t.id, payload: { status: 'issue_reported', issue_note: 'Reported from Driver Panel' } });
+                                  await driverPanelActionMut.mutateAsync({ id: t.id, payload: { driver_id: t.driver_id, status: 'issue_reported', issue_note: 'Reported from Driver Panel' } });
                                   addToast('Issue reported to fleet manager.', 'info');
                                 } catch (err) {
                                   addToast(errMsg(err, 'Failed to report issue'), 'error');
@@ -1894,7 +1912,7 @@ export default function FleetManagementView() {
               <button type="button" onClick={() => setCollectTarget(null)} className="p-1 rounded-lg hover:bg-slate-500/20 cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
             <div className="space-y-3">
-              <div><label className={labelClass}>Amount (INR)</label><input type="number" step="0.01" min="0.01" className={inputClass} value={collectAmt} onChange={(e) => setCollectAmt(e.target.value)} required /></div>
+              <div><label className={labelClass}>Amount (INR)</label><input type="number" step="0.01" min="0.01" max={collectTarget.balance_amount} className={inputClass} value={collectAmt} onChange={(e) => setCollectAmt(e.target.value)} required /></div>
               <div>
                 <label className={labelClass}>Payment Mode</label>
                 <select className={inputClass} value={collectMode} onChange={(e) => setCollectMode(e.target.value)}>
@@ -1929,7 +1947,7 @@ export default function FleetManagementView() {
                   end_taxi_meter: compEndTaxi !== '' ? Number(compEndTaxi) : null,
                 };
                 if (completeTarget.fromDriverPanel) {
-                  await driverPanelActionMut.mutateAsync({ id: completeTarget.trip.id, payload });
+                  await driverPanelActionMut.mutateAsync({ id: completeTarget.trip.id, payload: { ...payload, driver_id: completeTarget.trip.driver_id } });
                 } else {
                   await updateTripMut.mutateAsync({ id: completeTarget.trip.id, payload });
                 }

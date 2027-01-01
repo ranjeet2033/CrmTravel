@@ -70,10 +70,29 @@ class ReportsController extends Controller
         return response()->json(['data' => $saved], 201);
     }
 
+    private function authorizeReportKey($user, string $key): void
+    {
+        $allowed = match (true) {
+            in_array($key, ['lead-funnel', 'leads-detailed', 'source-conversion'], true) => $user->hasPermission('leads', 'view'),
+            $key === 'quotation-pipeline' => $user->hasPermission('quotations', 'view'),
+            in_array($key, ['bookings-summary', 'bookings-detailed'], true) => $user->hasPermission('bookings', 'view'),
+            $key === 'booking-profitability' => $user->hasPermission('packages', 'reveal') || $user->hasPermission('invoices', 'view'),
+            in_array($key, ['collections', 'receivables', 'payables', 'profit-loss', 'balance-sheet', 'cash-flow'], true) => $user->hasPermission('invoices', 'view') || $user->hasPermission('payments', 'view'),
+            $key === 'agent-performance' => $user->hasPermission('agents', 'view'),
+            $key === 'customer-history' => $user->hasPermission('customers', 'view'),
+            $key === 'employee-performance' => $user->hasPermission('users', 'view') || $user->hasPermission('leads', 'view'),
+            default => true,
+        };
+        if (!$allowed) {
+            throw new HttpException(403, "Forbidden: you do not have permission to view the {$key} report.");
+        }
+    }
+
     // ACC-005: Profit & Loss (reconciled to GL posted journals)
     public function profitLoss(Request $request): Response
     {
         $user = $request->user();
+        $this->authorizeReportKey($user, 'profit-loss');
         $from = $request->input('from');
         $to = $request->input('to');
         $includeZero = filter_var($request->input('include_zero', false), FILTER_VALIDATE_BOOLEAN);
@@ -157,6 +176,7 @@ class ReportsController extends Controller
     // ACC-005: Balance Sheet (reconciled to GL posted journals)
     public function balanceSheet(Request $request): Response
     {
+        $this->authorizeReportKey($request->user(), 'balance-sheet');
         $asOf = $request->input('to');
         $accounts = $this->scopeCompany(Account::whereIn('account_type', ['asset', 'liability', 'equity'])->where('is_active', true), $request->user())
             ->orderBy('account_code')
@@ -200,6 +220,7 @@ class ReportsController extends Controller
     // ACC-005: Cash Flow (Cash 1100 & Bank 1200 movements)
     public function cashFlow(Request $request): Response
     {
+        $this->authorizeReportKey($request->user(), 'cash-flow');
         $from = $request->input('from');
         $to = $request->input('to');
         $cashBankIds = $this->scopeCompany(Account::whereIn('account_code', ['1100', '1200']), $request->user())->pluck('id');
@@ -239,6 +260,7 @@ class ReportsController extends Controller
     public function show(Request $request, string $key): Response
     {
         $user = $request->user();
+        $this->authorizeReportKey($user, $key);
         $from = $request->input('from');
         $to = $request->input('to');
         $status = $request->input('status');
@@ -318,6 +340,8 @@ class ReportsController extends Controller
             return $this->respondOrExport($request, $key, $rows, [
                 'bookings_count' => count($rows),
                 'total_buying' => $totCost,
+                'total_direct_cost' => $totCost,
+                'total_gross_margin' => bcsub($totSell, $totCost, 2),
                 'total_selling' => $totSell,
                 'total_profit' => bcsub($totSell, $totCost, 2),
                 'basis_note' => 'Gross margin = net selling value minus direct booking costs; overheads not auto-allocated.',
@@ -808,6 +832,21 @@ class ReportsController extends Controller
     {
         $export = $request->input('export');
         if (in_array($export, ['xlsx', 'csv', 'pdf'], true)) {
+            $search = mb_strtolower(trim((string) $request->input('search', '')));
+            $rows = array_values(array_filter($rows, function ($row) use ($request, $key, $search) {
+                if ($key === 'booking-profitability') {
+                    foreach (['destination', 'assigned_to'] as $field) {
+                        if ($request->filled($field) && ($row[$field] ?? null) !== $request->input($field)) {
+                            return false;
+                        }
+                    }
+                }
+                if ($search === '') return true;
+                foreach ($row as $value) {
+                    if (is_scalar($value) && str_contains(mb_strtolower((string) $value), $search)) return true;
+                }
+                return false;
+            }));
             $this->auditService->log('report.export', 'report', null, null, [
                 'report_key' => $key,
                 'format' => $export,

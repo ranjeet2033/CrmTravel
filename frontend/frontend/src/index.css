@@ -121,6 +121,13 @@ html:not(.dark) body {
     line-height: 1.45;
   }
 
+  select {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    min-width: 0;
+  }
+
   html:not(.dark) input:not([type="checkbox"]):not([type="radio"]):not(:disabled),
   html:not(.dark) select:not(:disabled),
   html:not(.dark) textarea:not(:disabled) {

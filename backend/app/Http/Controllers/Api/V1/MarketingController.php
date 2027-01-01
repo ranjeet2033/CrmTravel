@@ -21,6 +21,7 @@ use App\Services\CommunicationService;
 use App\Services\NumberingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -204,7 +205,7 @@ class MarketingController extends Controller
             'mobile' => ['nullable', 'string', 'max:25'],
             'dob' => ['nullable', 'date'],
             'marriage_anniversary' => ['nullable', 'date'],
-            'customer_id' => ['nullable', 'uuid', 'exists:customers,id'],
+            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
         ]);
 
         $contact = ClientGroupContact::create([
@@ -374,8 +375,8 @@ class MarketingController extends Controller
             'title' => ['required', 'string', 'max:200'],
             'channel' => ['required', 'in:email,whatsapp'],
             'campaign_type' => ['sometimes', 'in:general,trip,birthday,anniversary'],
-            'template_id' => ['nullable', 'uuid', 'exists:marketing_templates,id'],
-            'client_group_id' => ['nullable', 'uuid', 'exists:client_groups,id'],
+            'template_id' => ['nullable', 'uuid', Rule::exists('marketing_templates', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
+            'client_group_id' => ['nullable', 'uuid', Rule::exists('client_groups', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'from_name' => ['nullable', 'string', 'max:160'],
             'from_email' => ['nullable', 'email', 'max:191'],
             'subject' => ['nullable', 'string', 'max:240'],
@@ -552,6 +553,9 @@ class MarketingController extends Controller
 
     public function storeLandingPage(Request $request): JsonResponse
     {
+        if ($request->filled('slug') && is_string($request->input('slug'))) {
+            $request->merge(['slug' => Str::slug($request->input('slug'))]);
+        }
         $data = $request->validate([
             'name' => ['required', 'string', 'max:180'],
             'slug' => ['nullable', 'string', 'max:160', 'unique:marketing_landing_pages,slug'],
@@ -561,7 +565,7 @@ class MarketingController extends Controller
             'description' => ['nullable', 'string', 'max:5000'],
             'cta_text' => ['nullable', 'string', 'max:80'],
             'package_ids' => ['nullable', 'array'],
-            'package_ids.*' => ['uuid'],
+            'package_ids.*' => ['uuid', Rule::exists('packages', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'status' => ['sometimes', 'in:active,draft'],
         ]);
 
@@ -597,7 +601,7 @@ class MarketingController extends Controller
             'description' => ['nullable', 'string', 'max:5000'],
             'cta_text' => ['nullable', 'string', 'max:80'],
             'package_ids' => ['nullable', 'array'],
-            'package_ids.*' => ['uuid'],
+            'package_ids.*' => ['uuid', Rule::exists('packages', 'id')->where('company_id', $this->tenantCompanyId($request->user()))],
             'status' => ['sometimes', 'in:active,draft'],
         ]);
 
@@ -622,7 +626,7 @@ class MarketingController extends Controller
 
         $packages = [];
         if (!empty($page->package_ids)) {
-            $packages = Package::whereIn('id', $page->package_ids)
+            $packages = Package::where('company_id', $page->company_id)->whereIn('id', $page->package_ids)
                 ->get(['id', 'package_code', 'name', 'duration_nights', 'duration_days', 'selling_price', 'category', 'hotel_category', 'meal_plan']);
         }
 

@@ -90,6 +90,19 @@ class TaxiFleetManagementTest extends TestCase
             'agreed_amount' => 2000,
         ])->assertStatus(422);
 
+        // Existing trips without an end time reserve the default four-hour window.
+        \App\Models\FleetTrip::whereKey($tripId)->update(['scheduled_end' => null]);
+        $availability = $this->withToken($this->token)->getJson('/api/v1/fleet/availability?' . http_build_query([
+            'scheduled_start' => now('Asia/Kolkata')->format('Y-m-d\T12:00:00'),
+        ]))->assertOk();
+        $this->assertContains($vehicleId, $availability->json('data.busy_vehicle_ids'));
+        $this->withToken($this->token)->postJson("/api/v1/fleet/driver-panel/trips/{$tripId}/status", [
+            'driver_id' => $driverId, 'status' => 'accepted',
+        ])->assertOk()->assertJsonPath('data.status', 'accepted');
+        $this->withToken($this->token)->postJson("/api/v1/fleet/trips/{$tripId}/collect", [
+            'amount' => 10001,
+        ])->assertUnprocessable();
+
         // Complete trip with odometer readings -> auto logs meter & updates vehicle odometer
         $this->withToken($this->token)->patchJson("/api/v1/fleet/trips/{$tripId}", [
             'status' => 'completed',
