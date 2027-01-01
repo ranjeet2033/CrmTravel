@@ -108,5 +108,8 @@ export function formatRoomRequirement(adults = 2, children = 0, explicitRooms?: 
       ? 1
       : 0;
 
-  return formatRoomAllocation(rooms, extraBeds, safeChildren);
+  const unusedBaseBeds = Math.max(0, rooms * 2 - safeAdults);
+  const childSharing = Math.max(0, safeChildren - unusedBaseBeds);
+
+  return formatRoomAllocation(rooms, extraBeds, childSharing);
 }

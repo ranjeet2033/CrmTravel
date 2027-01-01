@@ -20,21 +20,21 @@ export default function FormField({
   className = '',
 }: FormFieldProps) {
   return (
-    <div className={`space-y-1 ${className}`}>
+    <div className={`space-y-1.5 ${className}`}>
       <label
         htmlFor={htmlFor}
-        className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+        className="block text-[13px] font-semibold tracking-tight text-slate-800 dark:text-slate-200"
       >
         {label}
         {required && <span className="text-rose-500 ml-0.5" aria-hidden="true">*</span>}
       </label>
       {children}
       {error ? (
-        <p role="alert" className="text-[11px] text-rose-500 dark:text-rose-400">
+        <p role="alert" className="text-xs text-rose-500 dark:text-rose-400">
           {error}
         </p>
       ) : hint ? (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">{hint}</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">{hint}</p>
       ) : null}
     </div>
   );

@@ -11,6 +11,7 @@ import {
   QuotationRecord,
   useCalculateQuotationMutation,
   useCreateQuotationMutation,
+  useDeleteQuotationMutation,
   useQuotationActionMutation,
   useQuotationDetailQuery,
   useQuotationsQuery,
@@ -73,6 +74,7 @@ export default function QuotationsView() {
   const withdrawMut = useQuotationActionMutation('withdraw');
   const acceptMut = useQuotationActionMutation('accept');
   const sendMut = useSendQuotationMutation();
+  const deleteMut = useDeleteQuotationMutation();
   const createBookingMut = useCreateBookingMutation();
 
   const quotations = listRes?.data || [];
@@ -147,6 +149,26 @@ export default function QuotationsView() {
           <button type="button" onClick={() => setSelectedId(q.id)} title="Quick View" className={`p-1.5 rounded-lg cursor-pointer ${isDark ? 'hover:bg-slate-800/60 text-slate-400 hover:text-blue-400' : 'hover:bg-slate-100 text-slate-500 hover:text-blue-600'}`}>
             <Eye className="h-3.5 w-3.5" />
           </button>
+          {can('quotations', 'edit') && (
+            <button
+              type="button"
+              disabled={deleteMut.isPending}
+              onClick={async () => {
+                if (!window.confirm(`Delete proposal ${q.quotation_no}?`)) return;
+                try {
+                  await deleteMut.mutateAsync(q.id);
+                  if (selectedId === q.id) setSelectedId(null);
+                  addToast('Quotation deleted.', 'info');
+                } catch (err) {
+                  addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                }
+              }}
+              title="Delete Quotation"
+              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       ),
     },

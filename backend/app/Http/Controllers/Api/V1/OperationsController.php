@@ -241,7 +241,7 @@ class OperationsController extends Controller
     }
 
     private const VOUCHER_RELATIONS = [
-        'booking:id,booking_no,booking_type,travel_start,travel_end,customer_id,agent_id',
+        'booking:id,booking_no,booking_type,travel_start,travel_end,pax,customer_id,agent_id',
         'booking.customer:id,name,mobile',
         'booking.agent:id,trading_name',
         'booking.travellers:id,booking_id,full_name,nationality,document_ref_masked',

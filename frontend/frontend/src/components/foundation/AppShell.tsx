@@ -81,7 +81,53 @@ const MAIN_NAV: NavLeaf[] = [
   { to: '/marketing', label: 'Marketing', module: 'leads', action: 'view', icon: Megaphone },
   { to: '/support-tickets', label: 'Support Queue', module: 'leads', action: 'view', icon: LifeBuoy },
   { to: '/hr', label: 'HR', module: 'users', action: 'view', icon: UserCheck2 },
-  { to: '/reports', label: 'Reports', module: 'reports', action: 'view', icon: BarChart3 },
+];
+
+const REPORTS_SUBMENU_GROUPS: Array<{
+  group: string;
+  title: string;
+  items: Array<{ report: string; label: string; requiresProfitPerm?: boolean }>;
+}> = [
+  {
+    group: 'sales',
+    title: 'Sales & Leads',
+    items: [
+      { report: 'lead-funnel', label: 'Lead Funnel' },
+      { report: 'leads-detailed', label: 'Leads Detailed Register' },
+      { report: 'source-conversion', label: 'Source Conversion' },
+      { report: 'quotation-pipeline', label: 'Quotation Pipeline' },
+    ],
+  },
+  {
+    group: 'bookings',
+    title: 'Bookings & Margin',
+    items: [
+      { report: 'bookings-summary', label: 'Bookings Summary' },
+      { report: 'bookings-detailed', label: 'Bookings Detailed Register' },
+      { report: 'booking-profitability', label: 'Booking Profitability', requiresProfitPerm: true },
+    ],
+  },
+  {
+    group: 'finance',
+    title: 'Finance & Accounts',
+    items: [
+      { report: 'collections', label: 'Collections' },
+      { report: 'receivables', label: 'Receivables & Ageing' },
+      { report: 'payables', label: 'Supplier Payables' },
+      { report: 'profit-loss', label: 'Profit & Loss' },
+      { report: 'balance-sheet', label: 'Balance Sheet' },
+      { report: 'cash-flow', label: 'Cash Flow' },
+    ],
+  },
+  {
+    group: 'partners',
+    title: 'Partners & Team',
+    items: [
+      { report: 'agent-performance', label: 'Agent Performance' },
+      { report: 'customer-history', label: 'Customer History' },
+      { report: 'employee-performance', label: 'Staff Performance & Activity' },
+    ],
+  },
 ];
 
 const AI_TOOLS_NAV: NavLeaf[] = [
@@ -114,6 +160,14 @@ export default function AppShell() {
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reportsOpen, setReportsOpen] = useState(() => location.pathname.startsWith('/reports'));
+  const [openReportGroups, setOpenReportGroups] = useState<Record<string, boolean>>({
+    sales: true,
+    bookings: true,
+    finance: true,
+    partners: true,
+  });
+  const activeReportKey = new URLSearchParams(location.search).get('report') || 'bookings-detailed';
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
@@ -290,6 +344,96 @@ export default function AppShell() {
               </NavLink>
             );
           })}
+
+          {can('reports', 'view') && (
+            <div className="space-y-1">
+              <button
+                type="button"
+                title="Reports"
+                onClick={() => {
+                  if (!sidebarExpanded) {
+                    navigate('/reports');
+                    setMobileOpen(false);
+                    return;
+                  }
+                  setReportsOpen((v) => !v);
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  location.pathname.startsWith('/reports')
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : isDark
+                    ? 'text-slate-300 hover:bg-slate-800/70'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <BarChart3 className="h-4 w-4 shrink-0" />
+                  {sidebarExpanded && <span className="truncate">Reports</span>}
+                </span>
+                {sidebarExpanded && (
+                  <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${reportsOpen ? 'rotate-180' : ''}`} />
+                )}
+              </button>
+
+              {sidebarExpanded && reportsOpen && (
+                <div className={`ml-3 pl-2.5 border-l space-y-2 py-1 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                  {REPORTS_SUBMENU_GROUPS.map((grp) => {
+                    const visibleItems = grp.items.filter(
+                      (it) => !it.requiresProfitPerm || can('packages', 'reveal') || can('invoices', 'view')
+                    );
+                    if (visibleItems.length === 0) return null;
+                    const isGroupOpen = openReportGroups[grp.group] ?? true;
+                    const isGroupActive =
+                      location.pathname.startsWith('/reports') &&
+                      new URLSearchParams(location.search).get('group') === grp.group;
+                    return (
+                      <div key={grp.group} className="space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenReportGroups((prev) => ({ ...prev, [grp.group]: !(prev[grp.group] ?? true) }))
+                          }
+                          className={`w-full flex items-center justify-between px-2.5 pt-1.5 pb-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            isGroupActive
+                              ? isDark
+                                ? 'text-blue-400 hover:bg-slate-800/60'
+                                : 'text-blue-600 hover:bg-slate-100'
+                              : isDark
+                              ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>{grp.title}</span>
+                          <ChevronDown className={`h-3 w-3 transition-transform ${isGroupOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                        {isGroupOpen && visibleItems.map((sub) => {
+                          const isSubActive = location.pathname.startsWith('/reports') && activeReportKey === sub.report;
+                          return (
+                            <NavLink
+                              key={sub.report}
+                              to={`/reports?group=${grp.group}&report=${sub.report}`}
+                              onClick={() => setMobileOpen(false)}
+                              className={`block px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors truncate ${
+                                isSubActive
+                                  ? isDark
+                                    ? 'bg-blue-600/20 text-blue-300 font-semibold'
+                                    : 'bg-blue-50 text-blue-700 font-semibold'
+                                  : isDark
+                                  ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                              }`}
+                            >
+                              {sub.label}
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {visibleAiTools.length > 0 && (
             <div className="pt-2 mt-2 border-t border-inherit space-y-1">

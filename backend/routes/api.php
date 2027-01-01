@@ -344,6 +344,7 @@ Route::prefix('v1')->group(function () {
         Route::get('quotations', [QuotationController::class, 'index'])->middleware('permission:quotations,view');
         Route::post('quotations', [QuotationController::class, 'store'])->middleware(['permission:quotations,create', 'idempotent']);
         Route::get('quotations/{quotation}', [QuotationController::class, 'show'])->middleware('permission:quotations,view');
+        Route::delete('quotations/{quotation}', [QuotationController::class, 'destroy'])->middleware('permission:quotations,edit');
         Route::patch('quotations/{quotation}/builder', [QuotationController::class, 'updateBuilder'])->middleware('permission:quotations,edit');
         Route::patch('quotations/{quotation}/pricing', [QuotationController::class, 'updatePricing'])->middleware('permission:quotations,edit');
         Route::post('quotations/{quotation}/items', [QuotationController::class, 'storeItem'])->middleware('permission:quotations,edit');
@@ -366,6 +367,7 @@ Route::prefix('v1')->group(function () {
         Route::get('bookings', [BookingController::class, 'index'])->middleware('permission:bookings,view');
         Route::post('bookings', [BookingController::class, 'store'])->middleware(['permission:bookings,create', 'idempotent']);
         Route::get('bookings/{booking}', [BookingController::class, 'show'])->middleware('permission:bookings,view');
+        Route::delete('bookings/{booking}', [BookingController::class, 'destroy'])->middleware('permission:bookings,cancel');
         Route::post('bookings/{booking}/confirm', [BookingController::class, 'confirm'])->middleware('permission:bookings,edit');
         Route::post('bookings/{booking}/approve-credit', [BookingController::class, 'approveCredit'])->middleware('permission:bookings,approve');
         Route::post('bookings/{booking}/amendments', [BookingController::class, 'addAmendment'])->middleware('permission:bookings,edit');
@@ -433,12 +435,14 @@ Route::prefix('v1')->group(function () {
         Route::post('invoices', [GstInvoiceController::class, 'storeInvoice'])->middleware(['permission:invoices,create', 'idempotent']);
         Route::post('invoices/{invoice}/validate', [GstInvoiceController::class, 'validateInvoice'])->middleware('permission:invoices,view');
         Route::post('invoices/{invoice}/post', [GstInvoiceController::class, 'postInvoice'])->middleware(['permission:invoices,post', 'idempotent']);
+        Route::delete('invoices/{invoice}', [GstInvoiceController::class, 'destroyInvoice'])->middleware('permission:invoices,edit');
         Route::get('invoices/{invoice}/pdf', [GstInvoiceController::class, 'invoicePdf'])->middleware('permission:invoices,view');
 
         Route::get('purchase-invoices', [GstInvoiceController::class, 'purchaseInvoices'])->middleware('permission:invoices,view');
         Route::post('purchase-invoices', [GstInvoiceController::class, 'storePurchaseInvoice'])->middleware(['permission:invoices,create', 'idempotent']);
         Route::post('purchase-invoices/{purchaseInvoice}/itc-review', [GstInvoiceController::class, 'itcReview'])->middleware('permission:invoices,approve');
         Route::post('purchase-invoices/{purchaseInvoice}/post', [GstInvoiceController::class, 'postPurchaseInvoice'])->middleware(['permission:invoices,post', 'idempotent']);
+        Route::delete('purchase-invoices/{purchaseInvoice}', [GstInvoiceController::class, 'destroyPurchaseInvoice'])->middleware('permission:invoices,edit');
 
         Route::get('reports/gst-register', [GstInvoiceController::class, 'gstRegister'])->middleware('permission:reports,view');
         Route::get('reports/gstr1-working', [GstInvoiceController::class, 'gstr1Working'])->middleware('permission:reports,view');
@@ -450,10 +454,12 @@ Route::prefix('v1')->group(function () {
         Route::post('receipts', [SettlementController::class, 'storeReceipt'])->middleware(['permission:invoices,create', 'idempotent']);
         Route::post('receipts/{receipt}/allocate', [SettlementController::class, 'allocateReceipt'])->middleware('permission:invoices,edit');
         Route::post('receipts/{receipt}/unallocate', [SettlementController::class, 'unallocateReceipt'])->middleware('permission:invoices,edit');
+        Route::delete('receipts/{receipt}', [SettlementController::class, 'destroyReceipt'])->middleware('permission:invoices,edit');
 
         Route::get('payments', [SettlementController::class, 'payments'])->middleware('permission:invoices,view');
         Route::post('payments', [SettlementController::class, 'storePayment'])->middleware(['permission:invoices,create', 'idempotent']);
         Route::post('payments/{payment}/allocate', [SettlementController::class, 'allocatePayment'])->middleware('permission:invoices,edit');
+        Route::delete('payments/{payment}', [SettlementController::class, 'destroyPayment'])->middleware('permission:invoices,edit');
 
         Route::get('credit-debit-notes', [SettlementController::class, 'creditDebitNotes'])->middleware('permission:invoices,view');
         Route::post('credit-notes', [SettlementController::class, 'storeCreditNote'])->middleware(['permission:invoices,post', 'idempotent']);

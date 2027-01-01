@@ -206,3 +206,14 @@ export function useAddBookingTravellerMutation() {
     },
   });
 }
+
+export function useDeleteBookingMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/bookings/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
+  });
+}

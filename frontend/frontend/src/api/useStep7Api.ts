@@ -405,3 +405,14 @@ export function useUpdateQuotationPricingMutation() {
     },
   });
 }
+
+export function useDeleteQuotationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/quotations/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['quotations'] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
+  });
+}

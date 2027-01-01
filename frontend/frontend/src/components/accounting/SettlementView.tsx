@@ -9,6 +9,7 @@ import {
   XCircle,
   AlertTriangle,
   Link2,
+  Trash2,
   X,
 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
@@ -34,6 +35,8 @@ import {
   useCreateReceiptMutation,
   useCreateRefundMutation,
   useCreditDebitNotesQuery,
+  useDeletePaymentMutation,
+  useDeleteReceiptMutation,
   useImportBankTransactionsMutation,
   useMatchBankTransactionMutation,
   usePayablesAgeingQuery,
@@ -152,8 +155,10 @@ export default function SettlementView() {
   const createReceiptMut = useCreateReceiptMutation();
   const allocateReceiptMut = useAllocateReceiptMutation();
   const unallocateMut = useUnallocateReceiptMutation();
+  const deleteReceiptMut = useDeleteReceiptMutation();
   const createPaymentMut = useCreatePaymentMutation();
   const allocatePaymentMut = useAllocatePaymentMutation();
+  const deletePaymentMut = useDeletePaymentMutation();
   const createCnMut = useCreateCreditNoteMutation();
   const createDnMut = useCreateDebitNoteMutation();
   const createRefundMut = useCreateRefundMutation();
@@ -430,6 +435,25 @@ export default function SettlementView() {
               <Link2 className="w-3 h-3" /> Allocate
             </button>
           )}
+          {(r.allocations || []).length === 0 && (
+            <button
+              type="button"
+              disabled={deleteReceiptMut.isPending}
+              onClick={async () => {
+                if (!window.confirm(`Delete receipt ${r.receipt_no}?`)) return;
+                try {
+                  await deleteReceiptMut.mutateAsync(r.id);
+                  addToast('Receipt deleted.', 'info');
+                } catch (err) {
+                  addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                }
+              }}
+              title="Delete Receipt"
+              className="text-xs text-rose-500 hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3 h-3" /> Delete
+            </button>
+          )}
         </div>
       ),
     },
@@ -465,6 +489,25 @@ export default function SettlementView() {
               className={`text-xs font-medium inline-flex items-center gap-1 ${isDark ? 'text-blue-400' : 'text-blue-600'} hover:underline`}
             >
               <Link2 className="w-3 h-3" /> Allocate
+            </button>
+          )}
+          {(r.allocations || []).length === 0 && (
+            <button
+              type="button"
+              disabled={deletePaymentMut.isPending}
+              onClick={async () => {
+                if (!window.confirm(`Delete payment ${r.payment_no}?`)) return;
+                try {
+                  await deletePaymentMut.mutateAsync(r.id);
+                  addToast('Payment deleted.', 'info');
+                } catch (err) {
+                  addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                }
+              }}
+              title="Delete Payment"
+              className="text-xs text-rose-500 hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3 h-3" /> Delete
             </button>
           )}
         </div>

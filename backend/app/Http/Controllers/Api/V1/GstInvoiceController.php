@@ -1030,4 +1030,36 @@ class GstInvoiceController extends Controller
     {
         return $this->gstRegister(request());
     }
+
+    public function destroyInvoice(Request $request, Invoice $invoice): JsonResponse
+    {
+        $this->ensureSameTenant($invoice, $request->user());
+        if ($invoice->status === 'posted' || $invoice->journal_entry_id) {
+            throw ValidationException::withMessages([
+                'invoice' => ['Posted invoices are locked in the General Ledger. Use a Credit Note to reverse.'],
+            ]);
+        }
+        $before = $invoice->toArray();
+        $invoice->items()->delete();
+        $invoice->delete();
+        $this->auditService->log('invoice.delete', 'invoice', $invoice->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    public function destroyPurchaseInvoice(Request $request, PurchaseInvoice $purchaseInvoice): JsonResponse
+    {
+        $this->ensureSameTenant($purchaseInvoice, $request->user());
+        if ($purchaseInvoice->status === 'posted' || $purchaseInvoice->journal_entry_id) {
+            throw ValidationException::withMessages([
+                'purchase_invoice' => ['Posted purchase invoices are locked in the General Ledger. Use a Debit Note to reverse.'],
+            ]);
+        }
+        $before = $purchaseInvoice->toArray();
+        $purchaseInvoice->items()->delete();
+        $purchaseInvoice->delete();
+        $this->auditService->log('purchase_invoice.delete', 'purchase_invoice', $purchaseInvoice->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
 }

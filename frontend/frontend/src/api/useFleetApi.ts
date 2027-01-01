@@ -61,6 +61,7 @@ export interface FleetVehicleRecord {
   fitness_expiry: string | null;
   permit_expiry: string | null;
   puc_expiry: string | null;
+  token_tax_expiry: string | null;
   current_odometer: number;
   loan_lender: string | null;
   loan_emi_amount: string;

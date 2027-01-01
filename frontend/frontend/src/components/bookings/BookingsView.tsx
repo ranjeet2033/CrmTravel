@@ -8,7 +8,7 @@ import {
   type VoucherCategory,
 } from '../../utils/pdfDocuments';
 import { useCompanyQuery } from '../../api/useFoundationApi';
-import { Briefcase, Plus, Search, Download, Printer, FileText, Eye, CheckCircle2, ShieldCheck, Send, Edit3, Ban, X, UserPlus, ExternalLink, XCircle } from 'lucide-react';
+import { Briefcase, Plus, Search, Download, Printer, FileText, Eye, CheckCircle2, ShieldCheck, Send, Edit3, Ban, X, UserPlus, ExternalLink, XCircle, Trash2 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
@@ -23,6 +23,7 @@ import {
   useBookingsQuery,
   useCancelBookingMutation,
   useCreateBookingMutation,
+  useDeleteBookingMutation,
   useDeletePaymentScheduleMutation,
   useSavePaymentScheduleMutation,
 } from '../../api/useStep8Api';
@@ -93,6 +94,7 @@ export default function BookingsView() {
   const rejectAmendMut = useAmendmentActionMutation('reject');
   const addTravMut = useAddBookingTravellerMutation();
   const cancelMut = useCancelBookingMutation();
+  const deleteMut = useDeleteBookingMutation();
   const schedMut = useSavePaymentScheduleMutation();
   const deleteSchedMut = useDeletePaymentScheduleMutation();
 
@@ -142,9 +144,31 @@ export default function BookingsView() {
       label: 'Actions',
       className: 'text-right',
       render: (b) => (
-        <button type="button" onClick={() => { setSelectedId(b.id); setActiveTab('overview'); setGeneratedDocs([]); }} title="View Booking" className={`p-1.5 rounded-lg cursor-pointer ${isDark ? 'hover:bg-slate-800/60 text-slate-400 hover:text-blue-400' : 'hover:bg-slate-100 text-slate-500 hover:text-blue-600'}`}>
-          <Eye className="h-3.5 w-3.5" />
-        </button>
+        <div className="inline-flex items-center gap-1">
+          <button type="button" onClick={() => { setSelectedId(b.id); setActiveTab('overview'); setGeneratedDocs([]); }} title="View Booking" className={`p-1.5 rounded-lg cursor-pointer ${isDark ? 'hover:bg-slate-800/60 text-slate-400 hover:text-blue-400' : 'hover:bg-slate-100 text-slate-500 hover:text-blue-600'}`}>
+            <Eye className="h-3.5 w-3.5" />
+          </button>
+          {can('bookings', 'cancel') && (
+            <button
+              type="button"
+              disabled={deleteMut.isPending}
+              onClick={async () => {
+                if (!window.confirm(`Delete booking ${b.booking_no}?`)) return;
+                try {
+                  await deleteMut.mutateAsync(b.id);
+                  if (selectedId === b.id) setSelectedId(null);
+                  addToast('Booking deleted.', 'info');
+                } catch (err) {
+                  addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                }
+              }}
+              title="Delete Booking"
+              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       ),
     },
   ];

@@ -754,4 +754,58 @@ class SettlementController extends Controller
 
         return response()->json(['data' => $rows]);
     }
+
+    public function destroyReceipt(Request $request, Receipt $receipt): JsonResponse
+    {
+        $this->ensureSameTenant($receipt, $request->user());
+        if ($receipt->allocations()->exists()) {
+            throw ValidationException::withMessages([
+                'receipt' => ['Unallocate this receipt from invoices before deleting.'],
+            ]);
+        }
+        $before = $receipt->toArray();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($receipt, $request) {
+            if ($receipt->journal_entry_id) {
+                $entry = \App\Models\JournalEntry::find($receipt->journal_entry_id);
+                if ($entry && $entry->status === 'posted') {
+                    app(\App\Services\AccountingService::class)->reverse(
+                        $entry,
+                        $request->user(),
+                        'Receipt ' . $receipt->receipt_no . ' deleted by admin'
+                    );
+                }
+            }
+            $receipt->delete();
+        });
+        $this->auditService->log('receipt.delete', 'receipt', $receipt->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    public function destroyPayment(Request $request, Payment $payment): JsonResponse
+    {
+        $this->ensureSameTenant($payment, $request->user());
+        if ($payment->allocations()->exists()) {
+            throw ValidationException::withMessages([
+                'payment' => ['Unallocate this payment from bills before deleting.'],
+            ]);
+        }
+        $before = $payment->toArray();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($payment, $request) {
+            if ($payment->journal_entry_id) {
+                $entry = \App\Models\JournalEntry::find($payment->journal_entry_id);
+                if ($entry && $entry->status === 'posted') {
+                    app(\App\Services\AccountingService::class)->reverse(
+                        $entry,
+                        $request->user(),
+                        'Payment ' . $payment->payment_no . ' deleted by admin'
+                    );
+                }
+            }
+            $payment->delete();
+        });
+        $this->auditService->log('payment.delete', 'payment', $payment->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
 }

@@ -37,6 +37,7 @@ export interface GuestVoucherPreviewData {
     booking_type?: string;
     travel_start?: string | null;
     travel_end?: string | null;
+    pax?: { adults?: number; children?: number; infants?: number } | null;
     customer?: { name?: string; mobile?: string | null } | null;
     agent?: { trading_name?: string } | null;
     travellers?: Array<{ id?: string; full_name: string; nationality?: string; document_ref_masked?: string | null }>;
@@ -65,6 +66,22 @@ export function GuestVoucherPreviewModal({
   const co = toPdfCompanyMeta(company);
   const guestName = voucher.booking?.customer?.name || voucher.booking?.agent?.trading_name || 'Confirmed Guest';
   const isTransport = voucher.voucher_type === 'transport';
+  const checkInDate = voucher.reservation?.check_in || voucher.booking?.travel_start || null;
+  const checkOutDate = voucher.reservation?.check_out || voucher.booking?.travel_end || null;
+  const nightsCount =
+    checkInDate && checkOutDate
+      ? Math.max(0, Math.round((new Date(checkOutDate).getTime() - new Date(checkInDate).getTime()) / 86400000))
+      : null;
+  const roomsCount = voucher.reservation?.rooms ?? null;
+  const paxObj = voucher.booking?.pax;
+  const paxTotal = paxObj
+    ? (Number(paxObj.adults || 0) + Number(paxObj.children || 0) + Number(paxObj.infants || 0))
+    : (voucher.booking?.travellers || []).length;
+  const paxBreakdown = paxObj
+    ? `${paxTotal} ${paxTotal === 1 ? 'Person' : 'Persons'} (${Number(paxObj.adults || 0)}A${Number(paxObj.children || 0) > 0 ? `, ${paxObj.children}C` : ''}${Number(paxObj.infants || 0) > 0 ? `, ${paxObj.infants}I` : ''})`
+    : paxTotal > 0
+      ? `${paxTotal} ${paxTotal === 1 ? 'Person' : 'Persons'}`
+      : '—';
 
   return (
     <div
@@ -130,6 +147,10 @@ export function GuestVoucherPreviewModal({
                     : 'As per itinerary'}
                 </span>
               </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">No. of Persons:</span>
+                <span className="font-mono font-semibold text-slate-800">{paxBreakdown}</span>
+              </div>
             </div>
 
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -152,22 +173,45 @@ export function GuestVoucherPreviewModal({
                     <span className="font-mono font-bold text-emerald-700">{voucher.reservation.confirmation_no || 'Confirmed'}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Check-in / Out:</span>
-                    <span className="font-mono font-semibold">
-                      {formatDate(voucher.reservation.check_in)} → {formatDate(voucher.reservation.check_out)}
+                    <span className="text-slate-500">Check-In Date:</span>
+                    <span className="font-mono font-semibold">{checkInDate ? formatDate(checkInDate) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Check-Out Date:</span>
+                    <span className="font-mono font-semibold">{checkOutDate ? formatDate(checkOutDate) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">No. of Nights:</span>
+                    <span className="font-mono font-semibold">{nightsCount !== null ? `${nightsCount} ${nightsCount === 1 ? 'Night' : 'Nights'}` : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">No. of Rooms:</span>
+                    <span className="font-semibold">
+                      {roomsCount ?? 1} {(roomsCount ?? 1) === 1 ? 'Room' : 'Rooms'}
+                      {voucher.reservation.room_type ? ` (${voucher.reservation.room_type})` : ''}
                     </span>
                   </div>
-                  {voucher.reservation.room_type && (
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Rooms &amp; Category:</span>
-                      <span className="font-semibold">{voucher.reservation.rooms || 1} × {voucher.reservation.room_type}</span>
-                    </div>
-                  )}
                 </>
               ) : (
                 <>
                   <div className="text-sm font-bold text-slate-900 capitalize">{voucher.voucher_type} Confirmation</div>
                   <div className="flex justify-between pt-1 border-t border-slate-200/80">
+                    <span className="text-slate-500">Check-In Date:</span>
+                    <span className="font-mono font-semibold">{checkInDate ? formatDate(checkInDate) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Check-Out Date:</span>
+                    <span className="font-mono font-semibold">{checkOutDate ? formatDate(checkOutDate) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">No. of Nights:</span>
+                    <span className="font-mono font-semibold">{nightsCount !== null ? `${nightsCount} ${nightsCount === 1 ? 'Night' : 'Nights'}` : '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">No. of Rooms:</span>
+                    <span className="font-mono font-semibold">{roomsCount !== null ? `${roomsCount} ${roomsCount === 1 ? 'Room' : 'Rooms'}` : 'As per booking'}</span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-slate-500">Voucher Status:</span>
                     <StatusBadge status={voucher.status || 'issued'} />
                   </div>

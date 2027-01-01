@@ -90,6 +90,7 @@ export default function PackagesView() {
   });
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'details' | 'itinerary' | 'costing'>('details');
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   // Editable package metadata state inside Drawer
@@ -1025,10 +1026,55 @@ export default function PackagesView() {
                   </div>
                 </div>
 
+                {/* Section Tabs */}
+                <div className={`px-6 py-2.5 border-b flex flex-wrap items-center gap-1.5 ${borderCls} ${isDark ? 'bg-slate-900/60' : 'bg-slate-50/70'}`}>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('details')}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                      drawerTab === 'details'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : isDark
+                        ? 'text-slate-300 hover:bg-slate-800'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    <PackageIcon className="h-3.5 w-3.5" /> 1. Package Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('itinerary')}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                      drawerTab === 'itinerary'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : isDark
+                        ? 'text-slate-300 hover:bg-slate-800'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5" /> 2. Itinerary ({detail.days.length}/{metaDraft.duration_days})
+                  </button>
+                  {canSeeCosts && (
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTab('costing')}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                        drawerTab === 'costing'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : isDark
+                          ? 'text-slate-300 hover:bg-slate-800'
+                          : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      }`}
+                    >
+                      <Calculator className="h-3.5 w-3.5" /> 3. Costing &amp; Pricing ({(detail.services || []).length})
+                    </button>
+                  )}
+                </div>
+
                 {/* Scrollable Body */}
                 <div className="flex-1 overflow-y-auto p-6 space-y-6">
                   {/* Section 1: Package Details & Configuration */}
-                  {can('packages', 'edit') && (
+                  {drawerTab === 'details' && can('packages', 'edit') && (
                     <section className={`p-4 rounded-2xl border space-y-3 ${subCardBg}`}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-2">
@@ -1144,7 +1190,33 @@ export default function PackagesView() {
                     </section>
                   )}
 
+                  {drawerTab === 'details' && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className={`p-4 rounded-2xl border ${subCardBg}`}>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">Duration</div>
+                        <div className="text-lg font-bold mt-1">{metaDraft.duration_days}D / {metaDraft.duration_nights}N</div>
+                      </div>
+                      <div className={`p-4 rounded-2xl border ${subCardBg}`}>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">Itinerary Days</div>
+                        <div className="text-lg font-bold mt-1">{detail.days.length} / {metaDraft.duration_days}</div>
+                      </div>
+                      {canSeeCosts && (
+                        <>
+                          <div className={`p-4 rounded-2xl border ${subCardBg}`}>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">B2B Partner Net</div>
+                            <MoneyText value={detail.totals.selling_price} className="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1 block" />
+                          </div>
+                          <div className={`p-4 rounded-2xl border ${subCardBg}`}>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">B2C Retail Rate</div>
+                            <MoneyText value={b2cRetailPreview} className="text-lg font-bold font-mono text-blue-600 dark:text-blue-400 mt-1 block" />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
                 {/* Section 2: Day-by-Day Itinerary */}
+                {drawerTab === 'itinerary' && (
                 <section className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1395,15 +1467,16 @@ export default function PackagesView() {
                     </div>
                   ))}
                 </section>
+                )}
 
                 {/* Section 3: Costing & Pricing (only visible with packages.reveal) */}
-                {canSeeCosts && (
-                  <section className={`space-y-4 pt-4 border-t ${borderCls}`}>
+                {drawerTab === 'costing' && canSeeCosts && (
+                  <section className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Calculator className="h-4 w-4 text-emerald-500" />
                         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                          Server-Side Costing, Supplier Lines & B2B / B2C Pricing ({(detail.services || []).length} Lines)
+                          Costing &amp; B2B / B2C Pricing ({(detail.services || []).length} Lines)
                         </h3>
                       </div>
                       {editingCostId && (
@@ -2129,9 +2202,6 @@ export default function PackagesView() {
                             </div>
                           </div>
                         </div>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 px-1">
-                          Formula: Base ({formatINR(detail.totals.base_cost)}) + Markup ({formatINR(detail.totals.markup)}) − Discount ({formatINR(detail.totals.discount)}) − Commission ({formatINR(detail.totals.commission)}) = B2B Partner Net ({formatINR(detail.totals.selling_price)}) · B2C Retail = B2B Net + Commission.
-                        </p>
                       </div>
                     )}
                   </section>

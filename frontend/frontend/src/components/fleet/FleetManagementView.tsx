@@ -161,6 +161,9 @@ export default function FleetManagementView() {
   const [evOdo, setEvOdo] = useState('0');
   const [evIns, setEvIns] = useState('');
   const [evPuc, setEvPuc] = useState('');
+  const [evPerm, setEvPerm] = useState('');
+  const [evFit, setEvFit] = useState('');
+  const [evTax, setEvTax] = useState('');
   const [evFixed, setEvFixed] = useState('0');
   const [evDep, setEvDep] = useState('0');
 
@@ -233,6 +236,9 @@ export default function FleetManagementView() {
   const [vDriverId, setVDriverId] = useState('');
   const [vInsExp, setVInsExp] = useState('');
   const [vPucExp, setVPucExp] = useState('');
+  const [vPermExp, setVPermExp] = useState('');
+  const [vFitExp, setVFitExp] = useState('');
+  const [vTaxExp, setVTaxExp] = useState('');
   const [vFixed, setVFixed] = useState('0');
   const [vDep, setVDep] = useState('0');
 
@@ -329,6 +335,9 @@ export default function FleetManagementView() {
               setEvOdo(String(r.current_odometer || 0));
               setEvIns(r.insurance_expiry ? r.insurance_expiry.slice(0, 10) : '');
               setEvPuc(r.puc_expiry ? r.puc_expiry.slice(0, 10) : '');
+              setEvPerm(r.permit_expiry ? r.permit_expiry.slice(0, 10) : '');
+              setEvFit(r.fitness_expiry ? r.fitness_expiry.slice(0, 10) : '');
+              setEvTax(r.token_tax_expiry ? r.token_tax_expiry.slice(0, 10) : '');
               setEvFixed(String(r.monthly_fixed_cost || 0));
               setEvDep(String(r.monthly_depreciation || 0));
             }}
@@ -960,6 +969,9 @@ export default function FleetManagementView() {
                   assigned_driver_id: vDriverId || null,
                   insurance_expiry: vInsExp || null,
                   puc_expiry: vPucExp || null,
+                  permit_expiry: vPermExp || null,
+                  fitness_expiry: vFitExp || null,
+                  token_tax_expiry: vTaxExp || null,
                   monthly_fixed_cost: Number(vFixed || 0),
                   monthly_depreciation: Number(vDep || 0),
                 });
@@ -1014,6 +1026,9 @@ export default function FleetManagementView() {
               </div>
               <div><label className={labelClass}>Insurance Expiry</label><input type="date" className={inputClass} value={vInsExp} onChange={(e) => setVInsExp(e.target.value)} /></div>
               <div><label className={labelClass}>PUC Expiry</label><input type="date" className={inputClass} value={vPucExp} onChange={(e) => setVPucExp(e.target.value)} /></div>
+              <div><label className={labelClass}>Permit Expiry</label><input type="date" className={inputClass} value={vPermExp} onChange={(e) => setVPermExp(e.target.value)} /></div>
+              <div><label className={labelClass}>Fitness Expiry</label><input type="date" className={inputClass} value={vFitExp} onChange={(e) => setVFitExp(e.target.value)} /></div>
+              <div><label className={labelClass}>Token / Tax Expiry</label><input type="date" className={inputClass} value={vTaxExp} onChange={(e) => setVTaxExp(e.target.value)} /></div>
               <div><label className={labelClass}>Monthly Fixed Cost</label><input type="number" className={inputClass} value={vFixed} onChange={(e) => setVFixed(e.target.value)} min={0} /></div>
               <div><label className={labelClass}>Monthly Depreciation</label><input type="number" className={inputClass} value={vDep} onChange={(e) => setVDep(e.target.value)} min={0} /></div>
             </div>
@@ -1765,6 +1780,9 @@ export default function FleetManagementView() {
                     current_odometer: Number(evOdo || 0),
                     insurance_expiry: evIns || null,
                     puc_expiry: evPuc || null,
+                    permit_expiry: evPerm || null,
+                    fitness_expiry: evFit || null,
+                    token_tax_expiry: evTax || null,
                     monthly_fixed_cost: Number(evFixed || 0),
                     monthly_depreciation: Number(evDep || 0),
                   },
@@ -1800,6 +1818,9 @@ export default function FleetManagementView() {
               <div><label className={labelClass}>Current Odometer</label><input type="number" className={inputClass} value={evOdo} onChange={(e) => setEvOdo(e.target.value)} /></div>
               <div><label className={labelClass}>Insurance Expiry</label><input type="date" className={inputClass} value={evIns} onChange={(e) => setEvIns(e.target.value)} /></div>
               <div><label className={labelClass}>PUC Expiry</label><input type="date" className={inputClass} value={evPuc} onChange={(e) => setEvPuc(e.target.value)} /></div>
+              <div><label className={labelClass}>Permit Expiry</label><input type="date" className={inputClass} value={evPerm} onChange={(e) => setEvPerm(e.target.value)} /></div>
+              <div><label className={labelClass}>Fitness Expiry</label><input type="date" className={inputClass} value={evFit} onChange={(e) => setEvFit(e.target.value)} /></div>
+              <div><label className={labelClass}>Token / Tax Expiry</label><input type="date" className={inputClass} value={evTax} onChange={(e) => setEvTax(e.target.value)} /></div>
               <div><label className={labelClass}>Monthly Fixed Cost</label><input type="number" className={inputClass} value={evFixed} onChange={(e) => setEvFixed(e.target.value)} /></div>
               <div className="col-span-2"><label className={labelClass}>Monthly Depreciation</label><input type="number" className={inputClass} value={evDep} onChange={(e) => setEvDep(e.target.value)} /></div>
             </div>

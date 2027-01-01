@@ -30,6 +30,8 @@ import {
   useCreateInvoiceMutation,
   useCreatePurchaseInvoiceMutation,
   useCreateTaxCodeMutation,
+  useDeleteInvoiceMutation,
+  useDeletePurchaseInvoiceMutation,
   useGstRegisterQuery,
   useGstr1WorkingQuery,
   useInvoicesQuery,
@@ -102,9 +104,11 @@ export default function GstInvoicingView() {
   const createInvoiceMut = useCreateInvoiceMutation();
   const validateInvoiceMut = useValidateInvoiceMutation();
   const postInvoiceMut = usePostInvoiceMutation();
+  const deleteInvoiceMut = useDeleteInvoiceMutation();
   const createPurchaseMut = useCreatePurchaseInvoiceMutation();
   const itcReviewMut = useItcReviewMutation();
   const postPurchaseMut = usePostPurchaseInvoiceMutation();
+  const deletePurchaseMut = useDeletePurchaseInvoiceMutation();
 
   // SCR-146 Tax Code form state
   const [tcCode, setTcCode] = useState('');
@@ -534,6 +538,25 @@ export default function GstInvoicingView() {
               >
                 <CheckCircle2 className="w-3 h-3" /> Post
               </button>
+              {can('invoices', 'edit') && (
+                <button
+                  type="button"
+                  disabled={deleteInvoiceMut.isPending}
+                  onClick={async () => {
+                    if (!window.confirm(`Delete draft invoice ${r.invoice_no}?`)) return;
+                    try {
+                      await deleteInvoiceMut.mutateAsync(r.id);
+                      addToast('Invoice deleted.', 'info');
+                    } catch (err) {
+                      addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                    }
+                  }}
+                  title="Delete Draft Invoice"
+                  className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </>
           )}
           {r.status === 'posted' && r.invoice_type !== 'credit_note' && (
@@ -643,6 +666,25 @@ export default function GstInvoicingView() {
               >
                 Post
               </button>
+              {can('invoices', 'edit') && (
+                <button
+                  type="button"
+                  disabled={deletePurchaseMut.isPending}
+                  onClick={async () => {
+                    if (!window.confirm(`Delete draft purchase invoice ${r.supplier_invoice_no}?`)) return;
+                    try {
+                      await deletePurchaseMut.mutateAsync(r.id);
+                      addToast('Purchase invoice deleted.', 'info');
+                    } catch (err) {
+                      addToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+                    }
+                  }}
+                  title="Delete Draft Purchase Invoice"
+                  className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </>
           )}
         </div>

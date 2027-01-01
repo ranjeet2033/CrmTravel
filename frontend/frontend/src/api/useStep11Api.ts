@@ -303,3 +303,23 @@ export function useGstr1WorkingQuery() {
     queryFn: () => apiRequest<{ data: TaxTransactionRecord[] }>('/reports/gstr1-working'),
   });
 }
+
+export function useDeleteInvoiceMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/invoices/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['invoices'] });
+    },
+  });
+}
+
+export function useDeletePurchaseInvoiceMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/purchase-invoices/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['purchase-invoices'] });
+    },
+  });
+}

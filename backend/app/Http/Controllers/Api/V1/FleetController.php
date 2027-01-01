@@ -191,6 +191,7 @@ class FleetController extends Controller
                 'fitness_expiry' => 'Fitness',
                 'permit_expiry' => 'Permit',
                 'puc_expiry' => 'PUC',
+                'token_tax_expiry' => 'Token / Tax',
             ] as $field => $label) {
                 if ($v->$field && $v->$field->toDateString() <= $alertCutoff) {
                     $expiringItems[] = [
@@ -296,6 +297,7 @@ class FleetController extends Controller
             'fitness_expiry' => ['nullable', 'date'],
             'permit_expiry' => ['nullable', 'date'],
             'puc_expiry' => ['nullable', 'date'],
+            'token_tax_expiry' => ['nullable', 'date'],
             'current_odometer' => ['sometimes', 'integer', 'min:0'],
             'loan_lender' => ['nullable', 'string', 'max:120'],
             'loan_emi_amount' => ['sometimes', 'numeric', 'min:0'],
@@ -343,6 +345,7 @@ class FleetController extends Controller
             'fitness_expiry' => ['nullable', 'date'],
             'permit_expiry' => ['nullable', 'date'],
             'puc_expiry' => ['nullable', 'date'],
+            'token_tax_expiry' => ['nullable', 'date'],
             'current_odometer' => ['sometimes', 'integer', 'min:0'],
             'loan_lender' => ['nullable', 'string', 'max:120'],
             'loan_emi_amount' => ['sometimes', 'numeric', 'min:0'],

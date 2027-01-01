@@ -448,3 +448,23 @@ export function usePayablesAgeingQuery() {
     queryFn: () => apiRequest<{ data: AgeingRow[] }>('/reports/payables-ageing'),
   });
 }
+
+export function useDeleteReceiptMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/receipts/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['receipts'] });
+    },
+  });
+}
+
+export function useDeletePaymentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest(`/payments/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['payments'] });
+    },
+  });
+}

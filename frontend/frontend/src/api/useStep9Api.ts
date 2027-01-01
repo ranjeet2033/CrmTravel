@@ -55,6 +55,7 @@ export interface VoucherRecord {
     booking_type?: string;
     travel_start?: string | null;
     travel_end?: string | null;
+    pax?: { adults?: number; children?: number; infants?: number } | null;
     customer?: { id: string; name: string; mobile?: string | null } | null;
     agent?: { id: string; trading_name: string } | null;
     travellers?: Array<{ id: string; full_name: string; nationality: string; document_ref_masked: string | null }>;

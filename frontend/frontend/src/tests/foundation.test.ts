@@ -108,6 +108,8 @@ describe('JUST Tours CRM Foundation UI Helpers', () => {
     expect(formatRoomRequirement(3, 1)).toBe('1 Room + 1 Extra Bed + 1 Child with sharing');
     expect(formatRoomRequirement(4, 0)).toBe('2 Rooms');
     expect(formatRoomRequirement(4, 2)).toBe('2 Rooms + 2 Children with sharing');
+    expect(formatRoomRequirement(3, 2, 2)).toBe('2 Rooms + 1 Child with sharing');
+    expect(formatRoomRequirement(2, 2, 2)).toBe('2 Rooms');
     expect(formatRoomAllocation(1, 1, 1)).toBe('1 Room + 1 Extra Bed + 1 Child with sharing');
   });
 });

@@ -1157,4 +1157,19 @@ class QuotationController extends Controller
             }
         }
     }
+
+    public function destroy(Request $request, Quotation $quotation): JsonResponse
+    {
+        $this->ensureSameTenant($quotation, $request->user());
+        if (\App\Models\Booking::where('quotation_id', $quotation->id)->where('operations_status', '!=', 'cancelled')->exists()) {
+            throw ValidationException::withMessages([
+                'quotation' => ['Cannot delete a quotation linked to an active booking. Cancel or delete the booking first.'],
+            ]);
+        }
+        $before = $quotation->toArray();
+        $quotation->delete();
+        $this->auditService->log('quotation.delete', 'quotation', $quotation->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
 }

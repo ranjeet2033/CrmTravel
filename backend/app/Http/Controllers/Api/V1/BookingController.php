@@ -847,4 +847,19 @@ class BookingController extends Controller
             }
         }
     }
+
+    public function destroy(Request $request, Booking $booking): JsonResponse
+    {
+        $this->ensureSameTenant($booking, $request->user());
+        if (\App\Models\Invoice::where('booking_id', $booking->id)->where('status', 'posted')->exists()) {
+            throw ValidationException::withMessages([
+                'booking' => ['Cannot delete a booking that has posted GST invoices.'],
+            ]);
+        }
+        $before = $booking->toArray();
+        $booking->delete();
+        $this->auditService->log('booking.delete', 'booking', $booking->id, $before, null);
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
 }

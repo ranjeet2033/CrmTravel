@@ -46,16 +46,21 @@ import {
 import { useDriversQuery, useHotelsQuery, useVehiclesQuery, useVendorsQuery } from '../../api/useStep4Api';
 import { useBookingsQuery } from '../../api/useStep8Api';
 import { useTaxCodesQuery } from '../../api/useStep11Api';
+import { useFleetTripsQuery } from '../../api/useFleetApi';
 import { useCompanyQuery, useUploadFileMutation } from '../../api/useFoundationApi';
 import { useAuthStore } from '../../store/authStore';
 import { formatDate, formatINR } from '../../utils/formatters';
 
-type OpsTab = 'tasks' | 'reservations' | 'transport' | 'vouchers' | 'expenses';
+type OpsTab = 'dashboard' | 'tasks' | 'reservations' | 'transport' | 'vouchers' | 'expenses';
+type OpsPeriod = 'today' | 'tomorrow' | 'week' | 'month';
+type OpsCategory = 'tours' | 'checkin' | 'checkout' | 'transport' | 'gondola' | 'activities';
 type DrawerKind = 'task' | 'reservation' | 'transport' | 'voucher' | 'expense' | null;
 
 export default function OperationsView() {
   const { theme, addToast } = useAuthStore();
-  const [tab, setTab] = useState<OpsTab>('tasks');
+  const [tab, setTab] = useState<OpsTab>('dashboard');
+  const [opsPeriod, setOpsPeriod] = useState<OpsPeriod>('today');
+  const [opsCategory, setOpsCategory] = useState<OpsCategory>('tours');
   const [bookingFilter, setBookingFilter] = useState('');
   const [drawerKind, setDrawerKind] = useState<DrawerKind>(null);
   const [selectedTask, setSelectedTask] = useState<OperationTaskRecord | null>(null);
@@ -69,6 +74,7 @@ export default function OperationsView() {
   const { data: transRes } = useTransportAssignmentsQuery();
   const { data: vouchRes } = useVouchersQuery();
   const { data: expRes } = useBookingExpensesQuery();
+  const { data: fleetTripsRes } = useFleetTripsQuery();
   const { data: taxCodesRes } = useTaxCodesQuery();
   const { data: hotelsRes } = useHotelsQuery();
   const { data: vendorsRes } = useVendorsQuery({ page_size: 100 });
@@ -164,6 +170,173 @@ export default function OperationsView() {
   const openTasksCount = tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress').length;
   const confirmedResvCount = reservations.filter((r) => r.status === 'confirmed').length;
   const totalExpAmt = expenses.reduce((acc, ex) => acc + (parseFloat(String(ex.amount || '0')) || 0), 0);
+  const fleetTrips = fleetTripsRes?.data || [];
+
+  const toYmd = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const inOpsPeriod = (rawDate: string | null | undefined, period: OpsPeriod): boolean => {
+    if (!rawDate) return false;
+    const ymd = rawDate.slice(0, 10);
+    const now = new Date();
+    const todayStr = toYmd(now);
+    if (period === 'today') return ymd === todayStr;
+    if (period === 'tomorrow') {
+      const tom = new Date(now);
+      tom.setDate(tom.getDate() + 1);
+      return ymd === toYmd(tom);
+    }
+    if (period === 'week') {
+      const dayOfWeek = now.getDay();
+      const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      const mon = new Date(now);
+      mon.setDate(now.getDate() + diffToMon);
+      const sun = new Date(mon);
+      sun.setDate(mon.getDate() + 6);
+      return ymd >= toYmd(mon) && ymd <= toYmd(sun);
+    }
+    return ymd.slice(0, 7) === todayStr.slice(0, 7);
+  };
+
+  type OpsDashItem = { id: string; title: string; subtitle: string; date: string; status: string };
+
+  const opsDashboardItems = useMemo(() => {
+    const getItems = (cat: OpsCategory, period: OpsPeriod): OpsDashItem[] => {
+      if (cat === 'tours') {
+        const bItems: OpsDashItem[] = bookings
+          .filter((b) => inOpsPeriod(b.travel_start, period))
+          .map((b) => ({
+            id: `bk-${b.id}`,
+            title: `${b.booking_no} · ${b.agent?.trading_name || b.customer?.name || 'Guest'}`,
+            subtitle: `${b.booking_type?.toUpperCase() || 'TOUR'} · ${b.travel_start?.slice(0, 10) || ''} to ${b.travel_end?.slice(0, 10) || ''}`,
+            date: b.travel_start?.slice(0, 10) || '',
+            status: b.operations_status,
+          }));
+        const fItems: OpsDashItem[] = fleetTrips
+          .filter((t) => inOpsPeriod(t.scheduled_start, period))
+          .map((t) => ({
+            id: `ft-${t.id}`,
+            title: `${t.trip_no} · ${t.customer_name}`,
+            subtitle: `${t.pickup_location} → ${t.drop_location} (${t.vehicle?.registration_no || 'Unassigned'})`,
+            date: t.scheduled_start?.slice(0, 10) || '',
+            status: t.status,
+          }));
+        return [...bItems, ...fItems];
+      }
+      if (cat === 'checkin') {
+        return reservations
+          .filter((r) => inOpsPeriod(r.check_in, period))
+          .map((r) => ({
+            id: `ci-${r.id}`,
+            title: `${r.hotel?.name || 'Hotel'} · ${r.booking?.booking_no || ''}`,
+            subtitle: `${r.rooms} ${r.rooms === 1 ? 'Room' : 'Rooms'} (${r.room_type || 'Standard'}) · Conf: ${r.confirmation_no || 'Pending'}`,
+            date: r.check_in?.slice(0, 10) || '',
+            status: r.status,
+          }));
+      }
+      if (cat === 'checkout') {
+        return reservations
+          .filter((r) => inOpsPeriod(r.check_out, period))
+          .map((r) => ({
+            id: `co-${r.id}`,
+            title: `${r.hotel?.name || 'Hotel'} · ${r.booking?.booking_no || ''}`,
+            subtitle: `${r.rooms} ${r.rooms === 1 ? 'Room' : 'Rooms'} (${r.room_type || 'Standard'})`,
+            date: r.check_out?.slice(0, 10) || '',
+            status: r.status,
+          }));
+      }
+      if (cat === 'transport') {
+        const tItems: OpsDashItem[] = transports
+          .filter((t) => inOpsPeriod(t.start_at, period))
+          .map((t) => ({
+            id: `tr-${t.id}`,
+            title: `${t.booking?.booking_no || 'Trip'} · ${t.pickup} → ${t.drop}`,
+            subtitle: `${t.vehicle?.registration_no || t.vehicle_category} · ${t.driver?.name || 'Driver TBD'}`,
+            date: t.start_at?.slice(0, 10) || '',
+            status: 'assigned',
+          }));
+        const fItems: OpsDashItem[] = fleetTrips
+          .filter((t) => inOpsPeriod(t.scheduled_start, period))
+          .map((t) => ({
+            id: `ftr-${t.id}`,
+            title: `${t.trip_no} · ${t.pickup_location} → ${t.drop_location}`,
+            subtitle: `${t.vehicle?.registration_no || 'No Vehicle'} · ${t.driver?.name || 'No Driver'}`,
+            date: t.scheduled_start?.slice(0, 10) || '',
+            status: t.status,
+          }));
+        return [...tItems, ...fItems];
+      }
+      if (cat === 'gondola') {
+        const gTasks: OpsDashItem[] = tasks
+          .filter((t) => inOpsPeriod(t.due_at, period) && `${t.task} ${t.notes || ''}`.toLowerCase().includes('gondola'))
+          .map((t) => ({
+            id: `gt-${t.id}`,
+            title: `${t.task} · ${t.booking?.booking_no || ''}`,
+            subtitle: t.notes || 'Gondola Slot / Ticket',
+            date: t.due_at?.slice(0, 10) || '',
+            status: t.status,
+          }));
+        const gVouchers: OpsDashItem[] = vouchers
+          .filter((v) => {
+            const d = v.booking?.travel_start || v.issued_at;
+            const text = `${v.voucher_type} ${(v.booking?.services || []).map((s) => s.description).join(' ')}`.toLowerCase();
+            return inOpsPeriod(d, period) && text.includes('gondola');
+          })
+          .map((v) => ({
+            id: `gv-${v.id}`,
+            title: `${v.voucher_no} · ${v.booking?.booking_no || ''}`,
+            subtitle: 'Gondola Service Voucher',
+            date: (v.booking?.travel_start || v.issued_at)?.slice(0, 10) || '',
+            status: v.status,
+          }));
+        return [...gTasks, ...gVouchers];
+      }
+      // activities
+      const aVouchers: OpsDashItem[] = vouchers
+        .filter((v) => {
+          const d = v.booking?.travel_start || v.issued_at;
+          const desc = (v.booking?.services || []).map((s) => s.description).join(' ').toLowerCase();
+          return inOpsPeriod(d, period) && v.voucher_type === 'activity' && !desc.includes('gondola');
+        })
+        .map((v) => ({
+          id: `av-${v.id}`,
+          title: `${v.voucher_no} · ${v.booking?.booking_no || ''}`,
+          subtitle: v.booking?.customer?.name || v.booking?.agent?.trading_name || 'Activity Voucher',
+          date: (v.booking?.travel_start || v.issued_at)?.slice(0, 10) || '',
+          status: v.status,
+        }));
+      const aTasks: OpsDashItem[] = tasks
+        .filter((t) => {
+          const txt = `${t.task} ${t.notes || ''}`.toLowerCase();
+          return (
+            inOpsPeriod(t.due_at, period) &&
+            !txt.includes('gondola') &&
+            (txt.includes('activit') || txt.includes('sightseeing') || txt.includes('safari') || txt.includes('shikara') || txt.includes('rafting'))
+          );
+        })
+        .map((t) => ({
+          id: `at-${t.id}`,
+          title: `${t.task} · ${t.booking?.booking_no || ''}`,
+          subtitle: t.notes || 'Activity Task',
+          date: t.due_at?.slice(0, 10) || '',
+          status: t.status,
+        }));
+      return [...aVouchers, ...aTasks];
+    };
+
+    return {
+      tours: getItems('tours', opsPeriod),
+      checkin: getItems('checkin', opsPeriod),
+      checkout: getItems('checkout', opsPeriod),
+      transport: getItems('transport', opsPeriod),
+      gondola: getItems('gondola', opsPeriod),
+      activities: getItems('activities', opsPeriod),
+    };
+  }, [bookings, fleetTrips, reservations, transports, tasks, vouchers, opsPeriod]);
 
   const isDark = theme === 'dark';
   const cardBg = isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
@@ -184,6 +357,7 @@ export default function OperationsView() {
   };
 
   const primaryActionLabel: Record<OpsTab, { label: string; kind: DrawerKind }> = {
+    dashboard: { label: 'New Task', kind: 'task' },
     tasks: { label: 'New Task', kind: 'task' },
     reservations: { label: 'New Reservation', kind: 'reservation' },
     transport: { label: 'Assign Transport', kind: 'transport' },
@@ -287,6 +461,7 @@ export default function OperationsView() {
       <div className={`p-1.5 rounded-2xl border inline-flex flex-wrap gap-1 ${cardBg}`}>
         {(
           [
+            { id: 'dashboard', label: 'Operations Dashboard', icon: Calendar, count: openTasksCount },
             { id: 'tasks', label: 'Tasks Board', icon: ClipboardList, count: tasks.length },
             { id: 'reservations', label: 'Reservations', icon: Hotel, count: reservations.length },
             { id: 'transport', label: 'Transport & Drivers', icon: Car, count: transports.length },
@@ -341,6 +516,177 @@ export default function OperationsView() {
 
       {/* Active Tab Content */}
       <div className={`rounded-2xl border p-5 space-y-4 ${cardBg}`}>
+        {tab === 'dashboard' && (
+          <div className="space-y-5">
+            {/* Period Filter Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold font-display">Operations Schedule &amp; Task Board</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Live operational overview across Tours, Check-In, Checkout, Transport, Gondola &amp; Activities
+                </p>
+              </div>
+              <div className={`inline-flex p-1 rounded-xl border ${subCardBg}`}>
+                {(
+                  [
+                    { id: 'today', label: 'Today' },
+                    { id: 'tomorrow', label: 'Tomorrow' },
+                    { id: 'week', label: 'This Week' },
+                    { id: 'month', label: 'This Month' },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setOpsPeriod(p.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                      opsPeriod === p.id
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : isDark
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 6 Operations Category Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {(
+                [
+                  { id: 'tours', label: 'Tours / Trips', icon: Plane, accent: 'border-l-blue-500 text-blue-600 dark:text-blue-400' },
+                  { id: 'checkin', label: 'Check In', icon: Hotel, accent: 'border-l-emerald-500 text-emerald-600 dark:text-emerald-400' },
+                  { id: 'checkout', label: 'Checkout', icon: Hotel, accent: 'border-l-amber-500 text-amber-600 dark:text-amber-400' },
+                  { id: 'transport', label: 'Transport', icon: Car, accent: 'border-l-indigo-500 text-indigo-600 dark:text-indigo-400' },
+                  { id: 'gondola', label: 'Gondola', icon: Calendar, accent: 'border-l-cyan-500 text-cyan-600 dark:text-cyan-400' },
+                  { id: 'activities', label: 'Activities', icon: CheckCircle2, accent: 'border-l-rose-500 text-rose-600 dark:text-rose-400' },
+                ] as const
+              ).map((c) => {
+                const Icon = c.icon;
+                const count = opsDashboardItems[c.id].length;
+                const active = opsCategory === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setOpsCategory(c.id)}
+                    className={`text-left p-3.5 rounded-2xl border border-l-4 transition-all cursor-pointer ${c.accent} ${
+                      active
+                        ? isDark
+                          ? 'bg-slate-800/80 border-slate-600 ring-2 ring-blue-500/40'
+                          : 'bg-blue-50/70 border-blue-300 ring-2 ring-blue-500/25'
+                        : subCardBg
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      <span className="truncate">{c.label}</span>
+                      <Icon className="h-4 w-4 shrink-0" />
+                    </div>
+                    <div className="text-2xl font-bold font-mono mt-1.5 text-slate-900 dark:text-white">{count}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize mt-0.5">
+                      {opsPeriod === 'week' ? 'This Week' : opsPeriod === 'month' ? 'This Month' : opsPeriod}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Split View: Selected Category Schedule + Task Board */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className={`lg:col-span-2 rounded-2xl border p-4 space-y-3 ${subCardBg}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold capitalize">
+                    {opsCategory === 'tours'
+                      ? 'Tours / Trips'
+                      : opsCategory === 'checkin'
+                      ? 'Hotel Check-Ins'
+                      : opsCategory === 'checkout'
+                      ? 'Hotel Checkouts'
+                      : opsCategory}{' '}
+                    ({opsDashboardItems[opsCategory].length})
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 capitalize">
+                    Filter: {opsPeriod === 'week' ? 'This Week' : opsPeriod === 'month' ? 'This Month' : opsPeriod}
+                  </span>
+                </div>
+                {opsDashboardItems[opsCategory].length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No {opsCategory} scheduled for {opsPeriod === 'week' ? 'this week' : opsPeriod === 'month' ? 'this month' : opsPeriod}.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {opsDashboardItems[opsCategory].map((item) => (
+                      <div
+                        key={item.id}
+                        className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${cardBg}`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{item.title}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{item.subtitle}</div>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{item.date ? formatDate(item.date) : '—'}</span>
+                          <StatusBadge status={item.status} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Task Board Snapshot */}
+              <div className={`rounded-2xl border p-4 space-y-3 ${subCardBg}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold flex items-center gap-1.5">
+                    <ClipboardList className="h-4 w-4 text-blue-500" /> Task Board
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setTab('tasks')}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Full Board ({tasks.length}) →
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className={`p-2 rounded-xl border ${cardBg}`}>
+                    <div className="text-[10px] text-slate-500">Pending</div>
+                    <div className="font-bold font-mono text-amber-500">{tasks.filter((t) => t.status === 'pending').length}</div>
+                  </div>
+                  <div className={`p-2 rounded-xl border ${cardBg}`}>
+                    <div className="text-[10px] text-slate-500">Running</div>
+                    <div className="font-bold font-mono text-blue-500">{tasks.filter((t) => t.status === 'in_progress').length}</div>
+                  </div>
+                  <div className={`p-2 rounded-xl border ${cardBg}`}>
+                    <div className="text-[10px] text-slate-500">Done</div>
+                    <div className="font-bold font-mono text-emerald-500">{tasks.filter((t) => t.status === 'completed').length}</div>
+                  </div>
+                </div>
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {tasks.filter((t) => t.status !== 'completed').slice(0, 6).map((t) => (
+                    <div key={t.id} className={`p-2.5 rounded-xl border space-y-1.5 ${cardBg}`}>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold truncate">{t.task}</span>
+                        <StatusBadge status={t.priority} />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>{t.booking?.booking_no || '—'}</span>
+                        <span>{t.due_at ? formatDate(t.due_at) : 'No due date'}</span>
+                      </div>
+                    </div>
+                  ))}
+                  {tasks.filter((t) => t.status !== 'completed').length === 0 && (
+                    <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">All operations tasks completed.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {tab === 'tasks' && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             {(['pending', 'in_progress', 'completed'] as const).map((col) => {
@@ -550,9 +896,19 @@ export default function OperationsView() {
             ) : (
               vouchers.map((v) => {
                 const guestLabel = v.booking?.customer?.name || v.booking?.agent?.trading_name || 'Confirmed Guest';
+                const ciDate = v.reservation?.check_in || v.booking?.travel_start || null;
+                const coDate = v.reservation?.check_out || v.booking?.travel_end || null;
+                const nights =
+                  ciDate && coDate
+                    ? Math.max(0, Math.round((new Date(coDate).getTime() - new Date(ciDate).getTime()) / 86400000))
+                    : null;
+                const pax = v.booking?.pax;
+                const persons = pax
+                  ? Number(pax.adults || 0) + Number(pax.children || 0) + Number(pax.infants || 0)
+                  : (v.booking?.travellers || []).length;
                 return (
                 <div key={v.id} className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${subCardBg}`}>
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-bold text-sm text-blue-600 dark:text-blue-400">{v.voucher_no}</span>
                       <span className={`capitalize px-2 py-0.5 rounded-md text-[10px] font-bold ${isDark ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30' : 'bg-blue-50 text-blue-800 border border-blue-200'}`}>
@@ -563,16 +919,18 @@ export default function OperationsView() {
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
                       <span className="font-semibold">{guestLabel}</span>
                       <span className="font-mono text-slate-500 dark:text-slate-400">Booking: {v.booking?.booking_no || v.booking_id}</span>
-                      {(v.booking?.travel_start || v.booking?.travel_end) && (
-                        <span className="font-mono text-slate-500 dark:text-slate-400">
-                          {formatDate(v.booking?.travel_start)} → {formatDate(v.booking?.travel_end)}
-                        </span>
-                      )}
                       {v.reservation?.hotel?.name && (
                         <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                           {v.reservation.hotel.name}{v.reservation.confirmation_no ? ` · Conf# ${v.reservation.confirmation_no}` : ''}
                         </span>
                       )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                      <span>Check-In: <strong className="text-slate-700 dark:text-slate-200">{ciDate ? formatDate(ciDate) : '—'}</strong></span>
+                      <span>Check-Out: <strong className="text-slate-700 dark:text-slate-200">{coDate ? formatDate(coDate) : '—'}</strong></span>
+                      <span>Nights: <strong className="text-slate-700 dark:text-slate-200">{nights !== null ? nights : '—'}</strong></span>
+                      <span>Rooms: <strong className="text-slate-700 dark:text-slate-200">{v.reservation?.rooms ?? 1}</strong></span>
+                      <span>Persons: <strong className="text-slate-700 dark:text-slate-200">{persons > 0 ? persons : '—'}</strong></span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

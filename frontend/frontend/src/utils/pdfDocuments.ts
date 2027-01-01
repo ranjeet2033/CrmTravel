@@ -952,6 +952,7 @@ export function generateServiceVoucherPdf(
       booking_no?: string;
       travel_start?: string | null;
       travel_end?: string | null;
+      pax?: { adults?: number; children?: number; infants?: number } | null;
       customer?: { name?: string; mobile?: string | null } | null;
       agent?: { trading_name?: string } | null;
       travellers?: Array<{ full_name: string; nationality?: string; document_ref_masked?: string | null }>;
@@ -1004,6 +1005,22 @@ export function generateServiceVoucherPdf(
   y += 16;
 
   const guestName = v.booking?.customer?.name || v.booking?.agent?.trading_name || 'Confirmed Guest';
+  const checkInDate = v.reservation?.check_in || v.booking?.travel_start || null;
+  const checkOutDate = v.reservation?.check_out || v.booking?.travel_end || null;
+  const nightsCount =
+    checkInDate && checkOutDate
+      ? Math.max(0, Math.round((new Date(checkOutDate).getTime() - new Date(checkInDate).getTime()) / 86400000))
+      : null;
+  const paxObj = v.booking?.pax;
+  const paxTotal = paxObj
+    ? (Number(paxObj.adults || 0) + Number(paxObj.children || 0) + Number(paxObj.infants || 0))
+    : (v.booking?.travellers || []).length;
+  const paxLabel = paxObj
+    ? `${paxTotal} Persons (${Number(paxObj.adults || 0)}A${Number(paxObj.children || 0) > 0 ? `, ${paxObj.children}C` : ''}${Number(paxObj.infants || 0) > 0 ? `, ${paxObj.infants}I` : ''})`
+    : paxTotal > 0
+      ? `${paxTotal} Persons`
+      : '—';
+
   const travelWindow =
     v.booking?.travel_start || v.booking?.travel_end
       ? `${formatDate(v.booking?.travel_start)} to ${formatDate(v.booking?.travel_end)}`
@@ -1014,19 +1031,25 @@ export function generateServiceVoucherPdf(
     ...(v.booking?.customer?.mobile ? [`Guest Contact: ${v.booking.customer.mobile}`] : []),
     `Booking Ref: ${v.booking?.booking_no || v.booking_id}`,
     `Travel Dates: ${travelWindow}`,
+    `No. of Persons: ${paxLabel}`,
   ];
 
   const rightInfo = v.reservation
     ? [
         `Property / Supplier: ${v.reservation.hotel?.name || v.reservation.supplier?.name || 'Confirmed Partner'}`,
         `Confirmation #: ${v.reservation.confirmation_no || 'Confirmed'}`,
-        `Check-in / Out: ${formatDate(v.reservation.check_in)} to ${formatDate(v.reservation.check_out)}`,
-        ...(v.reservation.room_type ? [`Room: ${v.reservation.rooms || 1} x ${v.reservation.room_type}`] : []),
+        `Check-In Date: ${checkInDate ? formatDate(checkInDate) : '—'}`,
+        `Check-Out Date: ${checkOutDate ? formatDate(checkOutDate) : '—'}`,
+        `No. of Nights: ${nightsCount !== null ? `${nightsCount} Nights` : '—'}`,
+        `No. of Rooms: ${v.reservation.rooms || 1}${v.reservation.room_type ? ` (${v.reservation.room_type})` : ''}`,
       ]
     : [
         `Voucher Type: ${v.voucher_type.toUpperCase()}`,
+        `Check-In Date: ${checkInDate ? formatDate(checkInDate) : '—'}`,
+        `Check-Out Date: ${checkOutDate ? formatDate(checkOutDate) : '—'}`,
+        `No. of Nights: ${nightsCount !== null ? `${nightsCount} Nights` : '—'}`,
+        `No. of Rooms: As per booking`,
         `Payment Status: PREPAID BY ${(co.name || 'JUST TOURS').toUpperCase()}`,
-        `Validity: Strictly for confirmed travel dates`,
       ];
 
   y = drawKeyValueGrid(doc, y, 'GUEST & BOOKING REFERENCE', leftInfo, 'RESERVATION / SERVICE INFO', rightInfo);

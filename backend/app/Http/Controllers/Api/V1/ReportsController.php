@@ -253,12 +253,21 @@ class ReportsController extends Controller
                 throw new HttpException(403, 'Forbidden: cost and margin visibility requires elevated permission.');
             }
             $bq = $this->scopeCompany(
-                Booking::with(['customer:id,name', 'agent:id,trading_name'])->where('operations_status', '!=', 'cancelled'),
+                Booking::with([
+                    'customer:id,name,mobile,email',
+                    'agent:id,trading_name,mobile,email',
+                    'lead:id,lead_no,contact_name,mobile,email,destination_name,adults,children,infants,source_id,owner_user_id',
+                    'lead.source:id,name',
+                    'lead.owner:id,name',
+                    'quotation:id,title,destinations_route,package_id',
+                    'quotation.package:id,name',
+                ])->where('operations_status', '!=', 'cancelled'),
                 $user
             );
             if ($from) $bq->whereDate('booking_date', '>=', $from);
             if ($to) $bq->whereDate('booking_date', '<=', $to);
             if ($bookingType) $bq->where('booking_type', $bookingType);
+            if ($status) $bq->where('operations_status', $status);
             if ($bookingScope === 'own') {
                 $bq->whereHas('lead', fn ($q) => $q->where('owner_user_id', $user->id));
             }
@@ -277,26 +286,40 @@ class ReportsController extends Controller
                 $totSell = bcadd($totSell, (string) $b->selling_value, 2);
                 $totCost = bcadd($totCost, $cost, 2);
 
+                $paxArr = is_array($b->pax) ? $b->pax : [];
+                $paxCount = (int) ($paxArr['adults'] ?? 0) + (int) ($paxArr['children'] ?? 0) + (int) ($paxArr['infants'] ?? 0);
+                if ($paxCount === 0 && $b->lead) {
+                    $paxCount = (int) ($b->lead->adults ?? 0) + (int) ($b->lead->children ?? 0) + (int) ($b->lead->infants ?? 0);
+                }
+
                 $rows[] = [
                     'booking_no' => $b->booking_no,
+                    'query_id' => $b->lead?->lead_no ?? $b->booking_no,
                     'booking_date' => $b->booking_date?->toDateString(),
                     'booking_type' => strtoupper((string) $b->booking_type),
-                    'party' => $b->agent?->trading_name ?? $b->customer?->name ?? '—',
+                    'party' => $b->agent?->trading_name ?? $b->customer?->name ?? $b->lead?->contact_name ?? '—',
+                    'client_mobile' => $b->customer?->mobile ?? $b->agent?->mobile ?? $b->lead?->mobile ?? '',
+                    'client_email' => $b->customer?->email ?? $b->agent?->email ?? $b->lead?->email ?? '',
+                    'source' => $b->lead?->source?->name ?? 'Direct',
+                    'package_name' => $b->quotation?->title ?? $b->quotation?->package?->name ?? '—',
+                    'destination' => $b->lead?->destination_name ?? $b->quotation?->destinations_route ?? '—',
+                    'pax' => $paxCount,
                     'operations_status' => $b->operations_status,
-                    'net_selling_value' => $b->selling_value,
-                    'discount' => $b->discount,
                     'service_cost' => $svc,
                     'expense_cost' => $exp,
                     'direct_cost' => $cost,
+                    'net_selling_value' => $b->selling_value,
+                    'discount' => $b->discount,
                     'gross_margin' => $margin,
                     'margin_percent' => $pct,
+                    'assigned_to' => $b->lead?->owner?->name ?? '—',
                 ];
             }
             return $this->respondOrExport($request, $key, $rows, [
                 'bookings_count' => count($rows),
+                'total_buying' => $totCost,
                 'total_selling' => $totSell,
-                'total_direct_cost' => $totCost,
-                'total_gross_margin' => bcsub($totSell, $totCost, 2),
+                'total_profit' => bcsub($totSell, $totCost, 2),
                 'basis_note' => 'Gross margin = net selling value minus direct booking costs; overheads not auto-allocated.',
             ]);
         }
@@ -343,7 +366,7 @@ class ReportsController extends Controller
             if ($from) $lq->whereDate('created_at', '>=', $from);
             if ($to) $lq->whereDate('created_at', '<=', $to);
             if ($status) $lq->where('status', $status);
-            if ($bookingType) $lq->where('lead_type', $bookingType);
+            if ($bookingType) $lq->whereRaw('LOWER(lead_type) = ?', [strtolower($bookingType)]);
             if ($leadScope === 'own') $lq->where('owner_user_id', $user->id);
             elseif ($ownerId) $lq->where('owner_user_id', $ownerId);
 
@@ -374,7 +397,8 @@ class ReportsController extends Controller
             $lq = $this->scopeCompany(Lead::query(), $user);
             if ($from) $lq->whereDate('created_at', '>=', $from);
             if ($to) $lq->whereDate('created_at', '<=', $to);
-            if ($bookingType) $lq->where('lead_type', $bookingType);
+            if ($status) $lq->where('status', $status);
+            if ($bookingType) $lq->whereRaw('LOWER(lead_type) = ?', [strtolower($bookingType)]);
             if ($leadScope === 'own') $lq->where('owner_user_id', $user->id);
             elseif ($ownerId) $lq->where('owner_user_id', $ownerId);
 
@@ -385,8 +409,8 @@ class ReportsController extends Controller
                 return [
                     'status' => $st,
                     'count' => $cnt,
-                    'b2c_count' => $g->where('lead_type', 'b2c')->count(),
-                    'b2b_count' => $g->where('lead_type', 'b2b')->count(),
+                    'b2c_count' => $g->filter(fn ($x) => strtoupper((string) $x->lead_type) === 'B2C')->count(),
+                    'b2b_count' => $g->filter(fn ($x) => strtoupper((string) $x->lead_type) === 'B2B')->count(),
                     'share_percent' => $totalLeads > 0 ? round(($cnt / $totalLeads) * 100, 1) : 0,
                     'total_budget_inr' => number_format((float) $g->sum('budget'), 2, '.', ''),
                 ];
@@ -405,7 +429,8 @@ class ReportsController extends Controller
             $lq = $this->scopeCompany(Lead::with('source:id,name'), $user);
             if ($from) $lq->whereDate('created_at', '>=', $from);
             if ($to) $lq->whereDate('created_at', '<=', $to);
-            if ($bookingType) $lq->where('lead_type', $bookingType);
+            if ($status) $lq->where('status', $status);
+            if ($bookingType) $lq->whereRaw('LOWER(lead_type) = ?', [strtolower($bookingType)]);
             if ($leadScope === 'own') $lq->where('owner_user_id', $user->id);
 
             $all = $lq->get();

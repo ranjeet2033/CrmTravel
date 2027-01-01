@@ -48,7 +48,7 @@ import { useAgentsQuery } from '../../api/useStep3Api';
 import { useDestinationsQuery, useLeadSourcesQuery } from '../../api/useStep4Api';
 import { LEAD_STATUSES } from '../../constants/statuses';
 import { useAuthStore } from '../../store/authStore';
-import { formatDate, formatRoomRequirement, normalizeLeadType } from '../../utils/formatters';
+import { formatDate, formatRoomAllocation, formatRoomRequirement, normalizeLeadType } from '../../utils/formatters';
 import { exportToExcelCSV, exportToPDF } from '../../utils/tableExport';
 
 const STATUS_CARDS: ReadonlyArray<{ key: string; label: string; darkTone: string; lightTone: string }> = [
@@ -112,6 +112,8 @@ export default function LeadsView() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<LeadRecord | null>(null);
+  const [manualExtraBeds, setManualExtraBeds] = useState('');
+  const [manualChildSharing, setManualChildSharing] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [form, setForm] = useState({
     lead_type: 'B2C' as 'B2B' | 'B2C',
@@ -206,6 +208,8 @@ export default function LeadsView() {
 
   const openCreate = (defaultType: 'B2B' | 'B2C' = 'B2C') => {
     setEditing(null);
+    setManualExtraBeds('');
+    setManualChildSharing('');
     setFormError(null);
     setForm({
       lead_type: defaultType,
@@ -234,6 +238,8 @@ export default function LeadsView() {
 
   const openEdit = (l: LeadRecord) => {
     setEditing(l);
+    setManualExtraBeds('');
+    setManualChildSharing('');
     setFormError(null);
     setForm({
       lead_type: normalizeLeadType(l.lead_type),
@@ -267,6 +273,18 @@ export default function LeadsView() {
       const trimmedDest = form.destination_name.trim();
       const matchedDest = destinations.find((d) => d.name.toLowerCase() === trimmedDest.toLowerCase());
       const normalizedType = normalizeLeadType(form.lead_type);
+      const hasManualRooming = manualExtraBeds !== '' || manualChildSharing !== '';
+      const computedRooming = hasManualRooming
+        ? formatRoomAllocation(
+            form.rooms ? Number(form.rooms) : Math.max(1, Math.floor(form.adults / 2)),
+            manualExtraBeds !== '' ? Number(manualExtraBeds) : 0,
+            manualChildSharing !== '' ? Number(manualChildSharing) : 0
+          )
+        : '';
+      let finalRemark = form.special_requirements.trim();
+      if (hasManualRooming && !/^Room Requirement:/im.test(finalRemark)) {
+        finalRemark = finalRemark ? `Room Requirement: ${computedRooming}\n${finalRemark}` : `Room Requirement: ${computedRooming}`;
+      }
       const payload: Record<string, unknown> = {
         ...form,
         lead_type: normalizedType,
@@ -283,7 +301,7 @@ export default function LeadsView() {
         rooms: form.rooms ? Number(form.rooms) : null,
         service_type: form.service_type || null,
         owner_user_id: form.owner_user_id || null,
-        special_requirements: form.special_requirements.trim() || null,
+        special_requirements: finalRemark || null,
         budget: form.budget ? form.budget : null,
       };
       if (editing) {
@@ -828,149 +846,185 @@ export default function LeadsView() {
       {/* Create / Edit Modal */}
       {formOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className={`w-full max-w-2xl rounded-2xl border p-6 shadow-2xl my-auto max-h-[92vh] overflow-y-auto ${cardBg}`}>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h2 className="text-base font-bold font-display">{editing ? `Edit ${editing.lead_no}` : 'New Enquiry'}</h2>
-              <button type="button" onClick={() => setFormOpen(false)} aria-label="Close modal"><X className="h-4 w-4" /></button>
+          <div className={`w-full max-w-3xl rounded-2xl border p-6 sm:p-7 shadow-2xl my-auto max-h-[92vh] overflow-y-auto ${cardBg}`}>
+            <div className={`flex items-center justify-between pb-4 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <div>
+                <h2 className="text-lg font-bold font-display">{editing ? `Edit ${editing.lead_no}` : 'New Enquiry'}</h2>
+                <p className="text-xs text-slate-400 mt-0.5">Enter client, trip, rooming, and assignment details</p>
+              </div>
+              <button type="button" onClick={() => setFormOpen(false)} aria-label="Close modal" className="p-1.5 rounded-lg hover:bg-slate-500/15 cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
-            <form onSubmit={handleSave} className="mt-4 space-y-3.5">
+            <form onSubmit={handleSave} className="mt-5 space-y-5">
               {duplicates.length > 0 && (
-                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400 text-xs flex items-center gap-2">
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-500 text-xs flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   <span>Possible duplicate(s): {duplicates.map((d) => `${d.lead_no} (${d.contact_name})`).join(', ')}</span>
                 </div>
               )}
-              {formError && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">{formError}</div>}
+              {formError && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs">{formError}</div>}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <FormField label="Type" required className={form.lead_type === 'B2B' ? '' : 'sm:col-span-2'}>
-                  <select
-                    value={normalizeLeadType(form.lead_type)}
-                    onChange={(e) => {
-                      const nextType = normalizeLeadType(e.target.value);
-                      setForm({ ...form, lead_type: nextType, agent_id: nextType === 'B2B' ? form.agent_id : '' });
-                    }}
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
-                  >
-                    <option value="B2C">Client (B2C Direct)</option>
-                    <option value="B2B">Agent (B2B Partner)</option>
-                  </select>
-                </FormField>
-                {form.lead_type === 'B2B' && (
-                  <FormField label="B2B Agent" required>
-                    <select required value={form.agent_id} onChange={(e) => setForm({ ...form, agent_id: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
-                      <option value="">Select Agent</option>
-                      {agents.map((a) => <option key={a.id} value={a.id}>{a.trading_name}</option>)}
+              {/* Section 1: Client & Contact */}
+              <div className={`rounded-xl border p-4 space-y-4 ${isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200/80 bg-slate-50/70'}`}>
+                <div className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">1. Client &amp; Contact</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <FormField label="Type" required className={form.lead_type === 'B2B' ? '' : 'sm:col-span-2'}>
+                    <select
+                      value={normalizeLeadType(form.lead_type)}
+                      onChange={(e) => {
+                        const nextType = normalizeLeadType(e.target.value);
+                        setForm({ ...form, lead_type: nextType, agent_id: nextType === 'B2B' ? form.agent_id : '' });
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}
+                    >
+                      <option value="B2C">Client (B2C Direct)</option>
+                      <option value="B2B">Agent (B2B Partner)</option>
                     </select>
                   </FormField>
-                )}
+                  {form.lead_type === 'B2B' && (
+                    <FormField label="B2B Agent" required>
+                      <select required value={form.agent_id} onChange={(e) => setForm({ ...form, agent_id: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}>
+                        <option value="">Select Agent</option>
+                        {agents.map((a) => <option key={a.id} value={a.id}>{a.trading_name}</option>)}
+                      </select>
+                    </FormField>
+                  )}
 
-                <FormField label="Mobile (+91)" required>
-                  <input required placeholder="Phone / Mobile" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
-                </FormField>
-                <FormField label="Email">
-                  <input type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
-                </FormField>
+                  <FormField label="Client Name" required className="sm:col-span-2">
+                    <div className="flex gap-2">
+                      <select
+                        aria-label="Salutation"
+                        value={form.salutation}
+                        onChange={(e) => setForm({ ...form, salutation: e.target.value })}
+                        className={`w-24 shrink-0 px-3 py-2.5 rounded-xl border text-sm ${inputBg}`}
+                      >
+                        {SALUTATIONS.map((s) => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                      <input
+                        required
+                        placeholder="Full Name"
+                        value={form.contact_name}
+                        onChange={(e) => setForm({ ...form, contact_name: e.target.value })}
+                        className={`flex-1 px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}
+                      />
+                    </div>
+                  </FormField>
 
-                <FormField label="Client Name" required className="sm:col-span-2">
-                  <div className="flex gap-2">
-                    <select
-                      aria-label="Salutation"
-                      value={form.salutation}
-                      onChange={(e) => setForm({ ...form, salutation: e.target.value })}
-                      className={`w-24 shrink-0 px-2.5 py-2 rounded-xl border text-xs ${inputBg}`}
-                    >
-                      {SALUTATIONS.map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
+                  <FormField label="Mobile (+91)" required>
+                    <input required placeholder="Phone / Mobile" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
+                  </FormField>
+                  <FormField label="Email">
+                    <input type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`} />
+                  </FormField>
+                </div>
+              </div>
+
+              {/* Section 2: Trip & Dates */}
+              <div className={`rounded-xl border p-4 space-y-4 ${isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200/80 bg-slate-50/70'}`}>
+                <div className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">2. Destination &amp; Travel Dates</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <FormField label="Destination" required>
                     <input
                       required
-                      placeholder="Full Name"
-                      value={form.contact_name}
-                      onChange={(e) => setForm({ ...form, contact_name: e.target.value })}
-                      className={`flex-1 px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                      list="lead-destination-options"
+                      placeholder="e.g. Kerala, Goa, Dubai"
+                      value={form.destination_name}
+                      onChange={(e) => setForm({ ...form, destination_name: e.target.value })}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}
                     />
-                  </div>
-                </FormField>
+                    <datalist id="lead-destination-options">
+                      {destinationSuggestions.map((dest) => (
+                        <option key={dest} value={dest} />
+                      ))}
+                    </datalist>
+                  </FormField>
+                  <FormField label="Travel Month">
+                    <select value={form.travel_month} onChange={(e) => setForm({ ...form, travel_month: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}>
+                      <option value="">Select Month</option>
+                      {TRAVEL_MONTHS.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </FormField>
 
-                <FormField label="Destination" required>
-                  <input
-                    required
-                    list="lead-destination-options"
-                    placeholder="e.g. Kerala, Goa, Dubai"
-                    value={form.destination_name}
-                    onChange={(e) => setForm({ ...form, destination_name: e.target.value })}
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
-                  />
-                  <datalist id="lead-destination-options">
-                    {destinationSuggestions.map((dest) => (
-                      <option key={dest} value={dest} />
-                    ))}
-                  </datalist>
-                </FormField>
-                <FormField label="Travel Month">
-                  <select value={form.travel_month} onChange={(e) => setForm({ ...form, travel_month: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
-                    <option value="">Select Month</option>
-                    {TRAVEL_MONTHS.map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
-                </FormField>
+                  <FormField label="From Date">
+                    <input
+                      type="date"
+                      value={form.travel_start}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          travel_start: nextStart,
+                          travel_month: prev.travel_month || monthFromDate(nextStart),
+                        }));
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}
+                    />
+                  </FormField>
+                  <FormField label="To Date">
+                    <input type="date" min={form.travel_start || undefined} value={form.travel_end} onChange={(e) => setForm({ ...form, travel_end: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`} />
+                  </FormField>
+                </div>
+              </div>
 
-                <FormField label="From Date">
-                  <input
-                    type="date"
-                    value={form.travel_start}
-                    onChange={(e) => {
-                      const nextStart = e.target.value;
-                      setForm((prev) => ({
-                        ...prev,
-                        travel_start: nextStart,
-                        travel_month: prev.travel_month || monthFromDate(nextStart),
-                      }));
-                    }}
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
-                  />
-                </FormField>
-                <FormField label="To Date">
-                  <input type="date" min={form.travel_start || undefined} value={form.travel_end} onChange={(e) => setForm({ ...form, travel_end: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`} />
-                </FormField>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:col-span-2">
+              {/* Section 3: Travellers & Rooming */}
+              <div className={`rounded-xl border p-4 space-y-4 ${isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200/80 bg-slate-50/70'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">3. Travellers &amp; Rooming</span>
+                  <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${isDark ? 'bg-blue-500/15 text-blue-300' : 'bg-blue-50 text-blue-700 border border-blue-200'}`}>
+                    Room Requirement:{' '}
+                    {manualExtraBeds !== '' || manualChildSharing !== ''
+                      ? formatRoomAllocation(
+                          form.rooms ? Number(form.rooms) : Math.max(1, Math.floor(form.adults / 2)),
+                          manualExtraBeds !== '' ? Number(manualExtraBeds) : 0,
+                          manualChildSharing !== '' ? Number(manualChildSharing) : 0
+                        )
+                      : formatRoomRequirement(form.adults, form.children, form.rooms ? Number(form.rooms) : null)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                   <FormField label="Adult" required>
-                    <input type="number" min={1} max={100} required value={form.adults} onChange={(e) => setForm({ ...form, adults: Number(e.target.value) })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    <input type="number" min={1} max={100} required value={form.adults} onChange={(e) => setForm({ ...form, adults: Number(e.target.value) })} className={`w-full px-3 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
                   </FormField>
                   <FormField label="Child">
-                    <input type="number" min={0} max={100} value={form.children} onChange={(e) => setForm({ ...form, children: Number(e.target.value) })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    <input type="number" min={0} max={100} value={form.children} onChange={(e) => setForm({ ...form, children: Number(e.target.value) })} className={`w-full px-3 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
                   </FormField>
                   <FormField label="Infant">
-                    <input type="number" min={0} max={50} value={form.infants} onChange={(e) => setForm({ ...form, infants: Number(e.target.value) })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    <input type="number" min={0} max={50} value={form.infants} onChange={(e) => setForm({ ...form, infants: Number(e.target.value) })} className={`w-full px-3 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
                   </FormField>
                   <FormField label="Rooms (Optional)">
-                    <input type="number" min={1} max={100} placeholder="Auto" value={form.rooms} onChange={(e) => setForm({ ...form, rooms: e.target.value })} className={`w-full px-2.5 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
+                    <input type="number" min={1} max={100} placeholder="Auto" value={form.rooms} onChange={(e) => setForm({ ...form, rooms: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
                   </FormField>
-                  <div className="col-span-2 sm:col-span-4 text-[11px] font-medium text-blue-600 dark:text-blue-400">
-                    Room Requirement: {formatRoomRequirement(form.adults, form.children, form.rooms ? Number(form.rooms) : null)}
-                  </div>
+                  <FormField label="Extra Bed (Manual)">
+                    <input type="number" min={0} max={50} placeholder="Auto" value={manualExtraBeds} onChange={(e) => setManualExtraBeds(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
+                  </FormField>
+                  <FormField label="Child Sharing (Manual)">
+                    <input type="number" min={0} max={50} placeholder="Auto" value={manualChildSharing} onChange={(e) => setManualChildSharing(e.target.value)} className={`w-full px-3 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
+                  </FormField>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
+              {/* Section 4: Source, Assignment & Remarks */}
+              <div className={`rounded-xl border p-4 space-y-4 ${isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200/80 bg-slate-50/70'}`}>
+                <div className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">4. Source, Assignment &amp; Notes</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <FormField label="Lead Source" required>
-                    <select required={sources.length > 0} value={form.source_id} onChange={(e) => setForm({ ...form, source_id: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                    <select required={sources.length > 0} value={form.source_id} onChange={(e) => setForm({ ...form, source_id: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}>
                       <option value="">Select Source</option>
                       {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   </FormField>
                   <FormField label="Priority" required>
-                    <select required value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as LeadRecord['priority'] })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                    <select required value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as LeadRecord['priority'] })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}>
                       {PRIORITY_OPTIONS.map((p) => (
                         <option key={p.value} value={p.value}>{p.label}</option>
                       ))}
                     </select>
                   </FormField>
                   <FormField label="Assign To" required>
-                    <select required={assignableUsers.length > 0} value={form.owner_user_id} onChange={(e) => setForm({ ...form, owner_user_id: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
+                    <select required={assignableUsers.length > 0} value={form.owner_user_id} onChange={(e) => setForm({ ...form, owner_user_id: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}>
                       <option value="">Select Assignee</option>
                       {assignableUsers.map((u) => (
                         <option key={u.id} value={u.id}>
@@ -981,28 +1035,38 @@ export default function LeadsView() {
                   </FormField>
                 </div>
 
-                <FormField label="Service">
-                  <select value={form.service_type} onChange={(e) => setForm({ ...form, service_type: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}>
-                    <option value="">Select Service</option>
-                    {SERVICE_OPTIONS.map((srv) => (
-                      <option key={srv} value={srv}>{srv}</option>
-                    ))}
-                  </select>
-                </FormField>
-                <FormField label="Budget (INR)">
-                  <input type="number" step="0.01" min="0" placeholder="Estimated budget" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs font-mono ${inputBg}`} />
-                </FormField>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <FormField label="Service">
+                    <select value={form.service_type} onChange={(e) => setForm({ ...form, service_type: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}>
+                      <option value="">Select Service</option>
+                      {SERVICE_OPTIONS.map((srv) => (
+                        <option key={srv} value={srv}>{srv}</option>
+                      ))}
+                    </select>
+                  </FormField>
+                  <FormField label="Budget (INR)">
+                    <input type="number" step="0.01" min="0" placeholder="Estimated budget" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono ${inputBg}`} />
+                  </FormField>
+                </div>
 
-                <FormField label="Remark" className="sm:col-span-2">
-                  <div className="space-y-1.5">
+                <FormField label="Remark">
+                  <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10.5px] text-slate-400">
-                        You can write custom room notes here or insert auto-calculated rooming.
+                      <span className="text-xs text-slate-400">
+                        Write custom room notes or insert the calculated rooming summary.
                       </span>
                       <button
                         type="button"
                         onClick={() => {
-                          const reqText = `Room Requirement: ${formatRoomRequirement(form.adults, form.children, form.rooms ? Number(form.rooms) : null)}`;
+                          const reqText = `Room Requirement: ${
+                            manualExtraBeds !== '' || manualChildSharing !== ''
+                              ? formatRoomAllocation(
+                                  form.rooms ? Number(form.rooms) : Math.max(1, Math.floor(form.adults / 2)),
+                                  manualExtraBeds !== '' ? Number(manualExtraBeds) : 0,
+                                  manualChildSharing !== '' ? Number(manualChildSharing) : 0
+                                )
+                              : formatRoomRequirement(form.adults, form.children, form.rooms ? Number(form.rooms) : null)
+                          }`;
                           setForm((prev) => {
                             const cleaned = prev.special_requirements
                               .replace(/^Room Requirement:.*(\r?\n)?/im, '')
@@ -1013,7 +1077,7 @@ export default function LeadsView() {
                             };
                           });
                         }}
-                        className="px-2 py-0.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-[11px] font-semibold hover:bg-blue-600/25 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-xs font-semibold hover:bg-blue-600/25 cursor-pointer"
                       >
                         + Insert Room Requirement
                       </button>
@@ -1023,14 +1087,14 @@ export default function LeadsView() {
                       placeholder="Hotel preference, custom room requirement, flight details, meal plan, or client remarks..."
                       value={form.special_requirements}
                       onChange={(e) => setForm({ ...form, special_requirements: e.target.value })}
-                      className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputBg}`}
                     />
                   </div>
                 </FormField>
               </div>
-              <div className={`sticky bottom-0 flex justify-end gap-2 pt-3 pb-1 border-t ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer">Cancel</button>
-                <button type="submit" disabled={createMut.isPending || updateMut.isPending} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">
+              <div className={`sticky bottom-0 flex justify-end gap-2.5 pt-4 pb-1 border-t ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancel</button>
+                <button type="submit" disabled={createMut.isPending || updateMut.isPending} className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold shadow-sm cursor-pointer">
                   {createMut.isPending || updateMut.isPending ? 'Saving...' : 'Save Lead'}
                 </button>
               </div>
