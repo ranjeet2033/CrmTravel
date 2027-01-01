@@ -3,8 +3,39 @@
 
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg-main: #F3F5F3;
+  --bg-card: #FFFFFF;
+  --border-color: #EBECE6;
+  --border-hard: #DFE1DA;
+  --text-main: #17233F;
+  --text-muted: #4B5670;
+  --text-faint: #8991A5;
+  --navy: #17233F;
+  --navy-deep: #0E1830;
+  --gold: #D99A2B;
+  --gold-deep: #B87F1B;
+  --gold-soft: #FBF1DD;
+  --teal: #146356;
+  --teal-soft: #E4F0EC;
+  --rose: #AE3B34;
+  --rose-soft: #F5E6E4;
+  --shadow-card: 0 1px 2px rgba(23, 35, 63, 0.04), 0 8px 24px rgba(23, 35, 63, 0.06);
+}
+
+html.dark {
+  --bg-main: #0B1120;
+  --bg-card: #0F172A;
+  --border-color: #1E293B;
+  --border-hard: #334155;
+  --text-main: #F1F5F9;
+  --text-muted: #94A3B8;
+  --text-faint: #64748B;
+  --shadow-card: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
 @layer base {
@@ -26,7 +57,7 @@
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.015em;
   }
 
   .font-mono {
@@ -55,17 +86,37 @@ html[data-font-scale="xlarge"] .text-\[11px\] {
   line-height: 1.1rem;
 }
 
-/* Set high contrast colors for body in light mode */
+/* Warm alabaster canvas & crisp navy ink in light mode */
 html:not(.dark) body {
-  color: #0f172a !important;
-  background-color: #f8fafc;
+  color: #17233F !important;
+  background-color: #F3F5F3;
 }
 
-/* Global Form Control & Panel Polish across all CRM modules */
+/* Global Form Control, Typography & Module Polish across ALL CRM modules (Vyapaargo Design System) */
 @layer base {
+  html:not(.dark) h1,
+  html:not(.dark) h2,
+  html:not(.dark) h3,
+  html:not(.dark) h4 {
+    color: #17233F;
+    font-family: var(--font-display);
+    font-weight: 700;
+  }
+
+  form label:not(.inline-flex):not(.flex-row) {
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+  }
+
+  html:not(.dark) form label:not(.inline-flex):not(.flex-row) {
+    color: #17233F;
+  }
+
   input:not([type="checkbox"]):not([type="radio"]),
   select,
   textarea {
+    border-radius: 9px;
     transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
     line-height: 1.45;
   }
@@ -73,23 +124,114 @@ html:not(.dark) body {
   html:not(.dark) input:not([type="checkbox"]):not([type="radio"]):not(:disabled),
   html:not(.dark) select:not(:disabled),
   html:not(.dark) textarea:not(:disabled) {
-    border-color: #cbd5e1;
+    border-color: #DFE1DA;
+    background-color: #FFFFFF;
+    color: #17233F;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: #D99A2B;
+    border-color: #DFE1DA;
+    cursor: pointer;
   }
 
   input:not([type="checkbox"]):not([type="radio"]):focus,
   select:focus,
   textarea:focus {
     outline: none;
-    border-color: #2563eb !important;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    border-color: #D99A2B !important;
+    box-shadow: 0 0 0 3px rgba(217, 154, 43, 0.16);
   }
 
   html.dark input:not([type="checkbox"]):not([type="radio"]):focus,
   html.dark select:focus,
   html.dark textarea:focus {
-    border-color: #3b82f6 !important;
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+    border-color: #D99A2B !important;
+    box-shadow: 0 0 0 3px rgba(217, 154, 43, 0.22);
   }
+}
+
+/* Unify primary action buttons & active tab pills across all modules to Deep Navy / Gold */
+html:not(.dark) .bg-blue-600 {
+  background-color: #17233F !important;
+  color: #FFFFFF !important;
+}
+html:not(.dark) .bg-blue-600:hover {
+  background-color: #0E1830 !important;
+}
+html:not(.dark) .text-blue-600,
+html:not(.dark) .text-blue-500 {
+  color: #B87F1B !important;
+}
+html:not(.dark) .bg-blue-50 {
+  background-color: #FBF1DD !important;
+}
+html:not(.dark) .border-blue-200,
+html:not(.dark) .border-blue-300 {
+  border-color: #EFDDAE !important;
+}
+html:not(.dark) .text-blue-700,
+html:not(.dark) .text-blue-800 {
+  color: #17233F !important;
+}
+
+/* Elevate white card, modal & drawer surfaces in light mode with warm borders & soft depth */
+html:not(.dark) .rounded-2xl.border.bg-white,
+html:not(.dark) .rounded-xl.border.bg-white {
+  border-color: #EBECE6;
+  box-shadow: 0 1px 2px rgba(23, 35, 63, 0.04), 0 8px 24px rgba(23, 35, 63, 0.05);
+}
+
+html:not(.dark) .bg-slate-50 {
+  background-color: #FAFBF9;
+}
+
+/* Crisp IBM Plex Mono table headers, warm row dividers & clean hover across all views */
+html:not(.dark) table thead th {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #4B5670;
+  background-color: #FAFBF9;
+  border-bottom: 1px solid #EBECE6;
+}
+
+html:not(.dark) table tbody tr {
+  border-color: #EBECE6;
+  transition: background-color 120ms ease;
+}
+
+html:not(.dark) table tbody tr:hover {
+  background-color: #FAFBF9;
+}
+
+html:not(.dark) table tbody td {
+  color: #17233F;
+}
+
+/* Sleek scrollbar for deep navy sidebar */
+.sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Map slate utility classes cleanly for light mode readability */
@@ -113,150 +255,197 @@ html:not(.dark) .text-slate-100 {
   color: #020617 !important;
 }
 
-/* Preserve light slate text inside intentionally dark containers, headers, badges & buttons in light mode */
+/* Preserve light text inside intentionally dark containers, headers, badges & buttons in light mode */
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
+  .bg-black
+) {
+  color: #f1f5f9;
+}
+
+html:not(.dark) :is(
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ) .text-slate-100,
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ).text-slate-100 {
   color: #f1f5f9 !important;
 }
 
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ) .text-slate-200,
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ).text-slate-200 {
   color: #e2e8f0 !important;
 }
 
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ) .text-slate-300,
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ).text-slate-300 {
   color: #cbd5e1 !important;
 }
 
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ) .text-slate-400,
 html:not(.dark) :is(
-  [class*="bg-slate-9"],
-  [class*="bg-slate-8"],
-  [class*="bg-gray-9"],
-  [class*="bg-gray-8"],
-  [class*="bg-zinc-9"],
-  [class*="bg-neutral-9"],
-  [class*="bg-blue-9"],
-  [class*="bg-indigo-9"],
-  [class*="bg-emerald-9"],
-  [class*="from-slate-9"],
-  [class*="from-slate-8"],
-  [class*="from-gray-9"],
-  [class*="from-blue-9"],
-  [class*="from-indigo-9"],
+  aside,
+  [class^="bg-[#17233F]"], [class*=" bg-[#17233F]"],
+  [class^="bg-[#0E1830]"], [class*=" bg-[#0E1830]"],
+  [class^="bg-slate-9"], [class*=" bg-slate-9"],
+  [class^="bg-slate-8"], [class*=" bg-slate-8"],
+  [class^="bg-gray-9"], [class*=" bg-gray-9"],
+  [class^="bg-gray-8"], [class*=" bg-gray-8"],
+  [class^="bg-zinc-9"], [class*=" bg-zinc-9"],
+  [class^="bg-neutral-9"], [class*=" bg-neutral-9"],
+  [class^="bg-blue-9"], [class*=" bg-blue-9"],
+  [class^="bg-indigo-9"], [class*=" bg-indigo-9"],
+  [class^="bg-emerald-9"], [class*=" bg-emerald-9"],
+  [class^="from-slate-9"], [class*=" from-slate-9"],
+  [class^="from-slate-8"], [class*=" from-slate-8"],
+  [class^="from-gray-9"], [class*=" from-gray-9"],
+  [class^="from-blue-9"], [class*=" from-blue-9"],
+  [class^="from-indigo-9"], [class*=" from-indigo-9"],
   .bg-black
 ).text-slate-400 {
   color: #94a3b8 !important;
@@ -336,19 +525,19 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   background-color: rgba(100, 116, 139, 0.55);
 }
 
-/* Global Print Styles */
+/* Global Print Styles (Isolates Invoice / Voucher Modals & Preserves Branded Headers) */
 @media print {
   @page {
     size: A4;
-    margin: 12mm;
+    margin: 10mm;
   }
 
   html,
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    color: #17233F !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   aside,
@@ -367,21 +556,45 @@ input[type="time"]::-webkit-calendar-picker-indicator {
     height: auto !important;
   }
 
-  .bg-slate-900,
-  .bg-slate-950,
-  .dark .bg-slate-900,
-  .dark .bg-slate-950 {
-    background: #ffffff !important;
-    color: #0f172a !important;
-    border-color: #cbd5e1 !important;
+  /* When a Voucher or Invoice Preview Modal is open, print ONLY that modal cleanly */
+  body:has([data-print-modal="true"]) * {
+    visibility: hidden !important;
   }
 
-  .text-white,
-  .text-slate-100,
-  .text-slate-200,
-  .text-slate-300,
-  .text-slate-400 {
-    color: #0f172a !important;
+  body:has([data-print-modal="true"]) [data-print-modal="true"],
+  body:has([data-print-modal="true"]) [data-print-modal="true"] * {
+    visibility: visible !important;
+  }
+
+  [data-print-modal="true"] {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body:not(:has([data-print-modal="true"])) .bg-slate-900,
+  body:not(:has([data-print-modal="true"])) .bg-slate-950,
+  body:not(:has([data-print-modal="true"])) .dark .bg-slate-900,
+  body:not(:has([data-print-modal="true"])) .dark .bg-slate-950 {
+    background: #ffffff !important;
+    color: #17233F !important;
+    border-color: #DFE1DA !important;
+  }
+
+  body:not(:has([data-print-modal="true"])) .text-white,
+  body:not(:has([data-print-modal="true"])) .text-slate-100,
+  body:not(:has([data-print-modal="true"])) .text-slate-200,
+  body:not(:has([data-print-modal="true"])) .text-slate-300,
+  body:not(:has([data-print-modal="true"])) .text-slate-400 {
+    color: #17233F !important;
   }
 
   table {

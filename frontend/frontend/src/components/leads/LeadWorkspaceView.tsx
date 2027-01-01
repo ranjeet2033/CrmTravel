@@ -738,23 +738,27 @@ export default function LeadWorkspaceView() {
         </div>
 
         {/* Right Main Tabbed Workspace */}
-        <div className={`lg:col-span-8 rounded-2xl border overflow-hidden ${cardBg}`}>
-          <div className="flex flex-wrap gap-1 px-4 pt-3 border-b border-slate-800 overflow-x-auto">
+        <div className={`lg:col-span-8 rounded-[14px] border overflow-hidden ${cardBg}`}>
+          <div className={`flex flex-nowrap gap-1 px-4 pt-2 border-b overflow-x-auto no-scrollbar ${isDark ? 'border-slate-800' : 'border-[#EBECE6]'}`}>
             {tabs.map((t) => (
               <button
                 key={t.key}
                 type="button"
                 onClick={() => setActiveTab(t.key)}
-                className={`px-3.5 py-2.5 text-[13px] font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
+                className={`px-3.5 py-2.5 text-xs font-display border-b-2 -mb-px whitespace-nowrap shrink-0 transition cursor-pointer ${
                   activeTab === t.key
-                    ? 'border-blue-500 text-blue-600 dark:text-blue-400'
-                    : 'border-transparent text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'border-[#D99A2B] text-[#17233F] font-bold dark:text-amber-400'
+                    : 'border-transparent text-[#4B5670] hover:text-[#17233F] font-medium dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 {t.postSale ? '★ ' : ''}
                 {t.label}
                 {typeof t.count === 'number' && (
-                  <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] ${isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-800'}`}>
+                  <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
+                    activeTab === t.key
+                      ? isDark ? 'bg-amber-500/15 text-amber-300' : 'bg-[#FBF1DD] text-[#B87F1B]'
+                      : isDark ? 'bg-slate-800 text-slate-300' : 'bg-[#F3F5F3] text-[#4B5670]'
+                  }`}>
                     {t.count}
                   </span>
                 )}

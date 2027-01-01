@@ -828,7 +828,11 @@ export default function LeadsView() {
                   <div key={l.id} onClick={() => setSelectedId(l.id)} className="p-3 rounded-xl border border-slate-800/80 hover:border-blue-500/40 cursor-pointer space-y-1.5 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-blue-400 font-semibold">{l.lead_no}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800">{l.lead_type}</span>
+                      <span className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded uppercase ${
+                        normalizeLeadType(l.lead_type) === 'B2B'
+                          ? 'bg-violet-100 text-violet-800 border border-violet-200 dark:bg-violet-500/20 dark:text-violet-300 dark:border-violet-500/30'
+                          : 'bg-[#E4F0EC] text-[#146356] border border-[#C7E1D8] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                      }`}>{l.lead_type}</span>
                     </div>
                     <div className="font-semibold">{l.contact_name}</div>
                     <div className="flex justify-between text-[11px] text-slate-400">

@@ -275,31 +275,31 @@ export default function AppShell() {
   const isDark = theme === 'dark';
 
   return (
-    <div className={`min-h-screen flex ${isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
+    <div className={`min-h-screen flex ${isDark ? 'bg-[#0B1120] text-slate-100' : 'bg-[#F3F5F3] text-[#17233F]'}`}>
       {mobileOpen && (
         <div
           onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-30 md:hidden"
+          className="fixed inset-0 bg-[#17233F]/60 backdrop-blur-xs z-30 md:hidden"
         />
       )}
 
-      {/* Expandable Sidebar */}
+      {/* Deep Navy Ink Sidebar (Vyapaargo Aesthetic) */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r transition-[width,transform] duration-200 md:sticky md:top-0 md:h-screen shrink-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         } ${sidebarExpanded ? 'w-64' : 'w-20'} ${
-          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          isDark ? 'bg-[#0E1830] border-slate-800/80 text-slate-200' : 'bg-[#17233F] border-[#17233F] text-slate-200'
         }`}
       >
-        <div className="h-16 px-4 border-b border-inherit flex items-center justify-between">
+        <div className="h-16 px-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="h-9 w-9 rounded-xl bg-blue-600 text-white font-bold font-display flex items-center justify-center text-sm shrink-0 shadow-md shadow-blue-600/20">
+            <div className="h-9 w-9 rounded-lg bg-[#D99A2B] text-[#17233F] font-extrabold font-display flex items-center justify-center text-sm shrink-0 shadow-md shadow-black/20">
               JT
             </div>
             {sidebarExpanded && (
               <div className="min-w-0">
-                <div className="text-[15px] font-extrabold font-display tracking-tight truncate">JUST Tours CRM</div>
-                <div className="text-[11px] text-slate-400 font-medium truncate">B2B & B2C · INR Enterprise</div>
+                <div className="text-[15px] font-bold font-display tracking-tight text-white truncate">JUST Tours</div>
+                <div className="text-[10px] text-amber-400 font-bold uppercase tracking-wider truncate">Travel Business Suite</div>
               </div>
             )}
           </div>
@@ -307,20 +307,20 @@ export default function AppShell() {
             type="button"
             onClick={() => setSidebarExpanded((v) => !v)}
             aria-label="Toggle sidebar"
-            className="hidden md:inline-flex p-1.5 rounded-lg border border-inherit text-slate-400 hover:text-slate-200 cursor-pointer"
+            className="hidden md:inline-flex p-1.5 rounded-lg border border-white/10 text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <ChevronLeft className={`h-4 w-4 transition-transform ${!sidebarExpanded ? 'rotate-180' : ''}`} />
           </button>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="md:hidden p-1 text-slate-400"
+            className="md:hidden p-1 text-slate-300 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+        <nav className="flex-1 overflow-y-auto sidebar-scroll px-3 py-3 space-y-1">
           {visibleMain.map((item) => {
             const Icon = item.icon;
             return (
@@ -330,12 +330,10 @@ export default function AppShell() {
                 onClick={() => setMobileOpen(false)}
                 title={item.label}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                  `group flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-display transition-all ${
                     isActive
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:bg-slate-800/70'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-white/[0.08] text-amber-400 border border-amber-400/25 font-semibold shadow-xs'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] font-medium border border-transparent'
                   }`
                 }
               >
@@ -358,12 +356,10 @@ export default function AppShell() {
                   }
                   setReportsOpen((v) => !v);
                 }}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-display transition-all cursor-pointer ${
                   location.pathname.startsWith('/reports')
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : isDark
-                    ? 'text-slate-300 hover:bg-slate-800/70'
-                    : 'text-slate-700 hover:bg-slate-100'
+                    ? 'bg-white/[0.08] text-amber-400 border border-amber-400/25 font-semibold shadow-xs'
+                    : 'text-slate-300 hover:text-white hover:bg-white/[0.05] font-medium border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
@@ -376,7 +372,7 @@ export default function AppShell() {
               </button>
 
               {sidebarExpanded && reportsOpen && (
-                <div className={`ml-3 pl-2.5 border-l space-y-2 py-1 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                <div className="ml-3 pl-2.5 border-l border-white/15 space-y-2 py-1">
                   {REPORTS_SUBMENU_GROUPS.map((grp) => {
                     const visibleItems = grp.items.filter(
                       (it) => !it.requiresProfitPerm || can('packages', 'reveal') || can('invoices', 'view')
@@ -393,14 +389,10 @@ export default function AppShell() {
                           onClick={() =>
                             setOpenReportGroups((prev) => ({ ...prev, [grp.group]: !(prev[grp.group] ?? true) }))
                           }
-                          className={`w-full flex items-center justify-between px-2.5 pt-1.5 pb-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                          className={`w-full flex items-center justify-between px-2.5 pt-1.5 pb-1 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer ${
                             isGroupActive
-                              ? isDark
-                                ? 'text-blue-400 hover:bg-slate-800/60'
-                                : 'text-blue-600 hover:bg-slate-100'
-                              : isDark
-                              ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                              ? 'text-amber-400 hover:bg-white/[0.05]'
+                              : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
                           }`}
                         >
                           <span>{grp.title}</span>
@@ -415,12 +407,8 @@ export default function AppShell() {
                               onClick={() => setMobileOpen(false)}
                               className={`block px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors truncate ${
                                 isSubActive
-                                  ? isDark
-                                    ? 'bg-blue-600/20 text-blue-300 font-semibold'
-                                    : 'bg-blue-50 text-blue-700 font-semibold'
-                                  : isDark
-                                  ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                                  ? 'bg-[#D99A2B]/15 text-amber-300 font-semibold'
+                                  : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
                               }`}
                             >
                               {sub.label}
@@ -436,9 +424,9 @@ export default function AppShell() {
           )}
 
           {visibleAiTools.length > 0 && (
-            <div className="pt-2 mt-2 border-t border-inherit space-y-1">
+            <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
               {sidebarExpanded && (
-                <div className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="px-3 pt-1 pb-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
                   AI Tools
                 </div>
               )}
@@ -451,12 +439,10 @@ export default function AppShell() {
                     onClick={() => setMobileOpen(false)}
                     title={item.label}
                     className={({ isActive }) =>
-                      `flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                      `flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-display transition-all ${
                         isActive
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : isDark
-                          ? 'text-slate-300 hover:bg-slate-800/70'
-                          : 'text-slate-700 hover:bg-slate-100'
+                          ? 'bg-white/[0.08] text-amber-400 border border-amber-400/25 font-semibold shadow-xs'
+                          : 'text-slate-300 hover:text-white hover:bg-white/[0.05] font-medium border border-transparent'
                       }`
                     }
                   >
@@ -469,18 +455,16 @@ export default function AppShell() {
           )}
 
           {visibleSettings.length > 0 && (
-            <div className="pt-2 mt-2 border-t border-inherit">
+            <div className="pt-2 mt-2 border-t border-white/10">
               <NavLink
                 to="/settings"
                 onClick={() => setMobileOpen(false)}
                 title="Settings"
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                  `flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-display transition-all ${
                     isActive
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:bg-slate-800/70'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-white/[0.08] text-amber-400 border border-amber-400/25 font-semibold shadow-xs'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] font-medium border border-transparent'
                   }`
                 }
               >
@@ -496,14 +480,14 @@ export default function AppShell() {
       <div className="flex-1 flex flex-col min-w-0">
         <header
           className={`h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-20 backdrop-blur-md ${
-            isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white/90 border-slate-200'
+            isDark ? 'bg-[#0F172A]/90 border-slate-800' : 'bg-white/95 border-[#EBECE6] shadow-2xs'
           }`}
         >
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="md:hidden p-2 rounded-lg hover:bg-slate-800/40"
+              className={`md:hidden p-2 rounded-lg ${isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-[#F3F5F3] text-[#17233F]'}`}
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
@@ -511,10 +495,10 @@ export default function AppShell() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs cursor-pointer ${
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
                 isDark
                   ? 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                  : 'bg-slate-50 border-slate-300 text-slate-600 hover:border-slate-400'
+                  : 'bg-[#F3F5F3] border-[#DFE1DA] text-[#4B5670] hover:border-[#D99A2B]'
               }`}
             >
               <Search className="h-3.5 w-3.5" />
@@ -532,7 +516,7 @@ export default function AppShell() {
                 <button
                   type="button"
                   onClick={() => setQuickAddOpen((v) => !v)}
-                  className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg bg-[#D99A2B] hover:bg-[#B87F1B] text-[#17233F] text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Quick Add</span>
@@ -540,7 +524,7 @@ export default function AppShell() {
                 {quickAddOpen && (
                   <div
                     className={`absolute right-0 mt-2 w-44 rounded-xl border p-1.5 shadow-xl z-30 ${
-                      isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                      isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-[#EBECE6]'
                     }`}
                   >
                     {quickAddItems.map((q) => (
@@ -551,7 +535,7 @@ export default function AppShell() {
                           setQuickAddOpen(false);
                           navigate(q.to);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg text-xs hover:bg-blue-600/10 hover:text-blue-400 cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium hover:bg-[#FBF1DD] hover:text-[#17233F] dark:hover:bg-amber-500/15 dark:hover:text-amber-300 cursor-pointer transition-colors"
                       >
                         {q.label}
                       </button>
@@ -566,13 +550,13 @@ export default function AppShell() {
               type="button"
               onClick={() => setNotifOpen(true)}
               aria-label="Notifications"
-              className={`relative p-2 rounded-xl border cursor-pointer ${
-                isDark ? 'border-slate-800 hover:bg-slate-800 text-slate-300' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+              className={`relative p-2 rounded-lg border cursor-pointer transition-colors ${
+                isDark ? 'border-slate-800 hover:bg-slate-800 text-slate-300' : 'border-[#DFE1DA] hover:bg-[#F3F5F3] text-[#17233F]'
               }`}
             >
               <Bell className="h-4 w-4" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-[#AE3B34] text-white text-[10px] font-mono flex items-center justify-center">
                   {unreadCount}
                 </span>
               )}
@@ -582,8 +566,8 @@ export default function AppShell() {
             <div
               role="group"
               aria-label="Font size"
-              className={`hidden sm:inline-flex items-center rounded-xl border p-0.5 text-[11px] font-bold ${
-                isDark ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'
+              className={`hidden sm:inline-flex items-center rounded-lg border p-0.5 text-[11px] font-bold ${
+                isDark ? 'border-slate-800 bg-slate-950/60' : 'border-[#DFE1DA] bg-[#F3F5F3]'
               }`}
             >
               {([
@@ -596,12 +580,12 @@ export default function AppShell() {
                   type="button"
                   title={opt.title}
                   onClick={() => setFontScale(opt.id)}
-                  className={`px-2 py-1 rounded-lg transition cursor-pointer ${
+                  className={`px-2 py-1 rounded-md transition cursor-pointer ${
                     fontScale === opt.id
-                      ? 'bg-blue-600 text-white shadow-xs'
+                      ? 'bg-[#17233F] text-[#D99A2B] shadow-xs'
                       : isDark
                       ? 'text-slate-400 hover:text-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
+                      : 'text-[#4B5670] hover:text-[#17233F]'
                   }`}
                 >
                   {opt.label}
@@ -614,8 +598,8 @@ export default function AppShell() {
               type="button"
               onClick={() => setTheme(isDark ? 'light' : 'dark')}
               aria-label="Toggle theme"
-              className={`p-2 rounded-xl border cursor-pointer ${
-                isDark ? 'border-slate-800 hover:bg-slate-800 text-slate-300' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+              className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+                isDark ? 'border-slate-800 hover:bg-slate-800 text-slate-300' : 'border-[#DFE1DA] hover:bg-[#F3F5F3] text-[#17233F]'
               }`}
             >
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -626,11 +610,11 @@ export default function AppShell() {
               <button
                 type="button"
                 onClick={() => setProfileOpen((v) => !v)}
-                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer ${
-                  isDark ? 'border-slate-800 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-100'
+                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                  isDark ? 'border-slate-800 hover:bg-slate-800' : 'border-[#DFE1DA] hover:bg-[#F3F5F3]'
                 }`}
               >
-                <div className="h-6 w-6 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-[11px]">
+                <div className="h-6 w-6 rounded-full bg-[#17233F] text-[#D99A2B] flex items-center justify-center font-bold text-[11px]">
                   {user?.name?.charAt(0) || 'U'}
                 </div>
                 <span className="hidden md:inline font-medium">{user?.name}</span>

@@ -76,31 +76,31 @@ export default function DashboardView() {
 
   const cardBg = isDark
     ? 'bg-slate-900 border-slate-800 text-slate-100'
-    : 'bg-white border-slate-200 text-slate-900 shadow-xs';
-  const mutedText = isDark ? 'text-slate-400' : 'text-slate-600';
-  const linkColor = isDark ? 'text-blue-400 hover:text-blue-300' : 'text-blue-600 hover:text-blue-700';
+    : 'bg-white border-[#EBECE6] text-[#17233F] shadow-[0_1px_2px_rgba(23,35,63,0.04),0_8px_24px_rgba(23,35,63,0.05)]';
+  const mutedText = isDark ? 'text-slate-400' : 'text-[#4B5670]';
+  const linkColor = isDark ? 'text-amber-400 hover:text-amber-300' : 'text-[#B87F1B] hover:text-[#17233F]';
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold font-display flex items-center gap-2.5">
-              <LayoutDashboard className="h-6 w-6 text-blue-500" />
+            <h1 className="text-2xl font-bold font-display flex items-center gap-2.5 tracking-tight">
+              <LayoutDashboard className="h-6 w-6 text-[#D99A2B]" />
               Executive Dashboard
             </h1>
             <p className={`text-xs mt-1 flex flex-wrap items-center gap-x-2 ${mutedText}`}>
               <span>Permission-scoped KPI overview</span>
               {summary && (
-                <span>
+                <span className="font-mono">
                   · {formatDate(summary.from_utc)} to {formatDate(summary.to_utc)}
                 </span>
               )}
               {summary?.revenue_basis && (
                 <span
                   title={`Revenue basis: ${summary.revenue_basis}. Cancelled bookings excluded from confirmed counts; quotation totals are never revenue.`}
-                  className={`cursor-help underline decoration-dotted whitespace-nowrap ${
-                    isDark ? 'text-blue-400' : 'text-blue-600'
+                  className={`cursor-help underline decoration-dotted whitespace-nowrap font-mono ${
+                    isDark ? 'text-amber-400' : 'text-[#146356]'
                   }`}
                 >
                   · Basis: {summary.revenue_basis === 'invoiced_posted' ? 'Invoiced (Posted)' : summary.revenue_basis}
@@ -226,26 +226,26 @@ export default function DashboardView() {
             return (
               <div
                 key={w.key}
-                className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-colors ${cardBg}`}
+                className={`rounded-[14px] border p-5 flex flex-col justify-between gap-4 transition-all hover:border-[#D99A2B]/60 ${cardBg}`}
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className={`text-xs font-medium ${mutedText}`}>{w.label}</div>
-                    <div className="mt-2 text-2xl font-bold font-mono">
+                    <div className={`font-mono text-[10.5px] uppercase tracking-wider font-semibold ${mutedText}`}>{w.label}</div>
+                    <div className="mt-2.5 text-2xl font-bold font-display tracking-tight">
                       {w.amount_inr !== undefined ? <MoneyText value={w.amount_inr} /> : w.count ?? 0}
                     </div>
                     {w.count !== undefined && w.amount_inr !== undefined && (
                       <div className={`text-[11px] font-mono mt-1 ${mutedText}`}>{w.count} record(s)</div>
                     )}
                   </div>
-                  <div className="h-10 w-10 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
+                  <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${isDark ? 'bg-amber-500/15 text-amber-400' : 'bg-[#17233F] text-[#D99A2B]'}`}>
                     <Icon className="h-5 w-5" />
                   </div>
                 </div>
 
                 <div
                   className={`pt-3 border-t flex items-center justify-between text-xs ${
-                    isDark ? 'border-slate-800/40' : 'border-slate-200'
+                    isDark ? 'border-slate-800/40' : 'border-[#EBECE6]'
                   }`}
                 >
                   <span className={mutedText}>
@@ -255,7 +255,7 @@ export default function DashboardView() {
                       ? 'Pipeline (Non-Revenue)'
                       : 'Live transaction & GL KPI'}
                   </span>
-                  <Link to={w.drilldown} className={`${linkColor} font-medium inline-flex items-center gap-1`}>
+                  <Link to={w.drilldown} className={`${linkColor} font-semibold inline-flex items-center gap-1`}>
                     View Details <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>

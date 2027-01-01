@@ -20,6 +20,7 @@ import {
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
+import ModuleTabs from '../common/ModuleTabs';
 import { apiRequest } from '../../api/justToursClient';
 import {
   BookingInvoicePrefillData,
@@ -799,34 +800,16 @@ export default function GstInvoicingView() {
             SCR-146 GST Setup · ACC-010 Sales Invoices · ACC-011 Purchase Invoices · ACC-012 GST Registers
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {[
+        <ModuleTabs
+          activeTab={tab}
+          onChange={(id) => setTab(id as GstTab)}
+          tabs={[
             { id: 'sales_invoices', label: 'Sales Invoices', icon: FileText },
             { id: 'purchase_invoices', label: 'Purchase Invoices', icon: Receipt },
             { id: 'gst_registers', label: 'GST Registers', icon: FileSpreadsheet },
             { id: 'gst_setup', label: 'GST Setup (SCR-146)', icon: Percent },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id as GstTab)}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : isDark
-                    ? 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          ]}
+        />
       </div>
 
       {tab === 'sales_invoices' && (

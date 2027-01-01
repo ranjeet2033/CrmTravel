@@ -36,8 +36,8 @@ export default function DateRangeFilter({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div
-        className={`inline-flex items-center rounded-xl border p-1 ${
-          theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-200'
+        className={`inline-flex items-center rounded-[10px] border p-1 ${
+          theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-[#EBECE6]'
         }`}
       >
         {PRESETS.map((p) => (
@@ -45,12 +45,12 @@ export default function DateRangeFilter({
             key={p.value}
             type="button"
             onClick={() => onRangeChange(p.value)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-display font-semibold transition-colors cursor-pointer ${
               range === p.value
-                ? 'bg-blue-600 text-white shadow-xs'
+                ? 'bg-[#17233F] text-[#D99A2B] shadow-xs'
                 : theme === 'dark'
                 ? 'text-slate-400 hover:text-slate-100'
-                : 'text-slate-600 hover:text-slate-900'
+                : 'text-[#4B5670] hover:text-[#17233F]'
             }`}
           >
             {p.label}

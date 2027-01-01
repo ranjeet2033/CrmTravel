@@ -89,51 +89,51 @@ export function exportToExcelCSV<T>(filename: string, columns: ExportColumn<T>[]
   </Style>
   <Style ss:ID="sTitle">
    <Font ss:FontName="Calibri" ss:Size="13" ss:Bold="1" ss:Color="#FFFFFF"/>
-   <Interior ss:Color="#0F172A" ss:Pattern="Solid"/>
+   <Interior ss:Color="#17233F" ss:Pattern="Solid"/>
    <Alignment ss:Vertical="Center" ss:Horizontal="Left"/>
   </Style>
   <Style ss:ID="sSub">
-   <Font ss:FontName="Calibri" ss:Size="9" ss:Italic="1" ss:Color="#475569"/>
-   <Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="9" ss:Italic="1" ss:Color="#4B5670"/>
+   <Interior ss:Color="#FAFBF9" ss:Pattern="Solid"/>
    <Alignment ss:Vertical="Center" ss:Horizontal="Left"/>
   </Style>
   <Style ss:ID="sHeader">
    <Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/>
-   <Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/>
+   <Interior ss:Color="#17233F" ss:Pattern="Solid"/>
    <Alignment ss:Vertical="Center" ss:Horizontal="Left" ss:WrapText="1"/>
    <Borders>
-    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/>
-    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#3B82F6"/>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#D99A2B"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#2B3B5E"/>
    </Borders>
   </Style>
   <Style ss:ID="sCell">
    <Alignment ss:Vertical="Center" ss:Horizontal="Left" ss:WrapText="1"/>
    <Borders>
-    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
-    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
    </Borders>
   </Style>
   <Style ss:ID="sCellAlt">
-   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Interior ss:Color="#FAFBF9" ss:Pattern="Solid"/>
    <Alignment ss:Vertical="Center" ss:Horizontal="Left" ss:WrapText="1"/>
    <Borders>
-    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
-    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
    </Borders>
   </Style>
   <Style ss:ID="sCellNum">
    <Alignment ss:Vertical="Center" ss:Horizontal="Right"/>
    <Borders>
-    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
-    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
    </Borders>
   </Style>
   <Style ss:ID="sCellAltNum">
-   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Interior ss:Color="#FAFBF9" ss:Pattern="Solid"/>
    <Alignment ss:Vertical="Center" ss:Horizontal="Right"/>
    <Borders>
-    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
-    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#EBECE6"/>
    </Borders>
   </Style>
  </Styles>
@@ -157,8 +157,10 @@ export function exportToExcelCSV<T>(filename: string, columns: ExportColumn<T>[]
   const link = document.createElement('a');
   link.href = url;
   link.download = `${filename}.xls`;
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function colOrSelf<T>(c: ExportColumn<T>): ExportColumn<T> {
@@ -166,8 +168,8 @@ function colOrSelf<T>(c: ExportColumn<T>): ExportColumn<T> {
 }
 
 /**
- * Generates a corporate PDF table report with branded header banner, wrapped cells,
- * alternating row fills, repeated table headers on page breaks, and page numbers.
+ * Generates a corporate PDF table report with branded Vyapaargo Navy + Gold header,
+ * proportional column widths, wrapped cells, alternating row fills, and page numbers.
  */
 export function exportToPDF<T>(title: string, filename: string, columns: ExportColumn<T>[], rows: T[]): void {
   const orientation = columns.length > 5 ? 'landscape' : 'portrait';
@@ -176,13 +178,30 @@ export function exportToPDF<T>(title: string, filename: string, columns: ExportC
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 12;
   const usableWidth = pageWidth - margin * 2;
-  const colWidth = usableWidth / Math.max(columns.length, 1);
+
+  // Proportional column widths based on label + sample cell length
+  const rawWeights = columns.map((col) => {
+    let maxLen = Math.max(String(col.label).length, 6);
+    for (const r of rows.slice(0, 100)) {
+      const len = pdfSafeText(cValue(col, r) ?? '').length;
+      if (len > maxLen) maxLen = Math.min(len, 42);
+    }
+    return Math.min(Math.max(maxLen, 8), 42);
+  });
+  const totalWeight = rawWeights.reduce((a, b) => a + b, 0) || 1;
+  const colWidths = rawWeights.map((w) => (w / totalWeight) * usableWidth);
+  const colOffsets: number[] = [];
+  let accX = margin;
+  for (const w of colWidths) {
+    colOffsets.push(accX);
+    accX += w;
+  }
 
   const drawTopBanner = (isFirstPage: boolean) => {
-    doc.setFillColor(15, 23, 42);
+    doc.setFillColor(23, 35, 63); // Deep Navy Ink #17233F
     doc.rect(0, 0, pageWidth, isFirstPage ? 24 : 14, 'F');
-    doc.setFillColor(37, 99, 235);
-    doc.rect(0, isFirstPage ? 24 : 14, pageWidth, 1.2, 'F');
+    doc.setFillColor(217, 154, 43); // Khatabook Gold #D99A2B
+    doc.rect(0, isFirstPage ? 24 : 14, pageWidth, 1.3, 'F');
 
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
@@ -199,35 +218,37 @@ export function exportToPDF<T>(title: string, filename: string, columns: ExportC
   };
 
   const drawTableHeader = (yPos: number): number => {
-    doc.setFillColor(30, 58, 138);
-    doc.rect(margin, yPos, usableWidth, 8, 'F');
+    doc.setFillColor(23, 35, 63);
+    doc.rect(margin, yPos, usableWidth, 8.5, 'F');
+    doc.setDrawColor(217, 154, 43);
+    doc.line(margin, yPos + 8.5, margin + usableWidth, yPos + 8.5);
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
     columns.forEach((col, idx) => {
-      const label = pdfSafeText(col.label);
-      const wrapped = doc.splitTextToSize(label, colWidth - 3) as string[];
-      doc.text(wrapped[0] || '', margin + idx * colWidth + 1.5, yPos + 5.2);
+      const label = pdfSafeText(col.label).toUpperCase();
+      const wrapped = doc.splitTextToSize(label, Math.max(colWidths[idx] - 3, 8)) as string[];
+      doc.text(wrapped[0] || '', colOffsets[idx] + 1.5, yPos + 5.5);
     });
-    return yPos + 8;
+    return yPos + 8.5;
   };
 
   drawTopBanner(true);
   let y = drawTableHeader(30);
 
   if (rows.length === 0) {
-    doc.setTextColor(100, 116, 139);
+    doc.setTextColor(75, 86, 112);
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(9);
     doc.text('No records available for the selected criteria.', margin, y + 8);
   } else {
     rows.forEach((row, rIdx) => {
-      const wrappedCells = columns.map((col) => {
+      const wrappedCells = columns.map((col, idx) => {
         const txt = pdfSafeText(cValue(col, row) ?? '—');
-        return doc.splitTextToSize(txt, colWidth - 3) as string[];
+        return doc.splitTextToSize(txt, Math.max(colWidths[idx] - 3, 8)) as string[];
       });
-      const maxLines = Math.max(1, ...wrappedCells.map((lines) => Math.min(lines.length, 3)));
-      const rowHeight = Math.max(6.5, maxLines * 4 + 2.5);
+      const maxLines = Math.max(1, ...wrappedCells.map((lines) => Math.min(lines.length, 4)));
+      const rowHeight = Math.max(6.8, maxLines * 3.9 + 2.6);
 
       if (y + rowHeight > pageHeight - 16) {
         doc.addPage();
@@ -236,19 +257,19 @@ export function exportToPDF<T>(title: string, filename: string, columns: ExportC
       }
 
       if (rIdx % 2 === 1) {
-        doc.setFillColor(248, 250, 252);
+        doc.setFillColor(250, 251, 249); // #FAFBF9
         doc.rect(margin, y, usableWidth, rowHeight, 'F');
       }
 
-      doc.setDrawColor(226, 232, 240);
+      doc.setDrawColor(235, 236, 230); // #EBECE6
       doc.line(margin, y + rowHeight, margin + usableWidth, y + rowHeight);
 
-      doc.setTextColor(15, 23, 42);
+      doc.setTextColor(23, 35, 63);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.8);
 
       wrappedCells.forEach((lines, idx) => {
-        doc.text(lines.slice(0, 3), margin + idx * colWidth + 1.5, y + 4.3);
+        doc.text(lines.slice(0, 4), colOffsets[idx] + 1.5, y + 4.3);
       });
 
       y += rowHeight;
@@ -258,11 +279,11 @@ export function exportToPDF<T>(title: string, filename: string, columns: ExportC
   const totalPages = doc.getNumberOfPages();
   for (let i = 1; i <= totalPages; i++) {
     doc.setPage(i);
-    doc.setDrawColor(226, 232, 240);
+    doc.setDrawColor(235, 236, 230);
     doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.setTextColor(100, 116, 139);
+    doc.setTextColor(75, 86, 112);
     doc.text('JUST Tours CRM · System Generated Report', margin, pageHeight - 6.5);
     doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 6.5, { align: 'right' });
   }

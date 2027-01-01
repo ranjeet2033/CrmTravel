@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { MapPin, Hotel as HotelIcon, Car, UserCheck, Share2, Plus, AlertTriangle, Trash2, Search } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
+import ModuleTabs from '../common/ModuleTabs';
 import {
   useAddVendorRateBatchMutation,
   useAddVendorRateMutation,
@@ -199,28 +200,14 @@ export default function SupplyMastersView() {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {tabs
-          .filter((t) => t.visible)
-          .map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setTab(t.id);
-                  setSearch('');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
-                  tab === t.id ? 'bg-blue-600 border-blue-500 text-white' : `${cardBg} ${mutedText}`
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" /> {t.label}
-              </button>
-            );
-          })}
-      </div>
+      <ModuleTabs
+        activeTab={tab}
+        onChange={(id) => {
+          setTab(id);
+          setSearch('');
+        }}
+        tabs={tabs.filter((t) => t.visible).map((t) => ({ id: t.id, label: t.label, icon: t.icon }))}
+      />
 
       <div className={`rounded-2xl border p-5 space-y-4 ${cardBg}`}>
         {tab === 'destinations' && (

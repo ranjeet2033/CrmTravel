@@ -64,24 +64,26 @@ export default function SearchFilterBar({
 
   return (
     <div
-      className={`p-3.5 rounded-2xl border transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-        theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+      className={`p-3.5 rounded-[14px] border transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+        theme === 'dark'
+          ? 'bg-slate-900 border-slate-800'
+          : 'bg-white border-[#EBECE6] shadow-[0_1px_2px_rgba(23,35,63,0.04),0_8px_24px_rgba(23,35,63,0.05)]'
       }`}
     >
       {/* Search & Active Filters */}
       <div className="flex flex-1 items-center flex-wrap gap-2.5">
         {/* Search Input */}
         <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+          <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-[#8991A5]" />
           <input
             type="text"
             placeholder={`Search ${moduleName}...`}
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
-            className={`w-full pl-10 pr-9 py-2 rounded-xl text-xs border focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-colors ${
+            className={`w-full pl-10 pr-9 py-2 rounded-[9px] text-xs border focus:outline-none transition-colors ${
               theme === 'dark'
                 ? 'bg-slate-800/80 border-slate-700 text-slate-100 placeholder-slate-500'
-                : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400'
+                : 'bg-white border-[#DFE1DA] text-[#17233F] placeholder-[#8991A5]'
             }`}
           />
           {localSearch && (

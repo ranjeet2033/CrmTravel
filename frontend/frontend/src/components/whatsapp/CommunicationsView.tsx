@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
+import ModuleTabs from '../common/ModuleTabs';
 import {
   ConsentRecord,
   MessageRecord,
@@ -294,34 +295,16 @@ export default function CommunicationsView() {
             SCR-100..106 Omnichannel Dispatch, Failed Queue & Consent · SCR-147 Message Templates
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {[
+        <ModuleTabs
+          activeTab={tab}
+          onChange={(id) => setTab(id as CommTab)}
+          tabs={[
             { id: 'history', label: 'History', icon: MessageSquare },
             { id: 'failed', label: `Failed Queue (${failedRes?.meta?.total ?? failedMessages.length})`, icon: AlertTriangle },
             { id: 'templates', label: 'Templates (SCR-147)', icon: FileText },
             { id: 'consent', label: 'Consent', icon: ShieldCheck },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id as CommTab)}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : isDark
-                    ? 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          ]}
+        />
       </div>
 
       {/* Adapter & Queue Health Strip */}

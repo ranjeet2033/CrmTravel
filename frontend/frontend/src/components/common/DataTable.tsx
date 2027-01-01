@@ -99,22 +99,24 @@ export default function DataTable<T extends { id?: string | number } = Record<st
 
   return (
     <div
-      className={`rounded-2xl border overflow-hidden flex flex-col transition-colors ${
-        isDark ? 'bg-slate-900 border-slate-800 shadow-lg shadow-black/20' : 'bg-white border-slate-200/90 shadow-sm'
+      className={`rounded-[14px] border overflow-hidden flex flex-col transition-colors ${
+        isDark
+          ? 'bg-slate-900 border-slate-800 shadow-lg shadow-black/20'
+          : 'bg-white border-[#EBECE6] shadow-[0_1px_2px_rgba(23,35,63,0.04),0_8px_24px_rgba(23,35,63,0.05)]'
       }`}
     >
       {title && (
         <div
-          className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+          className={`px-5 py-3.5 border-b flex items-center justify-between gap-2 ${
             isDark
               ? 'border-slate-800 bg-slate-900/90 text-slate-100'
-              : 'border-slate-200 bg-gradient-to-r from-slate-50 to-white text-slate-800'
+              : 'border-[#EBECE6] bg-[#FAFBF9] text-[#17233F]'
           }`}
         >
-          <span className="text-sm font-semibold tracking-tight">{title}</span>
+          <span className="text-sm font-display font-bold tracking-tight">{title}</span>
           <span
-            className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold ${
-              isDark ? 'bg-slate-800 text-slate-300 border border-slate-700' : 'bg-slate-100 text-slate-600 border border-slate-200'
+            className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold ${
+              isDark ? 'bg-slate-800 text-slate-300 border border-slate-700' : 'bg-[#FBF1DD] text-[#B87F1B] border border-[#EFDDAE]'
             }`}
           >
             {totalRecords ?? data.length}
@@ -160,10 +162,10 @@ export default function DataTable<T extends { id?: string | number } = Record<st
         <table className={`w-full text-left border-collapse ${compact ? 'text-xs' : 'text-[13px]'}`}>
           {/* Table Header */}
           <thead
-            className={`sticky top-0 z-10 border-b-2 font-semibold select-none backdrop-blur-sm ${
+            className={`sticky top-0 z-10 border-b font-mono select-none backdrop-blur-sm ${
               isDark
                 ? 'bg-slate-950/90 border-slate-800 text-slate-300'
-                : 'bg-slate-100/90 border-slate-200 text-slate-700'
+                : 'bg-[#FAFBF9] border-[#EBECE6] text-[#4B5670]'
             }`}
           >
             <tr>
@@ -218,7 +220,7 @@ export default function DataTable<T extends { id?: string | number } = Record<st
           </thead>
 
           {/* Table Body */}
-          <tbody className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-slate-200/80'}`}>
+          <tbody className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-[#EBECE6]'}`}>
             {isLoading ? (
               // Skeleton loading rows
               Array.from({ length: perPage > 8 ? 8 : perPage }).map((_, rIdx) => (
@@ -289,7 +291,7 @@ export default function DataTable<T extends { id?: string | number } = Record<st
                     {onEmptyAction && (
                       <button
                         onClick={onEmptyAction}
-                        className="mt-2 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shadow-lg shadow-emerald-600/20"
+                        className="mt-2 px-4 py-2 rounded-[9px] text-xs font-display font-bold bg-[#D99A2B] hover:bg-[#B87F1B] text-[#17233F] transition-colors cursor-pointer"
                       >
                         {emptyActionLabel}
                       </button>
@@ -307,10 +309,10 @@ export default function DataTable<T extends { id?: string | number } = Record<st
                     onClick={() => onRowClick && onRowClick(row)}
                     className={`transition-colors ${
                       isSelected
-                        ? 'bg-emerald-500/10'
+                        ? 'bg-[#FBF1DD]/70 dark:bg-amber-500/10'
                         : isDark
-                        ? 'even:bg-slate-800/20 hover:bg-slate-800/50 text-slate-200'
-                        : 'even:bg-slate-50/70 hover:bg-blue-50/60 text-slate-700'
+                        ? 'hover:bg-slate-800/50 text-slate-200'
+                        : 'bg-white hover:bg-[#FAFBF9] text-[#17233F]'
                     } ${onRowClick ? 'cursor-pointer' : ''}`}
                   >
                   {onToggleSelect && (
@@ -345,8 +347,8 @@ export default function DataTable<T extends { id?: string | number } = Record<st
 
       {/* Pagination Footer */}
       <div
-        className={`px-4 py-3 border-t border-inherit flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-          resolvedTheme === 'dark' ? 'bg-slate-950/40 text-slate-400' : 'bg-slate-50 text-slate-500'
+        className={`px-5 py-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+          resolvedTheme === 'dark' ? 'border-slate-800 bg-slate-950/40 text-slate-400' : 'border-[#EBECE6] bg-[#FAFBF9] text-[#4B5670]'
         }`}
       >
         <div className="flex items-center gap-3">

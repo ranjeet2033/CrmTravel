@@ -23,10 +23,10 @@ export default function FormField({
     <div className={`space-y-1.5 ${className}`}>
       <label
         htmlFor={htmlFor}
-        className="block text-[13px] font-semibold tracking-tight text-slate-800 dark:text-slate-200"
+        className="block text-[12.5px] font-semibold tracking-tight text-[#17233F] dark:text-slate-200"
       >
         {label}
-        {required && <span className="text-rose-500 ml-0.5" aria-hidden="true">*</span>}
+        {required && <span className="text-[#AE3B34] dark:text-rose-400 ml-0.5" aria-hidden="true">*</span>}
       </label>
       {children}
       {error ? (

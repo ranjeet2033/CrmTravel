@@ -15,6 +15,7 @@ import {
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
+import ModuleTabs from '../common/ModuleTabs';
 import {
   AgeingRow,
   BankAccountRecord,
@@ -700,35 +701,17 @@ export default function SettlementView() {
             ACC-020 Receipts · ACC-021 Vendor Payments · ACC-022 Notes & Refunds · ACC-023 Bank Recon · ACC-024 Ageing
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {[
+        <ModuleTabs
+          activeTab={tab}
+          onChange={(id) => setTab(id as SettleTab)}
+          tabs={[
             { id: 'receipts', label: 'Receipts', icon: ArrowDownLeft },
             { id: 'payments', label: 'Vendor Payments', icon: ArrowUpRight },
             { id: 'notes_refunds', label: 'Notes & Refunds', icon: RotateCcw },
             { id: 'bank_recon', label: 'Bank Recon', icon: Landmark },
             { id: 'ageing', label: 'Ageing Reports', icon: Clock },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id as SettleTab)}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : isDark
-                    ? 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          ]}
+        />
       </div>
 
       {tab === 'receipts' && (

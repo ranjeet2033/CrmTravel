@@ -22,6 +22,7 @@ import {
 import { generateServiceVoucherPdf, toPdfCompanyMeta } from '../../utils/pdfDocuments';
 import { GuestVoucherPreviewModal } from '../common/GuestDocumentPreviewModal';
 import StatusBadge from '../common/StatusBadge';
+import ModuleTabs from '../common/ModuleTabs';
 import MoneyText from '../common/MoneyText';
 import FormField from '../common/FormField';
 import {
@@ -458,49 +459,18 @@ export default function OperationsView() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className={`p-1.5 rounded-2xl border inline-flex flex-wrap gap-1 ${cardBg}`}>
-        {(
-          [
-            { id: 'dashboard', label: 'Operations Dashboard', icon: Calendar, count: openTasksCount },
-            { id: 'tasks', label: 'Tasks Board', icon: ClipboardList, count: tasks.length },
-            { id: 'reservations', label: 'Reservations', icon: Hotel, count: reservations.length },
-            { id: 'transport', label: 'Transport & Drivers', icon: Car, count: transports.length },
-            { id: 'vouchers', label: 'Vouchers', icon: FileText, count: vouchers.length },
-            { id: 'expenses', label: 'Booking Expenses', icon: Receipt, count: expenses.length },
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
-                active
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : isDark
-                  ? 'text-slate-300 hover:bg-slate-800'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-              <span
-                className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
-                  active
-                    ? 'bg-white/20 text-white'
-                    : isDark
-                    ? 'bg-slate-800 text-slate-300'
-                    : 'bg-slate-200/80 text-slate-700'
-                }`}
-              >
-                {t.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <ModuleTabs
+        activeTab={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'dashboard', label: 'Operations Dashboard', icon: Calendar, count: openTasksCount },
+          { id: 'tasks', label: 'Tasks Board', icon: ClipboardList, count: tasks.length },
+          { id: 'reservations', label: 'Reservations', icon: Hotel, count: reservations.length },
+          { id: 'transport', label: 'Transport & Drivers', icon: Car, count: transports.length },
+          { id: 'vouchers', label: 'Vouchers', icon: FileText, count: vouchers.length },
+          { id: 'expenses', label: 'Booking Expenses', icon: Receipt, count: expenses.length },
+        ]}
+      />
 
       {conflictWarn && (
         <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between gap-2">

@@ -304,7 +304,9 @@ export default function WebsiteManagementView() {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2">
+      <div className={`rounded-[14px] border px-3 pt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar ${
+        isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-[#EBECE6] shadow-[0_1px_2px_rgba(23,35,63,0.04)]'
+      }`}>
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = tab === t.key;
@@ -316,15 +318,17 @@ export default function WebsiteManagementView() {
                 setTab(t.key);
                 resetForm();
               }}
-              className={`px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 border transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-display whitespace-nowrap shrink-0 border-b-2 -mb-px transition-all cursor-pointer ${
                 active
-                  ? 'bg-blue-600 border-blue-600 text-white'
+                  ? isDark
+                    ? 'border-[#D99A2B] text-amber-400 font-bold'
+                    : 'border-[#D99A2B] text-[#17233F] font-bold'
                   : isDark
-                  ? 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  ? 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700 font-medium'
+                  : 'border-transparent text-[#4B5670] hover:text-[#17233F] hover:border-[#DFE1DA] font-medium'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#D99A2B]' : isDark ? 'text-slate-400' : 'text-[#8991A5]'}`} />
               {t.label}
             </button>
           );

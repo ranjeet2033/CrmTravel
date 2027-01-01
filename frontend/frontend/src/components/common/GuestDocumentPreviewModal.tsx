@@ -85,15 +85,16 @@ export function GuestVoucherPreviewModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto print:static print:bg-white print:p-0"
       onClick={onClose}
     >
       <div
+        data-print-modal="true"
         className="w-full max-w-3xl rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Luxury Navy Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white px-6 py-5 border-b-4 border-sky-500 flex flex-wrap items-start justify-between gap-4">
+        <div className="bg-[#17233F] text-white px-6 py-5 border-b-4 border-[#D99A2B] flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
               <CheckCircle2 className="h-3 w-3" /> Confirmed &amp; Prepaid Voucher
@@ -324,15 +325,16 @@ export function GuestInvoicePreviewModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto print:static print:bg-white print:p-0"
       onClick={onClose}
     >
       <div
+        data-print-modal="true"
         className="w-full max-w-3xl rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Corporate Navy Letterhead */}
-        <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white px-6 py-5 border-b-4 border-blue-600 flex flex-wrap items-start justify-between gap-4">
+        <div className="bg-[#17233F] text-white px-6 py-5 border-b-4 border-[#D99A2B] flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold font-display tracking-tight text-white">{co.name}</h2>
             <p className="text-[11px] text-white/85 mt-0.5">

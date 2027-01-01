@@ -115,20 +115,20 @@ export default function LoginScreen() {
 
   const cardClass = theme === 'dark'
     ? 'bg-slate-900 border-slate-800 text-slate-100'
-    : 'bg-white border-slate-200 text-slate-900';
+    : 'bg-white border-[#EBECE6] text-[#17233F] shadow-[0_1px_2px_rgba(23,35,63,0.04),0_12px_32px_rgba(23,35,63,0.08)]';
   const inputClass = theme === 'dark'
     ? 'bg-slate-950 border-slate-800 text-slate-100 placeholder:text-slate-500'
-    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-500';
+    : 'bg-white border-[#DFE1DA] text-[#17233F] placeholder:text-[#8991A5]';
 
   return (
-    <div className={`min-h-screen flex items-center justify-center p-6 ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
-      <div className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${cardClass}`}>
-        <div className={`p-8 text-center border-b ${theme === 'dark' ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-slate-50'}`}>
-          <div className="h-12 w-12 rounded-xl bg-blue-600 flex items-center justify-center mx-auto mb-4 text-white font-bold text-lg font-display shadow-lg shadow-blue-600/20">
+    <div className={`min-h-screen flex items-center justify-center p-6 ${theme === 'dark' ? 'bg-[#0B1120] text-slate-100' : 'bg-[#F3F5F3] text-[#17233F]'}`}>
+      <div className={`w-full max-w-md rounded-[14px] border overflow-hidden ${cardClass}`}>
+        <div className="p-8 text-center border-b border-white/10 bg-[#17233F] text-white">
+          <div className="h-12 w-12 rounded-xl bg-[#D99A2B] flex items-center justify-center mx-auto mb-4 text-[#17233F] font-extrabold text-lg font-display shadow-lg shadow-black/20">
             JT
           </div>
-          <h1 className="text-2xl font-bold font-display tracking-tight">JUST Tours CRM</h1>
-          <p className="text-xs text-slate-400 mt-1">Enterprise Travel Operations & Finance</p>
+          <h1 className="text-2xl font-bold font-display tracking-tight text-white">JUST Tours CRM</h1>
+          <p className="text-[11px] font-mono uppercase tracking-wider text-amber-400 mt-1.5">Travel Business Suite · B2B &amp; B2C</p>
         </div>
 
         <div className="p-8">
@@ -231,7 +231,7 @@ export default function LoginScreen() {
               <button
                 type="submit"
                 disabled={loginMut.isPending}
-                className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-lg bg-[#D99A2B] hover:bg-[#B87F1B] text-[#17233F] text-sm font-display font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer transition-colors shadow-sm"
               >
                 {loginMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 Sign In

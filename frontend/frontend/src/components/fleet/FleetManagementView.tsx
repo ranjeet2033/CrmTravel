@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
+import ModuleTabs from '../common/ModuleTabs';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
 import {
@@ -713,44 +714,25 @@ export default function FleetManagementView() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className={`p-1.5 rounded-2xl border flex flex-nowrap items-center gap-1 overflow-x-auto md:flex-wrap md:overflow-visible ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-100/80 border-slate-200'}`}>
-        {(
-          [
-            { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
-            { id: 'vehicles', label: `Vehicles (${vehicles.length})`, icon: Car },
-            { id: 'drivers', label: `Drivers (${drivers.length})`, icon: Users },
-            { id: 'trips', label: `Trips (${trips.length})`, icon: Route },
-            { id: 'meters', label: 'Meter & KM', icon: Gauge },
-            { id: 'fuel', label: 'Fuel', icon: Fuel },
-            { id: 'expenses', label: 'Expenses', icon: Receipt },
-            { id: 'maintenance', label: 'Maintenance', icon: Wrench },
-            { id: 'settlements', label: 'Settlements', icon: Wallet },
-            { id: 'profitability', label: 'Vehicle P&L', icon: TrendingUp },
-            { id: 'reports', label: 'Reports', icon: BarChart3 },
-            { id: 'driver_panel', label: 'Driver Panel', icon: Smartphone },
-            { id: 'audit', label: 'Audit Trail', icon: Shield },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all ${
-                active
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : isDark
-                  ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  : 'text-slate-700 hover:bg-white hover:text-slate-950'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" /> {item.label}
-            </button>
-          );
-        })}
-      </div>
+      <ModuleTabs
+        activeTab={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
+          { id: 'vehicles', label: `Vehicles (${vehicles.length})`, icon: Car },
+          { id: 'drivers', label: `Drivers (${drivers.length})`, icon: Users },
+          { id: 'trips', label: `Trips (${trips.length})`, icon: Route },
+          { id: 'meters', label: 'Meter & KM', icon: Gauge },
+          { id: 'fuel', label: 'Fuel', icon: Fuel },
+          { id: 'expenses', label: 'Expenses', icon: Receipt },
+          { id: 'maintenance', label: 'Maintenance', icon: Wrench },
+          { id: 'settlements', label: 'Settlements', icon: Wallet },
+          { id: 'profitability', label: 'Vehicle P&L', icon: TrendingUp },
+          { id: 'reports', label: 'Reports', icon: BarChart3 },
+          { id: 'driver_panel', label: 'Driver Panel', icon: Smartphone },
+          { id: 'audit', label: 'Audit Trail', icon: Shield },
+        ]}
+      />
 
       {tab === 'dashboard' && dash && (
         <div className="space-y-4 sm:space-y-6">

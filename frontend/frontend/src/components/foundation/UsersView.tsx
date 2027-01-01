@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Users, Plus, Search, Download, FileText, Columns, UserX, KeyRound, LogOut, Edit2, X } from 'lucide-react';
+import { Users, Plus, Search, Download, FileText, Columns, UserX, UserCheck, KeyRound, LogOut, Edit2, X } from 'lucide-react';
 import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import ConfirmDialog from '../common/ConfirmDialog';
@@ -260,16 +260,17 @@ export default function UsersView() {
       render: (u) => (
         <div className="flex items-center justify-end gap-1.5">
           {can('users', 'edit') && (
-            <button onClick={() => openEdit(u)} title="Edit user" className={`${iconBtn} ${isDark ? 'hover:text-slate-100' : 'hover:text-slate-900'}`}>
+            <button type="button" onClick={() => openEdit(u)} title="Edit user" className={`${iconBtn} ${isDark ? 'hover:text-slate-100' : 'hover:text-slate-900'} cursor-pointer`}>
               <Edit2 className="h-3.5 w-3.5" />
             </button>
           )}
           {can('users', 'administer') && (
             <>
-              <button onClick={() => { setResetTarget(u); setNewUserPass(''); }} title="Reset password" className={`${iconBtn} hover:text-amber-500`}>
+              <button type="button" onClick={() => { setResetTarget(u); setNewUserPass(''); }} title="Reset password" className={`${iconBtn} hover:text-amber-500 cursor-pointer`}>
                 <KeyRound className="h-3.5 w-3.5" />
               </button>
               <button
+                type="button"
                 disabled={revokeMut.isPending}
                 onClick={async () => {
                   try {
@@ -280,16 +281,35 @@ export default function UsersView() {
                   }
                 }}
                 title="Revoke sessions"
-                className={`${iconBtn} hover:text-sky-500 disabled:opacity-50`}
+                className={`${iconBtn} hover:text-sky-500 disabled:opacity-50 cursor-pointer`}
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
             </>
           )}
-          {can('users', 'edit') && u.status === 'active' && (
-            <button onClick={() => setDeactivateTarget(u)} title="Deactivate" className={`${iconBtn} hover:text-rose-500`}>
-              <UserX className="h-3.5 w-3.5" />
-            </button>
+          {can('users', 'edit') && (
+            u.status === 'active' ? (
+              <button type="button" onClick={() => setDeactivateTarget(u)} title="Deactivate user" className={`${iconBtn} hover:text-rose-500 cursor-pointer`}>
+                <UserX className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={updateMut.isPending}
+                onClick={async () => {
+                  try {
+                    await updateMut.mutateAsync({ id: u.id, payload: { status: 'active' } });
+                    addToast(`${u.name} activated.`, 'success');
+                  } catch (err: any) {
+                    addToast(err.message || 'Failed to activate user', 'error');
+                  }
+                }}
+                title="Activate user"
+                className={`${iconBtn} hover:text-emerald-600 disabled:opacity-50 cursor-pointer`}
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+              </button>
+            )
           )}
         </div>
       ),

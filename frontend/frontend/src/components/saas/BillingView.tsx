@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CreditCard, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import StatusBadge from '../common/StatusBadge';
 import {
   SubscriptionPlanRecord,
   useBillingOverviewQuery,
@@ -53,7 +54,7 @@ export default function BillingView() {
 
   const [cycle, setCycle] = useState<'monthly' | 'yearly'>('monthly');
   const { data: overviewRes, isLoading } = useBillingOverviewQuery();
-  const { data: plansRes } = usePublicPlansQuery();
+  const { data: plansRes, isLoading: plansLoading } = usePublicPlansQuery();
 
   const checkoutMut = useCreateCheckoutMutation();
   const verifyRzMut = useVerifyRazorpayMutation();
@@ -68,6 +69,7 @@ export default function BillingView() {
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-600';
 
   const handlePay = async (plan: SubscriptionPlanRecord, gateway: 'razorpay' | 'cashfree') => {
+    if (checkoutMut.isPending) return;
     try {
       const res = await checkoutMut.mutateAsync({
         plan_id: plan.id,
@@ -143,7 +145,7 @@ export default function BillingView() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || plansLoading) {
     return <div className={`py-20 text-center text-xs ${mutedText}`}>Loading subscription & billing...</div>;
   }
 
@@ -166,9 +168,7 @@ export default function BillingView() {
             <div className={`text-xs ${mutedText}`}>Current Plan</div>
             <div className="text-lg font-bold mt-1 flex items-center gap-2">
               {overview.subscription?.plan?.name || 'No Active Plan'}
-              <span className="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 text-emerald-400">
-                {overview.company.subscription_status}
-              </span>
+              <StatusBadge status={overview.company.subscription_status} />
             </div>
             <div className={`text-xs mt-1 ${mutedText}`}>
               Valid until:{' '}
@@ -198,18 +198,30 @@ export default function BillingView() {
       {/* Cycle Toggle */}
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-bold">Choose or Upgrade Plan</h2>
-        <div className="inline-flex rounded-xl border border-slate-700 p-1 gap-1">
+        <div className={`inline-flex rounded-[10px] border p-1 gap-1 ${isDark ? 'border-slate-800 bg-slate-900' : 'border-[#EBECE6] bg-white'}`}>
           <button
             type="button"
             onClick={() => setCycle('monthly')}
-            className={`px-3 py-1 rounded-lg text-xs font-medium ${cycle === 'monthly' ? 'bg-blue-600 text-white' : ''}`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-display font-semibold cursor-pointer transition-colors ${
+              cycle === 'monthly'
+                ? 'bg-[#17233F] text-[#D99A2B]'
+                : isDark
+                ? 'text-slate-400 hover:text-slate-200'
+                : 'text-[#4B5670] hover:text-[#17233F]'
+            }`}
           >
             Monthly
           </button>
           <button
             type="button"
             onClick={() => setCycle('yearly')}
-            className={`px-3 py-1 rounded-lg text-xs font-medium ${cycle === 'yearly' ? 'bg-blue-600 text-white' : ''}`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-display font-semibold cursor-pointer transition-colors ${
+              cycle === 'yearly'
+                ? 'bg-[#17233F] text-[#D99A2B]'
+                : isDark
+                ? 'text-slate-400 hover:text-slate-200'
+                : 'text-[#4B5670] hover:text-[#17233F]'
+            }`}
           >
             Yearly (Save)
           </button>
@@ -224,15 +236,15 @@ export default function BillingView() {
           return (
             <div
               key={p.id}
-              className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 ${cardBg} ${
-                isCurrent ? 'border-blue-500 ring-1 ring-blue-500/40' : ''
+              className={`rounded-[14px] border p-5 flex flex-col justify-between gap-4 ${cardBg} ${
+                isCurrent ? 'border-[#D99A2B] ring-1 ring-[#D99A2B]/35' : ''
               }`}
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold">{p.name}</h3>
                   {isCurrent && (
-                    <span className="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 text-[11px] font-semibold">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FBF1DD] text-[#B87F1B] border border-[#EFDDAE] dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 font-mono text-[10.5px] font-semibold uppercase">
                       Current
                     </span>
                   )}

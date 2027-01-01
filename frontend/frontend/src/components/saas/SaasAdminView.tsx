@@ -12,6 +12,7 @@ import {
   useUpdateTenantMutation,
 } from '../../api/useSaasApi';
 import { useAuthStore } from '../../store/authStore';
+import ModuleTabs from '../common/ModuleTabs';
 
 type TabKey = 'plans' | 'tenants' | 'gateways' | 'payments';
 
@@ -194,29 +195,11 @@ export default function SaasAdminView() {
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTab(t.key)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 border transition cursor-pointer ${
-                active
-                  ? 'bg-blue-600 border-blue-600 text-white'
-                  : isDark
-                  ? 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      <ModuleTabs
+        activeTab={tab}
+        onChange={(id) => setTab(id as TabKey)}
+        tabs={tabs.map((t) => ({ id: t.key, label: t.label, icon: t.icon }))}
+      />
 
       {/* ==================== PLANS TAB ==================== */}
       {tab === 'plans' && (

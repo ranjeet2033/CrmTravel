@@ -117,10 +117,10 @@ function drawDocumentHeader(
   const margin = 14;
   const co = { ...DEFAULT_COMPANY, ...company };
 
-  // Top dark navy header band
-  doc.setFillColor(15, 23, 42);
+  // Top dark navy header band (Vyapaargo Deep Navy Ink + Gold)
+  doc.setFillColor(23, 35, 63);
   doc.rect(0, 0, pageWidth, 30, 'F');
-  doc.setFillColor(37, 99, 235);
+  doc.setFillColor(217, 154, 43);
   doc.rect(0, 30, pageWidth, 1.5, 'F');
 
   // Company Identity (Left)
@@ -138,7 +138,7 @@ function drawDocumentHeader(
   if (coLine2) doc.text(pdfSafeText(coLine2), margin, 23.5);
 
   // Document Title & Number (Right)
-  doc.setTextColor(96, 165, 250);
+  doc.setTextColor(217, 154, 43);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.text(pdfSafeText(docLabel.toUpperCase()), pageWidth - margin, 11.5, { align: 'right' });

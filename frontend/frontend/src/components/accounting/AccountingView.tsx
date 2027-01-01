@@ -4,6 +4,7 @@ import DataTable, { ColumnDef } from '../common/DataTable';
 import StatusBadge from '../common/StatusBadge';
 import MoneyText from '../common/MoneyText';
 import ConfirmDialog from '../common/ConfirmDialog';
+import ModuleTabs from '../common/ModuleTabs';
 import {
   JournalEntryRecord,
   LedgerRow,
@@ -178,32 +179,18 @@ export default function AccountingView() {
         <p className="text-xs text-slate-400 mt-1">SCR-145, ACC-001..004 · Chart of Accounts, immutable Journals, Books, Trial Balance & Period Locks.</p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {(
-          [
-            { id: 'journals', label: 'ACC-002 Journals', icon: BookOpen },
-            { id: 'coa', label: 'ACC-001 Chart of Accounts', icon: Wallet },
-            { id: 'ledger', label: 'ACC-003 Ledger', icon: BookOpen },
-            { id: 'cash_bank', label: 'Cash & Bank Books', icon: Wallet },
-            { id: 'trial_balance', label: 'ACC-004 Trial Balance', icon: Scale },
-            { id: 'financial_years', label: 'SCR-145 Financial Years', icon: Calendar },
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
-                tab === t.id ? 'bg-blue-600 border-blue-500 text-white' : `${cardBg} text-slate-600 dark:text-slate-400`
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" /> {t.label}
-            </button>
-          );
-        })}
-      </div>
+      <ModuleTabs
+        activeTab={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'journals', label: 'ACC-002 Journals', icon: BookOpen },
+          { id: 'coa', label: 'ACC-001 Chart of Accounts', icon: Wallet },
+          { id: 'ledger', label: 'ACC-003 Ledger', icon: BookOpen },
+          { id: 'cash_bank', label: 'Cash & Bank Books', icon: Wallet },
+          { id: 'trial_balance', label: 'ACC-004 Trial Balance', icon: Scale },
+          { id: 'financial_years', label: 'SCR-145 Financial Years', icon: Calendar },
+        ]}
+      />
 
       {tab === 'journals' && (
         <div className="space-y-4">
